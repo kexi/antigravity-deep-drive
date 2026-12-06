@@ -1,5 +1,6 @@
 ---
 title: GitHub Pages 自動デプロイとサブパス配信・SHA Pinning CI/CD パイプライン
+status: active
 tags:
   - ci-cd
   - architecture

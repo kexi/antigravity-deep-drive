@@ -1,5 +1,6 @@
 ---
 title: 渋谷エリア非鏡像 1:1 GIS 座標系・DEM5A 谷地形・構造物リアル化オーバーホール
+status: active
 tags:
   - architecture
   - graphics

@@ -1,5 +1,9 @@
 ---
 title: Google マップ / ストリートビュー実写テクスチャ統合と渋谷リアル街路景観アーキテクチャ
+status: superseded
+superseded_by:
+  - 048-shibuya-clean-building-textures-and-uv-noise-elimination.md
+  - 067-shibuya-plateau-lod-baked-textures-and-uv-convergence.md
 tags:
   - architecture
   - graphics

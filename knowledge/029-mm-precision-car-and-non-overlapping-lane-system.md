@@ -1,5 +1,9 @@
 ---
 title: ミリ単位（1mm = 0.001m）車両3Dモデリングと非重複車線・横断歩道レンダリングシステム
+status: superseded
+superseded_by:
+  - 061-blender-toyota-crown-sedan-class-a-sculpted-overhaul.md
+  - 057-unified-lane-profile-junction-topology-and-batched-markings.md
 tags:
   - roads
   - graphics
@@ -29,7 +33,7 @@ trust_signals:
 
 ## 2. ミリ単位（`1mm = 0.001m`）車両モデリング設計
 
-- [`blender/scripts/create_car.py`](../blender/scripts/create_car.py) に `mm(val_mm)` ヘルパーを導入し、実寸 JDM 3ナンバーセダン（全長 `4720mm` × 全幅 `1840mm` × 全高 `1430mm`、ホイールベース `2820mm`）の座標系をミリ単位で定義。
+- `create_car.py`（旧スクリプト、現行は [`blender/scripts/generate_vehicle_model.py`](../blender/scripts/generate_vehicle_model.py) へ統合済み） に `mm(val_mm)` ヘルパーを導入し、実寸 JDM 3ナンバーセダン（全長 `4720mm` × 全幅 `1840mm` × 全高 `1430mm`、ホイールベース `2820mm`）の座標系をミリ単位で定義。
 - **ルーフ・フロントガラス内面へのルームミラー完全接合**:
   - ルーフ前端ヘッダー内面（`z = 1368mm`）とフロントガラス内面（`y = -280mm..0mm, z = 1362mm..1382mm`）に直結する台座 `RearviewMirrorBase`（天面 `z = 1380mm` でルーフライナーへ `12mm` 貫入接合）および角度付きステー `RearviewMirrorStay`（ボールジョイント `y = -325mm, z = 1282mm` まで連続接続）を造形。
   - [`apps/web/src/vehicle/carModel.ts`](../apps/web/src/vehicle/carModel.ts) の Three.js 側動的ミラーグループ（`RearviewMirrorGroup`）でも、フロントガラス取付ベースパッド（`y = 1.356m, z = -0.352m`）・ルーフヘッダー接合フランジ（`y = 1.366m, z = -0.332m`）・二軸ボールジョイント付き斜めステーをミリ単位で構築し、どの角度から見ても宙に浮かない構造を保証。

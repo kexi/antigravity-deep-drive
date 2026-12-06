@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { Lensflare, LensflareElement } from "three/examples/jsm/objects/Lensflare.js";
 import { getGraphicsQualityPreset, type GraphicsQualityPreset } from "../core/graphicsQuality";
 import {
   localizeRoadSurfaceLabel,
@@ -66,7 +65,6 @@ interface TimeLightingProfile {
   lensflareEnabled: boolean;
   lensflareIntensity: number;
   lensflareColor: number;
-  baseWetness: number;
 }
 
 const TIME_LIGHTING_PROFILES: Record<TimeOfDay, TimeLightingProfile> = {
@@ -92,7 +90,6 @@ const TIME_LIGHTING_PROFILES: Record<TimeOfDay, TimeLightingProfile> = {
     lensflareEnabled: true,
     lensflareIntensity: 0.32,
     lensflareColor: 0xfef08a,
-    baseWetness: 0.68,
   },
   day: {
     sunPosition: [25, 210, 55],
@@ -116,7 +113,6 @@ const TIME_LIGHTING_PROFILES: Record<TimeOfDay, TimeLightingProfile> = {
     lensflareEnabled: true,
     lensflareIntensity: 0.14,
     lensflareColor: 0xfffaed,
-    baseWetness: 0.58,
   },
   sunset: {
     sunPosition: [4, 40, 180],
@@ -140,7 +136,6 @@ const TIME_LIGHTING_PROFILES: Record<TimeOfDay, TimeLightingProfile> = {
     lensflareEnabled: true,
     lensflareIntensity: 0.18,
     lensflareColor: 0xffbb66,
-    baseWetness: 0.78,
   },
   night: {
     sunPosition: [3, 48, 180],
@@ -164,7 +159,6 @@ const TIME_LIGHTING_PROFILES: Record<TimeOfDay, TimeLightingProfile> = {
     lensflareEnabled: false,
     lensflareIntensity: 0.0,
     lensflareColor: 0x38bdf8,
-    baseWetness: 0.82,
   },
 };
 
@@ -196,7 +190,6 @@ export class WeatherSystem {
   private scene: THREE.Scene;
   public dirLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
-  private lensflare: Lensflare;
   public rainMesh: THREE.InstancedMesh;
   public rainSplashMesh: THREE.InstancedMesh;
   public rainMaterial: THREE.ShaderMaterial;
@@ -207,6 +200,15 @@ export class WeatherSystem {
   private baseSunPosition = new THREE.Vector3(55, 72, -175);
   private baseMoonPosition = new THREE.Vector3(-42, 62, -165);
   private lastTargetCarPos = new THREE.Vector3(0, 0, 0);
+  private lastCarYaw = 0;
+  private readonly scratchSunDir = new THREE.Vector3();
+  private readonly scratchMoonDir = new THREE.Vector3();
+  private readonly scratchSunWorldPos = new THREE.Vector3();
+  private readonly scratchMoonWorldPos = new THREE.Vector3();
+  private readonly scratchColorA = new THREE.Color();
+  private readonly scratchColorB = new THREE.Color();
+  private readonly fallbackHorizonColor = new THREE.Color(0xfdba74);
+  private readonly fallbackZenithColor = new THREE.Color(0x4c1d95);
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -230,11 +232,7 @@ export class WeatherSystem {
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
-    // 3. レンズフレア
-    this.lensflare = this.createLensFlare();
-    this.dirLight.add(this.lensflare);
-
-    // 4. 物理ベース GPU 雨ストリーク＆着水クラウンスプラッシュシステム
+    // 3. 物理ベース GPU 雨ストリーク＆着水クラウンスプラッシュシステム
     const { rainMesh, rainMaterial, splashMesh, splashMaterial } = this.createRainSystem();
     this.rainMesh = rainMesh;
     this.rainMaterial = rainMaterial;
@@ -243,72 +241,12 @@ export class WeatherSystem {
     this.scene.add(this.rainMesh);
     this.scene.add(this.rainSplashMesh);
 
-    // 5. 大気散乱・動的雲スカイドーム
+    // 4. 大気散乱・動的雲スカイドーム
     this.sky = new AtmosphericSky();
     this.scene.add(this.sky.mesh);
 
     // 初期環境（昼 × 晴天）の適用
     this.setEnvironment("day", "clear");
-  }
-
-  private createLensFlare(): Lensflare {
-    const lensflare = new Lensflare();
-
-    const mainFlareTex = this.generateFlareTexture(256, 1.0, 0.9, 0.7);
-    const ringFlareTex = this.generateFlareTexture(128, 0.4, 0.7, 1.0);
-    const ghostFlareTex = this.generateFlareTexture(64, 0.9, 0.5, 0.2);
-
-    lensflare.addElement(new LensflareElement(mainFlareTex, 450, 0, new THREE.Color(0xfffaed)));
-    lensflare.addElement(new LensflareElement(ringFlareTex, 70, 0.2, new THREE.Color(0x93c5fd)));
-    lensflare.addElement(new LensflareElement(ghostFlareTex, 130, 0.5, new THREE.Color(0xfde047)));
-    lensflare.addElement(new LensflareElement(ghostFlareTex, 90, 0.8, new THREE.Color(0xf43f5e)));
-
-    return lensflare;
-  }
-
-  private generateFlareTexture(size: number, r: number, g: number, b: number): THREE.Texture {
-    const isDomAvailable = typeof document !== "undefined";
-    if (!isDomAvailable) {
-      // Why not: Node.js / Vitest 等のヘッドレス単体テスト環境では document が存在しないため DataTexture へフォールバックする
-      const data = new Uint8Array([
-        Math.floor(r * 255),
-        Math.floor(g * 255),
-        Math.floor(b * 255),
-        255,
-      ]);
-      const tex = new THREE.DataTexture(data, 1, 1);
-      tex.needsUpdate = true;
-      return tex;
-    }
-
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    const hasContext = ctx !== null;
-    if (!hasContext) {
-      return new THREE.CanvasTexture(canvas);
-    }
-
-    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    gradient.addColorStop(
-      0.0,
-      `rgba(${Math.floor(r * 255)}, ${Math.floor(g * 255)}, ${Math.floor(b * 255)}, 1.0)`,
-    );
-    gradient.addColorStop(
-      0.2,
-      `rgba(${Math.floor(r * 255)}, ${Math.floor(g * 255)}, ${Math.floor(b * 255)}, 0.4)`,
-    );
-    gradient.addColorStop(
-      0.5,
-      `rgba(${Math.floor(r * 255 * 0.5)}, ${Math.floor(g * 255 * 0.5)}, ${Math.floor(b * 255)}, 0.1)`,
-    );
-    gradient.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
-
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, size, size);
-
-    return new THREE.CanvasTexture(canvas);
   }
 
   /**
@@ -344,6 +282,7 @@ export class WeatherSystem {
         uRainIntensity: { value: 1.0 },
         uCarPos: { value: new THREE.Vector3(3.5, 0.8, 26.0) },
         uCarVel: { value: new THREE.Vector3(0.0, 0.0, 0.0) },
+        uCarYaw: { value: 0.0 },
         uWindVel: { value: new THREE.Vector3(-1.6, 0.0, -2.4) },
         uSkyColor: { value: new THREE.Color(0x94a3b8) },
         uSunColor: { value: new THREE.Color(0xe2e8f0) },
@@ -356,6 +295,7 @@ export class WeatherSystem {
         uniform float uRainIntensity;
         uniform vec3 uCarPos;
         uniform vec3 uCarVel;
+        uniform float uCarYaw;
         uniform vec3 uWindVel;
 
         varying vec2 vUv;
@@ -383,11 +323,19 @@ export class WeatherSystem {
           vec3 wrappedOffset = mod(animatedPos - uCarPos + boxSize * 0.5, boxSize) - boxSize * 0.5;
 
           vec3 dropCenter = uCarPos + wrappedOffset;
-          // 地面 (y = 0.05m) ～ 上空 (y = 34.05m) に配置
-          dropCenter.y = mod(animatedPos.y, boxSize.y) + 0.05;
+          // 渋谷等の斜面 DEM5A 地形でも自車基準高度に追従させる（地上〜上空 34m）
+          float rainBaseY = uCarPos.y - 1.2;
+          dropCenter.y = rainBaseY + mod(animatedPos.y, boxSize.y);
 
-          // 車内キャビン空間（ルーフ・フロントガラス内側のドライ空間）には雨粒を入れない
-          vec3 localCar = dropCenter - uCarPos;
+          // 車内キャビン空間（車体ヨー角で逆回転したローカル座標系で判定し、東西走行・旋回時の雨貫通を防止）
+          vec3 worldDeltaCar = dropCenter - uCarPos;
+          float cosYaw = cos(-uCarYaw);
+          float sinYaw = sin(-uCarYaw);
+          vec3 localCar = vec3(
+            worldDeltaCar.x * cosYaw - worldDeltaCar.z * sinYaw,
+            worldDeltaCar.y,
+            worldDeltaCar.x * sinYaw + worldDeltaCar.z * cosYaw
+          );
           float inCabinBox = step(abs(localCar.x), 0.92) *
                              step(-0.1, localCar.y) * step(localCar.y, 1.52) *
                              step(-2.15, localCar.z) * step(localCar.z, 1.45);
@@ -415,7 +363,8 @@ export class WeatherSystem {
             + rightAxis * ((uv.x - 0.5) * streakWidth)
             - dropDir * ((uv.y - 0.5) * streakLength);
 
-          vHeightFade = smoothstep(0.02, 0.45, dropCenter.y) * smoothstep(34.0, 27.0, dropCenter.y);
+          vHeightFade = smoothstep(rainBaseY + 0.02, rainBaseY + 0.45, dropCenter.y) *
+                        smoothstep(rainBaseY + 34.0, rainBaseY + 27.0, dropCenter.y);
 
           gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
         }
@@ -493,6 +442,7 @@ export class WeatherSystem {
         uTime: { value: 0.0 },
         uRainIntensity: { value: 1.0 },
         uCarPos: { value: new THREE.Vector3(3.5, 0.8, 26.0) },
+        uCarYaw: { value: 0.0 },
         uSkyColor: { value: new THREE.Color(0x94a3b8) },
         uSunColor: { value: new THREE.Color(0xe2e8f0) },
       },
@@ -501,6 +451,7 @@ export class WeatherSystem {
         uniform float uTime;
         uniform float uRainIntensity;
         uniform vec3 uCarPos;
+        uniform float uCarYaw;
 
         varying vec2 vUv;
         varying float vPhase;
@@ -520,10 +471,18 @@ export class WeatherSystem {
           vec2 areaSize = vec2(44.0, 56.0);
           vec2 baseXZ = (aSplashSeed.xy - 0.5) * areaSize + jitter * 2.5;
           vec2 wrappedXZ = mod(baseXZ - uCarPos.xz + areaSize * 0.5, areaSize) - areaSize * 0.5;
-          vec3 splashCenter = vec3(uCarPos.x + wrappedXZ.x, 0.025, uCarPos.z + wrappedXZ.y);
+          // 渋谷等の斜面地形に追従（車体基準高 uCarPos.y から路面高を推定し平坦時は 0.025m を維持）
+          float splashGroundY = max(0.025, uCarPos.y - 0.775);
+          vec3 splashCenter = vec3(uCarPos.x + wrappedXZ.x, splashGroundY, uCarPos.z + wrappedXZ.y);
 
-          // 自車直下（シャシー下）のスプラッシュは除外
-          vec2 localCarXZ = splashCenter.xz - uCarPos.xz;
+          // 自車直下（シャシー下）のスプラッシュは車体ヨー逆回転ローカル座標で除外
+          vec2 worldCarXZ = splashCenter.xz - uCarPos.xz;
+          float cosYaw = cos(-uCarYaw);
+          float sinYaw = sin(-uCarYaw);
+          vec2 localCarXZ = vec2(
+            worldCarXZ.x * cosYaw - worldCarXZ.y * sinYaw,
+            worldCarXZ.x * sinYaw + worldCarXZ.y * cosYaw
+          );
           float underCar = step(abs(localCarXZ.x), 0.95) * step(abs(localCarXZ.y), 2.35);
 
           float dist = distance(splashCenter, cameraPosition);
@@ -590,10 +549,10 @@ export class WeatherSystem {
    * 2つの16進数カラーをブレンドするヘルパー。
    */
   private blendHexColors(hexA: number, hexB: number, ratioB: number): number {
-    const cA = new THREE.Color(hexA);
-    const cB = new THREE.Color(hexB);
-    cA.lerp(cB, THREE.MathUtils.clamp(ratioB, 0, 1));
-    return cA.getHex();
+    this.scratchColorA.setHex(hexA);
+    this.scratchColorB.setHex(hexB);
+    this.scratchColorA.lerp(this.scratchColorB, THREE.MathUtils.clamp(ratioB, 0, 1));
+    return this.scratchColorA.getHex();
   }
 
   /**
@@ -769,10 +728,7 @@ export class WeatherSystem {
     }
 
     const flareAllowed = base.lensflareEnabled && !isRain && !isCloudy;
-    // Why not: THREE.Lensflare を有限座標の dirLight (例: [60, 42, 180]) に直接表示すると、
-    // 無限遠の太陽方向と視差ズレが生じ、ビルの背後や角から 450px の巨大スプライトが貫通描画されるため、
-    // 実際の光学フレア描画は線形深度オクルージョン付きのポストプロセス LensFlarePass に一本化する。
-    this.lensflare.visible = false;
+    // 光学フレア描画は線形深度オクルージョン付きのポストプロセス LensFlarePass に一本化
     this.lensflareConfig = {
       enabled: flareAllowed,
       intensity: flareAllowed ? base.lensflareIntensity : 0.0,
@@ -908,7 +864,6 @@ export class WeatherSystem {
     }
     this.hemiLight.intensity = isNightPreset ? 0.45 : isRainPreset ? 0.7 : 1.1;
 
-    this.lensflare.visible = false;
     this.lensflareConfig = {
       enabled: preset.lensflare.enabled,
       intensity: preset.lensflare.intensity,
@@ -1007,19 +962,19 @@ export class WeatherSystem {
   }
 
   public getSunDirection(): THREE.Vector3 {
-    return this.baseSunPosition.clone().normalize();
+    return this.scratchSunDir.copy(this.baseSunPosition).normalize();
   }
 
   public getMoonDirection(): THREE.Vector3 {
-    return this.baseMoonPosition.clone().normalize();
+    return this.scratchMoonDir.copy(this.baseMoonPosition).normalize();
   }
 
   public getSunWorldPosition(): THREE.Vector3 {
-    return this.baseSunPosition.clone();
+    return this.scratchSunWorldPos.copy(this.baseSunPosition);
   }
 
   public getMoonWorldPosition(): THREE.Vector3 {
-    return this.baseMoonPosition.clone();
+    return this.scratchMoonWorldPos.copy(this.baseMoonPosition);
   }
 
   public getSunColor(): THREE.Color {
@@ -1053,26 +1008,44 @@ export class WeatherSystem {
       sunColor: this.dirLight.color,
       skyHorizonColor: horizonUniform
         ? (horizonUniform.value as THREE.Color)
-        : new THREE.Color(0xfdba74),
+        : this.fallbackHorizonColor,
       skyZenithColor: zenithUniform
         ? (zenithUniform.value as THREE.Color)
-        : new THREE.Color(0x4c1d95),
+        : this.fallbackZenithColor,
       nightFactor,
     };
   }
 
-  public update(dt: number, carPos: THREE.Vector3, carVelocity: THREE.Vector3): void {
+  public update(
+    dt: number,
+    carPos: THREE.Vector3,
+    carVelocity: THREE.Vector3,
+    carYaw?: number,
+  ): void {
     this.elapsedSimSeconds += dt;
 
-    // Why 太陽・月光の DirectionalLight とその target を自車座標へ追従させるか:
-    // 東京駅エリア (x = 0) と渋谷エリア (x = -750) は約 750m 離れているため、
-    // シャドウカメラを原点 (0, 0, 0) に固定すると渋谷エリアで太陽光シャドウが範囲外になり車内や路面の陰影が失われるため。
+    if (carYaw !== undefined && Number.isFinite(carYaw)) {
+      this.lastCarYaw = carYaw;
+    } else if (carVelocity.x * carVelocity.x + carVelocity.z * carVelocity.z > 0.25) {
+      this.lastCarYaw = Math.atan2(carVelocity.x, carVelocity.z);
+    }
+
+    // Why シャドウカメラをシャドウマップテクセル単位へスナップするか:
+    // 連続移動すると影エッジが毎フレーム振動（テクセルスイミング）するため、テクセル幅に量子化して安定化させる。
     this.lastTargetCarPos.copy(carPos);
-    this.dirLight.target.position.set(carPos.x, 0, carPos.z);
+    const shadowCam = this.dirLight.shadow.camera;
+    const shadowMapWidth = Math.max(1, this.dirLight.shadow.mapSize.width);
+    const shadowFrustumWidth = shadowCam.right - shadowCam.left;
+    const texelSize = shadowFrustumWidth / shadowMapWidth;
+    const snappedX = Math.round(carPos.x / texelSize) * texelSize;
+    const snappedZ = Math.round(carPos.z / texelSize) * texelSize;
+    const targetY = Math.max(0, carPos.y - 0.8);
+
+    this.dirLight.target.position.set(snappedX, targetY, snappedZ);
     this.dirLight.position.set(
-      carPos.x + this.baseSunPosition.x,
-      this.baseSunPosition.y,
-      carPos.z + this.baseSunPosition.z,
+      snappedX + this.baseSunPosition.x,
+      targetY + this.baseSunPosition.y,
+      snappedZ + this.baseSunPosition.z,
     );
     this.dirLight.target.updateMatrixWorld();
 
@@ -1125,10 +1098,30 @@ export class WeatherSystem {
     rainU.uRainIntensity.value = this.rainIntensity;
     (rainU.uCarPos.value as THREE.Vector3).copy(carPos);
     (rainU.uCarVel.value as THREE.Vector3).copy(carVelocity);
+    rainU.uCarYaw.value = this.lastCarYaw;
 
     const splashU = this.rainSplashMaterial.uniforms;
     splashU.uTime.value = this.elapsedSimSeconds;
     splashU.uRainIntensity.value = this.rainIntensity;
     (splashU.uCarPos.value as THREE.Vector3).copy(carPos);
+    splashU.uCarYaw.value = this.lastCarYaw;
+  }
+
+  public dispose(): void {
+    this.scene.remove(this.hemiLight);
+    this.scene.remove(this.dirLight);
+    this.scene.remove(this.dirLight.target);
+    this.scene.remove(this.rainMesh);
+    this.scene.remove(this.rainSplashMesh);
+    this.scene.remove(this.sky.mesh);
+
+    this.dirLight.shadow.map?.dispose();
+    this.dirLight.dispose();
+    this.hemiLight.dispose();
+    this.rainMesh.geometry.dispose();
+    this.rainMaterial.dispose();
+    this.rainSplashMesh.geometry.dispose();
+    this.rainSplashMaterial.dispose();
+    this.sky.dispose();
   }
 }

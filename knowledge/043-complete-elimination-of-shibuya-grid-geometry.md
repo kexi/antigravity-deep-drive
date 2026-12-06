@@ -1,5 +1,8 @@
 ---
 title: 渋谷エリア残存格子グリッド道路幾何学・架空交差点の完全根絶とスプライン曲線幹線統合
+status: superseded
+superseded_by:
+  - 056-shibuya-true-1to1-gis-non-mirrored-sloped-overhaul.md
 tags:
   - architecture
   - roads

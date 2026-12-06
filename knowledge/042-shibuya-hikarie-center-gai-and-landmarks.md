@@ -1,5 +1,6 @@
 ---
 title: 渋谷ヒカリエ・センター街（バスケットボール通り）および周辺主要ランドマーク群（セルリアンタワー・渋谷PARCO等）の3Dモデリング・実写テクスチャ・道路網完全カバー
+status: active
 tags:
   - architecture
   - roads

@@ -1,5 +1,6 @@
 ---
 title: JDM右ハンドル車内カーナビ・時間帯×天候の直交分離・Zod構造化トレースロガー
+status: active
 tags:
   - architecture
   - graphics

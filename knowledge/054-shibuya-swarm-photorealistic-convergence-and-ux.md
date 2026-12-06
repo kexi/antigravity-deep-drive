@@ -1,5 +1,8 @@
 ---
 title: 渋谷エリア並列 /swarm 収束改修：3Dランドマーク・PLATEAU/GIS境界・道路街区連続性・URL/ギアUX・E2E検証
+status: superseded
+superseded_by:
+  - 056-shibuya-true-1to1-gis-non-mirrored-sloped-overhaul.md
 tags:
   - architecture
   - graphics

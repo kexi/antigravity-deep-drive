@@ -504,6 +504,20 @@ export function createWindshieldMaterial(
       return vec3(totalGrad, clamp(totalMask, 0.0, 1.0));
     }
 
+    // リアガラス専用の熱線デフォッガー（乾燥パス・降雨パスの重複実装を共通化）
+    vec3 applyRearDefogger(vec2 uv, vec3 baseColor, out float outDefoggerAlpha) {
+      float inHeaterBand = smoothstep(0.06, 0.09, uv.y) * smoothstep(0.94, 0.91, uv.y) *
+                           smoothstep(0.03, 0.05, uv.x) * smoothstep(0.97, 0.95, uv.x);
+      float heaterWave = abs(fract(uv.y * 14.0) - 0.5);
+      float heaterLine = (1.0 - smoothstep(0.0, 0.045, heaterWave)) * inHeaterBand;
+      float busBar = (smoothstep(0.042, 0.034, abs(uv.x - 0.04)) + smoothstep(0.042, 0.034, abs(uv.x - 0.96))) *
+                     smoothstep(0.06, 0.09, uv.y) * smoothstep(0.94, 0.91, uv.y);
+      float heaterMask = clamp(heaterLine * 0.65 + busBar * 0.75, 0.0, 1.0);
+      vec3 copperHeaterColor = vec3(0.46, 0.28, 0.16) + uSunColor * 0.12;
+      outDefoggerAlpha = heaterMask * 0.14;
+      return mix(baseColor, copperHeaterColor, heaterMask * 0.55);
+    }
+
     // 3. ワイパーの往復ストローク履歴に基づく扇形クリアリング & 水堤マスク計算
     // - ブレード通過直後は 100% クリアし、時間経過（strokeAge）に応じて微細な雨粒のみが再付着する
     float calculateWiperClearing(
@@ -518,7 +532,8 @@ export function createWindshieldMaterial(
       float wiperSpeed,
       float clearingActive,
       out float wiperRidge,
-      out float inSweptFan
+      out float inSweptFan,
+      out float outBladeContact
     ) {
       vec2 d = p - pivot;
       float dist = length(d);
@@ -534,6 +549,7 @@ export function createWindshieldMaterial(
       // ワイパーOFF時は払拭なし
       if (clearingActive <= 0.01) {
         wiperRidge = 0.0;
+        outBladeContact = 0.0;
         return 0.0;
       }
 
@@ -563,9 +579,10 @@ export function createWindshieldMaterial(
       // ブレードが通過するたびに残った小粒の水滴がスッと消えるように調整
       float regrownRatio = smoothstep(0.38, 1.95, strokeAge * speedScale) * 0.24;
 
-      // ブレード直下は常に 100% 払拭
+      // ブレード直下は常に 100% 払拭（角度差は再利用し atan の重複計算を排除）
       float angleDiff = abs(angle - currentAngle);
       float bladeContact = smoothstep(0.055, 0.01, angleDiff) * inRadius;
+      outBladeContact = smoothstep(0.095, 0.015, angleDiff) * inSweptFan;
 
       float cleared = max(inSweptFan * (1.0 - regrownRatio), bladeContact);
 
@@ -603,16 +620,7 @@ export function createWindshieldMaterial(
         vec3 dryGlassColor = dryGlassBase.rgb + mix(uEnvSkyColor, vec3(0.75, 0.86, 0.96), 0.45) * dryFresnel * dryReflectScale;
         float dryDefoggerAlpha = 0.0;
         if (isRearGlass) {
-          float inHeaterBand = smoothstep(0.06, 0.09, vUv.y) * smoothstep(0.94, 0.91, vUv.y) *
-                               smoothstep(0.03, 0.05, vUv.x) * smoothstep(0.97, 0.95, vUv.x);
-          float heaterWave = abs(fract(vUv.y * 14.0) - 0.5);
-          float heaterLine = (1.0 - smoothstep(0.0, 0.045, heaterWave)) * inHeaterBand;
-          float busBar = (smoothstep(0.042, 0.034, abs(vUv.x - 0.04)) + smoothstep(0.042, 0.034, abs(vUv.x - 0.96))) *
-                         smoothstep(0.06, 0.09, vUv.y) * smoothstep(0.94, 0.91, vUv.y);
-          float heaterMask = clamp(heaterLine * 0.65 + busBar * 0.75, 0.0, 1.0);
-          vec3 copperHeaterColor = vec3(0.46, 0.28, 0.16) + uSunColor * 0.12;
-          dryGlassColor = mix(dryGlassColor, copperHeaterColor, heaterMask * 0.55);
-          dryDefoggerAlpha = heaterMask * 0.14;
+          dryGlassColor = applyRearDefogger(vUv, dryGlassColor, dryDefoggerAlpha);
         }
         float dryAlpha = clamp(dryGlassBase.a + dryDefoggerAlpha + dryFresnel * 0.12, 0.04, 0.55);
         gl_FragColor = vec4(dryGlassColor, dryAlpha);
@@ -634,6 +642,8 @@ export function createWindshieldMaterial(
         float ridge2 = 0.0;
         float fan1 = 0.0;
         float fan2 = 0.0;
+        float contact1 = 0.0;
+        float contact2 = 0.0;
 
         float wipe1 = calculateWiperClearing(
           p,
@@ -647,7 +657,8 @@ export function createWindshieldMaterial(
           uWiperSpeed,
           uWiperClearing,
           ridge1,
-          fan1
+          fan1,
+          contact1
         );
         float wipe2 = calculateWiperClearing(
           p,
@@ -661,14 +672,11 @@ export function createWindshieldMaterial(
           uWiperSpeed,
           uWiperClearing,
           ridge2,
-          fan2
+          fan2,
+          contact2
         );
 
-        // ブレード接触直下〜通過直後の極近傍マスク（高速走行時の風圧雨筋もブレード通過瞬間は拭き取るため）
-        vec2 d1 = p - pivotDriver;
-        vec2 d2 = p - pivotPassenger;
-        float contact1 = smoothstep(0.095, 0.015, abs(atan(d1.y, d1.x) - uWiperAngle1)) * fan1;
-        float contact2 = smoothstep(0.095, 0.015, abs(atan(d2.y, d2.x) - uWiperAngle2)) * fan2;
+        // ブレード接触直下〜通過直後の極近傍マスク（calculateWiperClearing の算出結果を再利用）
         bladeContactMask = clamp(max(contact1, contact2) * uWiperClearing, 0.0, 1.0);
 
         // 助手席側の外周水堤のうち、運転席ワイパーの掃引域に入る部分は運転席ワイパーで拭き取る
@@ -686,7 +694,9 @@ export function createWindshieldMaterial(
                             totalRidge * uRainIntensity * 0.65;
       effectiveRain = clamp(effectiveRain, 0.0, 1.5);
 
-      vec3 viewDir = normalize(vViewPosition);
+      // Why cameraPosition - vWorldPosition を使うか:
+      // vViewPosition はビュー空間、vWorldNormal はワールド空間のため、座標系をワールド空間に統一してフレネル内積と TBN 変換の破綻を防ぐ。
+      vec3 viewDir = normalize(cameraPosition - vWorldPosition);
       vec3 normal = normalize(vWorldNormal);
 
       vec2 dropGrad = vec2(0.0);
@@ -727,8 +737,12 @@ export function createWindshieldMaterial(
           dropMask = max(dropMask, ridgeAmt * 0.72);
         }
 
-        vec3 combinedDrops = normalize(vec3(dropGrad, 1.0));
-        normal = normalize(normal + combinedDrops * dropMask * 0.55);
+        // ガラス面の正規直交接線基底 (T, B, N) を構築し、2D 水滴勾配をワールド法線空間へ正しく変換
+        vec3 upRef = abs(normal.y) < 0.98 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 glassTangent = normalize(cross(upRef, normal));
+        vec3 glassBitangent = normalize(cross(normal, glassTangent));
+        vec3 worldDropPerturb = glassTangent * dropGrad.x + glassBitangent * dropGrad.y;
+        normal = normalize(normal + worldDropPerturb * dropMask * 0.55);
       }
 
       // フレネル反射率（ガラス基材）
@@ -744,16 +758,7 @@ export function createWindshieldMaterial(
       // リアガラス専用の熱線デフォッガー（水平ヒータープリント線 + 左右バスバー + セラミック黒縁フリット）
       float defoggerAlpha = 0.0;
       if (isRearGlass) {
-        float inHeaterBand = smoothstep(0.06, 0.09, vUv.y) * smoothstep(0.94, 0.91, vUv.y) *
-                             smoothstep(0.03, 0.05, vUv.x) * smoothstep(0.97, 0.95, vUv.x);
-        float heaterWave = abs(fract(vUv.y * 14.0) - 0.5);
-        float heaterLine = (1.0 - smoothstep(0.0, 0.045, heaterWave)) * inHeaterBand;
-        float busBar = (smoothstep(0.042, 0.034, abs(vUv.x - 0.04)) + smoothstep(0.042, 0.034, abs(vUv.x - 0.96))) *
-                       smoothstep(0.06, 0.09, vUv.y) * smoothstep(0.94, 0.91, vUv.y);
-        float heaterMask = clamp(heaterLine * 0.65 + busBar * 0.75, 0.0, 1.0);
-        vec3 copperHeaterColor = vec3(0.46, 0.28, 0.16) + uSunColor * 0.12;
-        glassColor = mix(glassColor, copperHeaterColor, heaterMask * 0.55);
-        defoggerAlpha = heaterMask * 0.14;
+        glassColor = applyRearDefogger(vUv, glassColor, defoggerAlpha);
       }
 
       // 水滴の物理光学屈折・メニスカス全反射リム・コースティクス・都市ボケハイライト計算
@@ -767,7 +772,7 @@ export function createWindshieldMaterial(
       vec3 groundRefract = mix(uEnvGroundColor, uEnvSkyColor * 0.28, 0.35);
 
       // 夜間・夕暮れ時の丸の内街灯（アンバー）・信号・先行車テールランプ（レッド）の微細な屈折ボケ彩度
-      float bokehCell = hash21(floor(p * 34.0) + floor(uTime * 0.5) * 0.0);
+      float bokehCell = hash21(floor(p * 34.0));
       vec3 cityBokehColor = mix(
         vec3(1.0, 0.68, 0.28),
         vec3(1.0, 0.22, 0.26),

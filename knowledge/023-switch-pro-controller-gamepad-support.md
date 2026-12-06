@@ -1,5 +1,6 @@
 ---
 title: Nintendo Switch Pro コントローラー (ProCon 1 / HAC-013) 対応と Gamepad API ハイブリッド入力アーキテクチャ
+status: active
 tags:
   - ui
   - architecture

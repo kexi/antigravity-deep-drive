@@ -127,41 +127,12 @@ export class AtmosphericSky {
       varying vec3 vLocalPosition;
       varying vec3 vWorldPosition;
 
-      // 疑似ランダムハッシュ関数
-      float hash(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
-
-      // 2Dバリューノイズ
-      float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-
-        float a = hash(i);
-        float b = hash(i + vec2(1.0, 0.0));
-        float c = hash(i + vec2(0.0, 1.0));
-        float d = hash(i + vec2(1.0, 1.0));
-
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-      }
-
-      // 3オクターブ フラクタル・ブラウン運動 (FBM)
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        mat2 rot = mat2(cos(0.5), sin(0.5), -sin(0.5), cos(0.5));
-        for (int i = 0; i < 3; i++) {
-          v += a * noise(p);
-          p = rot * p * 2.0;
-          a *= 0.5;
-        }
-        return v;
-      }
-
       ${CLOUD_SHADER_GLSL}
+
+      // CLOUD_SHADER_GLSL の共通ノイズ関数へ委譲（重複実装を排除）
+      float fbm(vec2 p) {
+        return cloudFbm2D(p);
+      }
 
       // プロシージャル月面（月の海・クレーター陰影・周辺減光・大気コロナ）描画関数
       vec3 evaluateLunarContribution(vec3 rayDir, vec3 moonDir, float cloudAlpha, out float outMoonDiskMask) {
@@ -175,32 +146,6 @@ export class AtmosphericSky {
         float moonDisk = smoothstep(0.99915, 0.99942, moonCos);
         outMoonDiskMask = moonDisk;
 
-        // 球面タンジェント座標系を構築し、月面上の 2D 座標と球面法線を算出
-        vec3 upRef = abs(moonDir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-        vec3 moonRight = normalize(cross(upRef, moonDir));
-        vec3 moonUp = normalize(cross(moonDir, moonRight));
-
-        // 視線と月中心ベクトルの角度差を正規化月面半径 (r ∈ [0, 1]) に変換
-        const float moonAngularRadius = 0.038;
-        vec2 lunarUv = vec2(dot(rayDir, moonRight), dot(rayDir, moonUp)) / moonAngularRadius;
-        float r2 = clamp(dot(lunarUv, lunarUv), 0.0, 1.0);
-        float zSphere = sqrt(max(0.001, 1.0 - r2));
-        vec2 sphereCoords = lunarUv / (0.65 + 0.35 * zSphere);
-
-        // 月の海（Lunar Maria: 玄武岩質の暗い平原）と高地クレーターのマルチスケール FBM 模様
-        float mariaMacro = fbm(sphereCoords * 2.1 + vec2(1.7, -0.9));
-        float mariaDetail = fbm(sphereCoords * 5.2 - vec2(0.8, 2.3));
-        float craterMicro = noise(sphereCoords * 12.5 + vec2(3.1, 1.4));
-        float mariaPattern = smoothstep(0.32, 0.64, mariaMacro * 0.68 + mariaDetail * 0.32);
-        float craterRim = smoothstep(0.55, 0.85, craterMicro) * 0.14;
-
-        // 周辺減光 (Limb Darkening) と立体陰影（白飛びせず月の海と高地クレーターの陰影がくっきり見えるよう調整）
-        float limbDarkening = pow(zSphere, 0.42);
-        vec3 highlandAlbedo = uMoonColor * vec3(1.02, 1.01, 0.96);
-        vec3 mariaAlbedo = uMoonColor * vec3(0.42, 0.46, 0.56);
-        vec3 lunarSurface = mix(highlandAlbedo, mariaAlbedo, mariaPattern * 0.78) + vec3(craterRim);
-        lunarSurface *= limbDarkening;
-
         // 大気中の氷晶・エアロゾルによる月光コロナ（Aureole）とソフトな銀青色ハロー
         float moonHalo = pow(max(0.0, moonCos), 12.0) * 0.24;
         float moonCorona = pow(max(0.0, moonCos), 96.0) * 0.72;
@@ -208,9 +153,40 @@ export class AtmosphericSky {
         // 雲による月ディスクおよび月光コロナの物理オクルージョン
         float moonDiskOcclusion = 1.0 - smoothstep(0.22, 0.80, cloudAlpha);
         float haloOcclusion = 0.25 + 0.75 * moonDiskOcclusion;
-
         vec3 haloContrib = uMoonColor * (moonHalo * haloOcclusion + moonCorona * (0.20 + 0.80 * moonDiskOcclusion)) * (1.0 - moonDisk * 0.75);
-        vec3 diskContrib = lunarSurface * moonDisk * 1.18 * moonDiskOcclusion;
+
+        // Why moonDisk > 0.001 でガードするか:
+        // 月円盤外の 99.9% の夜空ピクセルで高価な月面 2D FBM×2 + noise を無駄実行するのを防ぐため。
+        vec3 diskContrib = vec3(0.0);
+        if (moonDisk > 0.001) {
+          // 球面タンジェント座標系を構築し、月面上の 2D 座標と球面法線を算出
+          vec3 upRef = abs(moonDir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          vec3 moonRight = normalize(cross(upRef, moonDir));
+          vec3 moonUp = normalize(cross(moonDir, moonRight));
+
+          // 視線と月中心ベクトルの角度差を正規化月面半径 (r ∈ [0, 1]) に変換
+          const float moonAngularRadius = 0.038;
+          vec2 lunarUv = vec2(dot(rayDir, moonRight), dot(rayDir, moonUp)) / moonAngularRadius;
+          float r2 = clamp(dot(lunarUv, lunarUv), 0.0, 1.0);
+          float zSphere = sqrt(max(0.001, 1.0 - r2));
+          vec2 sphereCoords = lunarUv / (0.65 + 0.35 * zSphere);
+
+          // 月の海（Lunar Maria: 玄武岩質の暗い平原）と高地クレーターのマルチスケール FBM 模様
+          float mariaMacro = fbm(sphereCoords * 2.1 + vec2(1.7, -0.9));
+          float mariaDetail = fbm(sphereCoords * 5.2 - vec2(0.8, 2.3));
+          float craterMicro = cloudNoise2D(sphereCoords * 12.5 + vec2(3.1, 1.4));
+          float mariaPattern = smoothstep(0.32, 0.64, mariaMacro * 0.68 + mariaDetail * 0.32);
+          float craterRim = smoothstep(0.55, 0.85, craterMicro) * 0.14;
+
+          // 周辺減光 (Limb Darkening) と立体陰影（白飛びせず月の海と高地クレーターの陰影がくっきり見えるよう調整）
+          float limbDarkening = pow(zSphere, 0.42);
+          vec3 highlandAlbedo = uMoonColor * vec3(1.02, 1.01, 0.96);
+          vec3 mariaAlbedo = uMoonColor * vec3(0.42, 0.46, 0.56);
+          vec3 lunarSurface = mix(highlandAlbedo, mariaAlbedo, mariaPattern * 0.78) + vec3(craterRim);
+          lunarSurface *= limbDarkening;
+
+          diskContrib = lunarSurface * moonDisk * 1.18 * moonDiskOcclusion;
+        }
 
         return (haloContrib + diskContrib) * uMoonIntensity;
       }
@@ -238,12 +214,12 @@ export class AtmosphericSky {
         // 3. 夜間恒星 (Stars & Twinkling - 雲層および月円盤より奥の宇宙空間として先に描画)
         if (uStarsIntensity > 0.01 && rayDir.y > 0.05) {
           vec2 starUv = rayDir.xz / (rayDir.y + 0.1) * 35.0;
-          float starNoise = hash(floor(starUv));
+          float starNoise = cloudHash2D(floor(starUv));
           if (starNoise > 0.985) {
             float twinkle = sin(uTime * 4.0 + starNoise * 6.28) * 0.4 + 0.6;
             float starCenter = length(fract(starUv) - 0.5);
             float starGlow = smoothstep(0.12, 0.0, starCenter);
-            vec3 starColor = mix(vec3(0.9, 0.95, 1.0), vec3(1.0, 0.8, 0.6), hash(floor(starUv) + 1.0));
+            vec3 starColor = mix(vec3(0.9, 0.95, 1.0), vec3(1.0, 0.8, 0.6), cloudHash2D(floor(starUv) + 1.0));
             skyColor += starColor * starGlow * twinkle * uStarsIntensity * smoothstep(0.05, 0.2, rayDir.y);
           }
         }
@@ -435,5 +411,10 @@ export class AtmosphericSky {
     if (hasStars) {
       u.uStarsIntensity.value = params.starsIntensity!;
     }
+  }
+
+  public dispose(): void {
+    this.mesh.geometry.dispose();
+    this.material.dispose();
   }
 }

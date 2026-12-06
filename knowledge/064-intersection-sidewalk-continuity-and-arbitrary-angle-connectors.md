@@ -1,5 +1,6 @@
 ---
 title: 交差点歩道の完全連続化・L字外周歩道・T字端キャップクリッピング・任意角度歩道コネクタ設計
+status: active
 tags:
   - architecture
   - roads

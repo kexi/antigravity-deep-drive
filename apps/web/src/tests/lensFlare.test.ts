@@ -116,4 +116,29 @@ describe("LensFlarePass - Optical Cinematic Lens Flare Post-Process", () => {
     const hasHalo = fragmentGlsl.includes("float haloRadius = 0.42");
     expect(hasHalo).toBe(true);
   });
+
+  it("太陽オクルージョン深度フェッチが頂点シェーダー（calculateVertexOcclusion）へオフロードされ vOcclusion 経由でフラグメントへ伝達されることを保証する", () => {
+    const lensFlarePass = new LensFlarePass(1280, 720);
+    const vertexGlsl = lensFlarePass.material.vertexShader;
+    const fragmentGlsl = lensFlarePass.material.fragmentShader;
+
+    // 頂点シェーダー側で 5x5+中心の深度サンプリングを 4 頂点評価し varying vOcclusion へ出力
+    expect(vertexGlsl).toContain("varying float vOcclusion;");
+    expect(vertexGlsl).toContain("float linearizeDepthVertex(float d)");
+    expect(vertexGlsl).toContain("float isSkySampleVertex(vec2 sampleUv)");
+    expect(vertexGlsl).toContain("float calculateVertexOcclusion(vec2 sunUv)");
+    expect(vertexGlsl).toContain("vOcclusion = calculateVertexOcclusion(uSunScreenPos.xy);");
+
+    // フラグメントシェーダー側は vOcclusion を受け取って利用すること
+    expect(fragmentGlsl).toContain("varying float vOcclusion;");
+    expect(fragmentGlsl).toContain("vOcclusion");
+
+    // setOutputToScreen / dispose が例外なく動作すること
+    lensFlarePass.setOutputToScreen(true, 1.2);
+    expect(lensFlarePass.material.uniforms.uOutputToScreen.value).toBe(1.0);
+    expect(lensFlarePass.material.uniforms.uToneMappingExposure.value).toBeCloseTo(1.2);
+    lensFlarePass.setOutputToScreen(false);
+    expect(lensFlarePass.material.uniforms.uOutputToScreen.value).toBe(0.0);
+    expect(() => lensFlarePass.dispose()).not.toThrow();
+  });
 });

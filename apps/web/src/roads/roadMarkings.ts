@@ -720,48 +720,6 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
   }
 
   /**
-   * 歩道用点字ブロック（視覚障害者誘導用ブロック JIS T 9251 / 道路移動等円滑化基準）
-   * How:
-   * - 横断歩道接続部（歩道巻き込み部・縁石スロープ手前）にのみ、30cm角タイル×2列×8枚（幅0.6m × 長さ2.4m）の
-   *   警告ブロック（点状ブロック）マットを離散配置する。
-   * Why not 歩道中央に道路全長（100m〜164m）の連続した黄色い帯メッシュを敷くか:
-   * 歩道の中央に100m超の途切れない黄色いラインを引くと、ドライバー視点から「歩道の上に黄色の車線（センターライン）が
-   * 引かれている」ように見えてしまい不自然かつ実際の日本の都市歩道（横断歩道端部の警告ブロック敷設）とも乖離するため。
-   */
-  public createBrailleTiles(
-    length: number,
-    xPosition: number,
-    curbY: number,
-    crosswalkZPositions?: ReadonlyArray<number>,
-  ): THREE.Group {
-    const group = new THREE.Group();
-    group.name = "SidewalkTactileWarningGroup";
-    group.userData.markingType = "TactilePaving";
-
-    const resolvedZPositions =
-      crosswalkZPositions !== undefined ? crosswalkZPositions : [length * 0.25];
-
-    const padWidth = 0.6; // 30cm角 × 2列（60cm）
-    const padLength = 2.4; // 30cm角 × 8枚（240cm：横断歩道開口部の警告ブロック敷設幅）
-
-    for (const crossZ of resolvedZPositions) {
-      const isWithinSegment = Math.abs(crossZ) + padLength * 0.5 <= length * 0.5;
-      if (!isWithinSegment) {
-        continue;
-      }
-      const geo = new THREE.PlaneGeometry(padWidth, padLength);
-      geo.rotateX(-Math.PI / 2);
-      const padMesh = new THREE.Mesh(geo, this.brailleTileMat);
-      padMesh.name = "BrailleWarningPad";
-      padMesh.userData.markingType = "TactilePaving";
-      padMesh.position.set(xPosition, curbY + 0.005, crossZ);
-      group.add(padMesh);
-    }
-
-    return group;
-  }
-
-  /**
    * 指示標示（210）: 「横断歩道又は自転車横断帯あり」（路面ダイヤマーク ◇）
    * How: 横断歩道手前 30m / 50m の車線中央に、縦3.6m×横1.4mの中抜き白ひし形（◇）を4本の帯メッシュで形成する。
    * Why rotY の符号を [-angle, +angle, +angle, -angle] にするか:

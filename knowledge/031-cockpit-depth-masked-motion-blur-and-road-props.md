@@ -1,5 +1,6 @@
 ---
 title: 深度バッファマスクによる車内インテリア除外モーションブラーと日本の道路交通法準拠プロップ改修
+status: active
 tags:
   - graphics
   - roads

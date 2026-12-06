@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import type { GraphicsQuality } from "../types";
 
 export type ShibuyaTextureId =
   | "qfront"
@@ -39,6 +41,7 @@ export type ShibuyaTextureId =
 export interface ShibuyaTextureConfig {
   id: ShibuyaTextureId;
   url: string;
+  ktx2Url?: string;
   repeat?: [number, number];
   roughness?: number;
   metalness?: number;
@@ -333,13 +336,86 @@ export class ShibuyaTextureManager {
   private static instance: ShibuyaTextureManager | null = null;
   private textures = new Map<ShibuyaTextureId, THREE.Texture>();
   private glbTextures = new Map<ShibuyaTextureId, THREE.Texture>();
+  private materials = new Map<string, THREE.MeshStandardMaterial>();
+  private loadPromises = new Map<string, Promise<void>>();
   private loader: THREE.TextureLoader | null = null;
+  private ktx2Loader: KTX2Loader | null = null;
+  private preferKtx2 = false;
+  private currentQuality: GraphicsQuality = "high";
+  private maxAnisotropy = 8;
+  private activeAnisotropy = 8;
 
   public static getInstance(): ShibuyaTextureManager {
     if (!this.instance) {
       this.instance = new ShibuyaTextureManager();
     }
     return this.instance;
+  }
+
+  /**
+   * グラフィック品質プリセットとレンダラーの maxAnisotropy に連動して異方性フィルタリングを更新する。
+   * - high: min(8, maxAniso)
+   * - medium: min(4, maxAniso)
+   * - low: 1
+   */
+  public setGraphicsQuality(quality: GraphicsQuality, maxAnisotropy?: number): number {
+    this.currentQuality = quality;
+    const hasMaxAniso =
+      maxAnisotropy !== undefined && Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1;
+    if (hasMaxAniso) {
+      this.maxAnisotropy = Math.max(1, Math.floor(maxAnisotropy!));
+    }
+
+    const targetAniso =
+      quality === "low"
+        ? 1
+        : quality === "medium"
+          ? Math.min(4, this.maxAnisotropy)
+          : Math.min(8, this.maxAnisotropy);
+    this.activeAnisotropy = Math.max(1, targetAniso);
+
+    const applyToCache = (cache: Map<ShibuyaTextureId, THREE.Texture>): void => {
+      for (const tex of cache.values()) {
+        if (tex.anisotropy !== this.activeAnisotropy) {
+          tex.anisotropy = this.activeAnisotropy;
+          tex.needsUpdate = true;
+        }
+      }
+    };
+    applyToCache(this.textures);
+    applyToCache(this.glbTextures);
+
+    return this.activeAnisotropy;
+  }
+
+  public getGraphicsQuality(): GraphicsQuality {
+    return this.currentQuality;
+  }
+
+  public getActiveAnisotropy(): number {
+    return this.activeAnisotropy;
+  }
+
+  /**
+   * KTX2Loader（BasisU GPU圧縮テクスチャ）を有効化するフック。
+   * `.ktx2` アセットが存在する場合は KTX2 経由で VRAM を大幅削減し、未生成時は自動で JPG へフォールバックする。
+   */
+  public configureKtx2Loader(
+    renderer: THREE.WebGLRenderer,
+    transcoderPath = "/basis/",
+    preferKtx2 = true,
+  ): void {
+    const resolvedTranscoderPath = this.resolveTextureUrl(transcoderPath);
+    if (!this.ktx2Loader) {
+      this.ktx2Loader = new KTX2Loader();
+    }
+    this.ktx2Loader.setTranscoderPath(resolvedTranscoderPath);
+    this.ktx2Loader.detectSupport(renderer);
+    this.preferKtx2 = preferKtx2;
+  }
+
+  public setPreferKtx2(enabled: boolean): void {
+    this.preferKtx2 = enabled;
   }
 
   /**
@@ -390,6 +466,7 @@ export class ShibuyaTextureManager {
 
     const cfg = SHIBUYA_TEXTURE_CONFIGS[id];
     const isBrowser = typeof window !== "undefined";
+    const promiseKey = `${flipY ? "std" : "glb"}:${id}`;
 
     let texture: THREE.Texture;
     if (!isBrowser) {
@@ -401,195 +478,305 @@ export class ShibuyaTextureManager {
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.magFilter = THREE.LinearFilter;
       texture.needsUpdate = true;
+      this.loadPromises.set(promiseKey, Promise.resolve());
     } else {
       if (!this.loader) {
         this.loader = new THREE.TextureLoader();
       }
-      const resolvedUrl = this.resolveTextureUrl(cfg.url);
-      texture = this.loader.load(resolvedUrl);
-      texture.flipY = flipY;
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.wrapS = THREE.RepeatWrapping;
-      texture.wrapT = THREE.RepeatWrapping;
-      texture.generateMipmaps = true;
-      texture.minFilter = THREE.LinearMipmapLinearFilter;
-      texture.magFilter = THREE.LinearFilter;
-      if (cfg.repeat) {
-        texture.repeat.set(cfg.repeat[0], cfg.repeat[1]);
+      const resolvedJpgUrl = this.resolveTextureUrl(cfg.url);
+      let resolveLoad!: () => void;
+      const loadPromise = new Promise<void>((resolve) => {
+        resolveLoad = resolve;
+      });
+      this.loadPromises.set(promiseKey, loadPromise);
+
+      const applyCommonSettings = (tex: THREE.Texture): void => {
+        tex.flipY = flipY;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = this.activeAnisotropy;
+        if (cfg.repeat) {
+          tex.repeat.set(cfg.repeat[0], cfg.repeat[1]);
+        }
+      };
+
+      const shouldTryKtx2 = this.preferKtx2 && this.ktx2Loader !== null;
+      if (shouldTryKtx2) {
+        const ktx2RawUrl = cfg.ktx2Url ?? cfg.url.replace(/\.(jpg|jpeg|png)$/i, ".ktx2");
+        const resolvedKtx2Url = this.resolveTextureUrl(ktx2RawUrl);
+        // 先にプレースホルダー用 Texture を返しつつ、KTX2 ロード失敗時は JPG へフォールバック
+        texture = new THREE.Texture();
+        applyCommonSettings(texture);
+        this.ktx2Loader!.load(
+          resolvedKtx2Url,
+          (compressedTex) => {
+            applyCommonSettings(compressedTex);
+            compressedTex.name = flipY ? `ShibuyaTexKtx2_${id}` : `ShibuyaTexGlbKtx2_${id}`;
+            cache.set(id, compressedTex);
+            texture.image = compressedTex.image;
+            texture.mipmaps = compressedTex.mipmaps;
+            texture.format = compressedTex.format;
+            texture.type = compressedTex.type;
+            texture.needsUpdate = true;
+            resolveLoad();
+          },
+          undefined,
+          () => {
+            this.loader!.load(
+              resolvedJpgUrl,
+              (fallbackTex) => {
+                texture.image = fallbackTex.image;
+                texture.needsUpdate = true;
+                resolveLoad();
+              },
+              undefined,
+              () => resolveLoad(),
+            );
+          },
+        );
+      } else {
+        texture = this.loader.load(
+          resolvedJpgUrl,
+          () => resolveLoad(),
+          undefined,
+          () => resolveLoad(),
+        );
+        applyCommonSettings(texture);
       }
     }
 
-    texture.anisotropy = 8;
+    texture.anisotropy = this.activeAnisotropy;
     texture.name = flipY ? `ShibuyaTex_${id}` : `ShibuyaTexGlb_${id}`;
     cache.set(id, texture);
     return texture;
   }
 
+  private getOrCreateCachedMaterial(
+    cacheKey: string,
+    factory: () => THREE.MeshStandardMaterial,
+  ): THREE.MeshStandardMaterial {
+    const cached = this.materials.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    const created = factory();
+    this.materials.set(cacheKey, created);
+    return created;
+  }
+
   /**
-   * PLATEAU LOD2 写真ベースの実写ファサードマテリアル（中高層階カーテンウォール・窓サッシ）を生成する
+   * PLATEAU LOD2 写真ベースの実写ファサードマテリアル（中高層階カーテンウォール・窓サッシ）を取得する（キャッシュ共有）
    */
   public createPlateauLod2Material(isNight = false): THREE.MeshStandardMaterial {
-    const tex = this.getTexture("plateauLod2Facade");
-    const cfg = SHIBUYA_TEXTURE_CONFIGS.plateauLod2Facade;
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      roughness: cfg.roughness ?? 0.25,
-      metalness: cfg.metalness ?? 0.35,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: tex,
-      emissiveIntensity: isNight
-        ? (cfg.emissiveIntensityNight ?? 0.85)
-        : (cfg.emissiveIntensityDay ?? 0.12),
+    return this.getOrCreateCachedMaterial(`plateauLod2Facade_${isNight ? "night" : "day"}`, () => {
+      const tex = this.getTexture("plateauLod2Facade");
+      const cfg = SHIBUYA_TEXTURE_CONFIGS.plateauLod2Facade;
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: cfg.roughness ?? 0.25,
+        metalness: cfg.metalness ?? 0.35,
+        emissive: new THREE.Color(0xffffff),
+        emissiveMap: tex,
+        emissiveIntensity: isNight
+          ? (cfg.emissiveIntensityNight ?? 0.85)
+          : (cfg.emissiveIntensityDay ?? 0.12),
+      });
+      mat.name = "PlateauLod2PhotorealisticMat";
+      return mat;
     });
-    mat.name = "PlateauLod2PhotorealisticMat";
-    return mat;
   }
 
   /**
-   * PLATEAU LOD2 低層階・路面店舗・街路樹＆地面の映り込み実写マテリアルを生成する
+   * PLATEAU LOD2 低層階・路面店舗・街路樹＆地面の映り込み実写マテリアルを取得する（キャッシュ共有）
    */
   public createPlateauLod2StorefrontMaterial(isNight = false): THREE.MeshStandardMaterial {
-    const tex = this.getTexture("plateauLod2Storefront");
-    const cfg = SHIBUYA_TEXTURE_CONFIGS.plateauLod2Storefront;
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      roughness: cfg.roughness ?? 0.32,
-      metalness: cfg.metalness ?? 0.22,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: tex,
-      emissiveIntensity: isNight
-        ? (cfg.emissiveIntensityNight ?? 1.25)
-        : (cfg.emissiveIntensityDay ?? 0.22),
-    });
-    mat.name = "PlateauLod2StorefrontMat";
-    return mat;
+    return this.getOrCreateCachedMaterial(
+      `plateauLod2Storefront_${isNight ? "night" : "day"}`,
+      () => {
+        const tex = this.getTexture("plateauLod2Storefront");
+        const cfg = SHIBUYA_TEXTURE_CONFIGS.plateauLod2Storefront;
+        const mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          roughness: cfg.roughness ?? 0.32,
+          metalness: cfg.metalness ?? 0.22,
+          emissive: new THREE.Color(0xffffff),
+          emissiveMap: tex,
+          emissiveIntensity: isNight
+            ? (cfg.emissiveIntensityNight ?? 1.25)
+            : (cfg.emissiveIntensityDay ?? 0.22),
+        });
+        mat.name = "PlateauLod2StorefrontMat";
+        return mat;
+      },
+    );
   }
 
   /**
-   * PLATEAU LOD2 屋上・パラペット・エレベーター機械室塔屋マテリアルを生成する
+   * PLATEAU LOD2 屋上・パラペット・エレベーター機械室塔屋マテリアルを取得する（キャッシュ共有）
    */
   public createPlateauLod2RoofMaterial(isNight = false): THREE.MeshStandardMaterial {
-    const tex = this.getTexture("plateauLod2Roof");
-    const cfg = SHIBUYA_TEXTURE_CONFIGS.plateauLod2Roof;
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      roughness: cfg.roughness ?? 0.75,
-      metalness: cfg.metalness ?? 0.12,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: tex,
-      emissiveIntensity: isNight
-        ? (cfg.emissiveIntensityNight ?? 0.15)
-        : (cfg.emissiveIntensityDay ?? 0.02),
+    return this.getOrCreateCachedMaterial(`plateauLod2Roof_${isNight ? "night" : "day"}`, () => {
+      const tex = this.getTexture("plateauLod2Roof");
+      const cfg = SHIBUYA_TEXTURE_CONFIGS.plateauLod2Roof;
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: cfg.roughness ?? 0.75,
+        metalness: cfg.metalness ?? 0.12,
+        emissive: new THREE.Color(0xffffff),
+        emissiveMap: tex,
+        emissiveIntensity: isNight
+          ? (cfg.emissiveIntensityNight ?? 0.15)
+          : (cfg.emissiveIntensityDay ?? 0.02),
+      });
+      mat.name = "PlateauLod2RoofMat";
+      return mat;
     });
-    mat.name = "PlateauLod2RoofMat";
-    return mat;
   }
 
   /**
-   * 遠景（LOD2）用の軽量プロキシマテリアルを生成する（単一ドローコール・テクスチャMipmap・低負荷シェーディング）
+   * 遠景（LOD2）用の軽量プロキシマテリアルを取得する（キャッシュ共有・単一ドローコール・テクスチャMipmap・低負荷シェーディング）
    */
   public createPlateauLod2ProxyMaterial(isNight = false): THREE.MeshStandardMaterial {
-    const tex = this.getTexture("plateauLod2Proxy");
-    const emissiveTex = this.getTexture("plateauLod2ProxyEmissive");
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      roughness: 0.65,
-      metalness: 0.15,
-      emissive: new THREE.Color(0xffe8ba),
-      emissiveMap: emissiveTex,
-      emissiveIntensity: isNight ? 0.45 : 0.05,
+    return this.getOrCreateCachedMaterial(`plateauLod2Proxy_${isNight ? "night" : "day"}`, () => {
+      const tex = this.getTexture("plateauLod2Proxy");
+      const emissiveTex = this.getTexture("plateauLod2ProxyEmissive");
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.65,
+        metalness: 0.15,
+        emissive: new THREE.Color(0xffe8ba),
+        emissiveMap: emissiveTex,
+        emissiveIntensity: isNight ? 0.45 : 0.05,
+      });
+      mat.name = "PlateauLod2ProxyMat";
+      return mat;
     });
-    mat.name = "PlateauLod2ProxyMat";
-    return mat;
   }
 
   /**
-   * 街頭商業ビル・路面店舗用の実写マテリアルを生成する
+   * 街頭商業ビル・路面店舗用の実写マテリアルを取得する（キャッシュ共有）
    */
   public createCommercialStorefrontMaterial(isNight = false): THREE.MeshStandardMaterial {
-    const tex = this.getTexture("commercialFacade");
-    const cfg = SHIBUYA_TEXTURE_CONFIGS.commercialFacade;
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      roughness: cfg.roughness ?? 0.38,
-      metalness: cfg.metalness ?? 0.18,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: tex,
-      emissiveIntensity: isNight
-        ? (cfg.emissiveIntensityNight ?? 0.95)
-        : (cfg.emissiveIntensityDay ?? 0.18),
+    return this.getOrCreateCachedMaterial(`commercialFacade_${isNight ? "night" : "day"}`, () => {
+      const tex = this.getTexture("commercialFacade");
+      const cfg = SHIBUYA_TEXTURE_CONFIGS.commercialFacade;
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: cfg.roughness ?? 0.38,
+        metalness: cfg.metalness ?? 0.18,
+        emissive: new THREE.Color(0xffffff),
+        emissiveMap: tex,
+        emissiveIntensity: isNight
+          ? (cfg.emissiveIntensityNight ?? 0.95)
+          : (cfg.emissiveIntensityDay ?? 0.18),
+      });
+      mat.name = "ShibuyaRoadsideCommercialMat";
+      return mat;
     });
-    mat.name = "ShibuyaRoadsideCommercialMat";
-    return mat;
   }
 
   /**
-   * スクランブル交差点・屋外大型LEDビジョン用の発光マテリアルを生成する
+   * スクランブル交差点・屋外大型LEDビジョン用の発光マテリアルを取得する（キャッシュ共有）
    */
   public createBillboardMaterial(
     type: "qfront" | "billboards" | "magnet" = "billboards",
     isNight = false,
   ): THREE.MeshStandardMaterial {
-    const tex = this.getTexture(type);
-    const cfg = SHIBUYA_TEXTURE_CONFIGS[type];
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      roughness: cfg.roughness ?? 0.15,
-      metalness: cfg.metalness ?? 0.22,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: tex,
-      emissiveIntensity: isNight
-        ? (cfg.emissiveIntensityNight ?? 1.15)
-        : (cfg.emissiveIntensityDay ?? 0.35),
+    return this.getOrCreateCachedMaterial(`billboard_${type}_${isNight ? "night" : "day"}`, () => {
+      const tex = this.getTexture(type);
+      const cfg = SHIBUYA_TEXTURE_CONFIGS[type];
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: cfg.roughness ?? 0.15,
+        metalness: cfg.metalness ?? 0.22,
+        emissive: new THREE.Color(0xffffff),
+        emissiveMap: tex,
+        emissiveIntensity: isNight
+          ? (cfg.emissiveIntensityNight ?? 1.15)
+          : (cfg.emissiveIntensityDay ?? 0.35),
+      });
+      const typeLabel = type === "qfront" ? "Qfront" : type === "magnet" ? "Magnet" : "Billboard";
+      mat.name = `Shibuya${typeLabel}Mat`;
+      return mat;
     });
-    const typeLabel = type === "qfront" ? "Qfront" : type === "magnet" ? "Magnet" : "Billboard";
-    mat.name = `Shibuya${typeLabel}Mat`;
-    return mat;
   }
 
   /**
-   * 首都高速3号渋谷線 案内標識用マテリアルを生成する
+   * 首都高速3号渋谷線 案内標識用マテリアルを取得する（キャッシュ共有）
    */
   public createShutokoHighwaySignMaterial(isNight = false): THREE.MeshStandardMaterial {
-    const tex = this.getTexture("shutokoSign");
-    const cfg = SHIBUYA_TEXTURE_CONFIGS.shutokoSign;
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      roughness: cfg.roughness ?? 0.28,
-      metalness: cfg.metalness ?? 0.12,
-      emissive: new THREE.Color(0x059669),
-      emissiveIntensity: isNight
-        ? (cfg.emissiveIntensityNight ?? 0.85)
-        : (cfg.emissiveIntensityDay ?? 0.06),
+    return this.getOrCreateCachedMaterial(`shutokoSign_${isNight ? "night" : "day"}`, () => {
+      const tex = this.getTexture("shutokoSign");
+      const cfg = SHIBUYA_TEXTURE_CONFIGS.shutokoSign;
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: cfg.roughness ?? 0.28,
+        metalness: cfg.metalness ?? 0.12,
+        emissive: new THREE.Color(0x059669),
+        emissiveIntensity: isNight
+          ? (cfg.emissiveIntensityNight ?? 0.85)
+          : (cfg.emissiveIntensityDay ?? 0.06),
+      });
+      mat.name = "ShutokoHighwaySignPBRMat";
+      return mat;
     });
-    mat.name = "ShutokoHighwaySignPBRMat";
-    return mat;
   }
 
   /**
-   * 全テクスチャの一括プリロード（`/boost` オプション用）
+   * 全テクスチャの一括プリロード（`/boost` オプション用）。
+   * TextureLoader / KTX2Loader の完了コールバックに基づく Promise を待機するため、
+   * ImageBitmap や KTX2 圧縮テクスチャでも完了前に早期 resolve されない。
    */
-  public async preloadAll(): Promise<void> {
+  public async preloadAll(includeGlb = false): Promise<void> {
     const isBrowser = typeof window !== "undefined";
     if (!isBrowser) {
       return;
     }
-    const promises = (Object.keys(SHIBUYA_TEXTURE_CONFIGS) as ShibuyaTextureId[]).map(
-      (id) =>
-        new Promise<void>((resolve) => {
-          const tex = this.getTexture(id);
-          const img = tex.image as HTMLImageElement | undefined;
-          if (img && typeof img.complete === "boolean" && img.complete) {
-            resolve();
-          } else if (img && typeof img.addEventListener === "function") {
-            img.addEventListener("load", () => resolve(), { once: true });
-            img.addEventListener("error", () => resolve(), { once: true });
-          } else {
-            resolve();
-          }
-        }),
-    );
+    const ids = Object.keys(SHIBUYA_TEXTURE_CONFIGS) as ShibuyaTextureId[];
+    const promises: Promise<void>[] = [];
+    for (const id of ids) {
+      this.getTexture(id);
+      const stdPromise = this.loadPromises.get(`std:${id}`);
+      if (stdPromise) {
+        promises.push(stdPromise);
+      }
+      if (includeGlb) {
+        this.getGlbTexture(id);
+        const glbPromise = this.loadPromises.get(`glb:${id}`);
+        if (glbPromise) {
+          promises.push(glbPromise);
+        }
+      }
+    }
     await Promise.all(promises);
+  }
+
+  /**
+   * キャッシュ済みテクスチャ・マテリアル・KTX2Loader をすべて GPU メモリから安全に解放する。
+   */
+  public dispose(): void {
+    for (const mat of this.materials.values()) {
+      mat.dispose();
+    }
+    this.materials.clear();
+
+    for (const tex of this.textures.values()) {
+      tex.dispose();
+    }
+    this.textures.clear();
+
+    for (const tex of this.glbTextures.values()) {
+      tex.dispose();
+    }
+    this.glbTextures.clear();
+
+    this.loadPromises.clear();
+    this.ktx2Loader?.dispose();
+    this.ktx2Loader = null;
   }
 }
 

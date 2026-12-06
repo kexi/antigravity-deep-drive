@@ -1,5 +1,6 @@
 ---
 title: 物理ベース大気散乱・3Dボリュメトリック雲・太陽・月・星空 空シェーダー (Atmospheric Dynamic Sky Shader)
+status: active
 tags:
   - graphics
 trust_signals:

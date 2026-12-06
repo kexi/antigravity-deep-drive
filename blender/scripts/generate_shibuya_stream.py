@@ -28,6 +28,8 @@
 import json
 import math
 import os
+import sys
+from pathlib import Path
 
 import bpy
 
@@ -37,15 +39,12 @@ import bpy
 import bmesh
 from mathutils import Vector
 
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
 
-def clean_scene():
-    """既存の全オブジェクト・メッシュ・マテリアルをクリアする"""
-    for obj in list(bpy.data.objects):
-        bpy.data.objects.remove(obj, do_unlink=True)
-    for mesh in list(bpy.data.meshes):
-        bpy.data.meshes.remove(mesh, do_unlink=True)
-    for mat in list(bpy.data.materials):
-        bpy.data.materials.remove(mat, do_unlink=True)
+from common.export_utils import export_glb  # noqa: E402
+from common.scene_utils import clean_scene, resolve_temp_dir  # noqa: E402
 
 
 def create_material(
@@ -793,6 +792,131 @@ def add_extruded_arc_ring(
         f_start.material_index = mat_idx
         f_end = bm.faces.new([front_inner[-1], front_outer[-1], back_outer[-1], back_inner[-1]])
         f_end.material_index = mat_idx
+
+
+def add_extruded_profile_x(
+    bm: bmesh.types.BMesh,
+    x_start: float,
+    x_end: float,
+    y_center: float,
+    profile_yz_top: list[tuple[float, float]],
+    thickness: float,
+    mat_idx: int = 0,
+    cap_mat_idx: int | None = None,
+):
+    """
+    YZ 平面上の曲線断面プロファイル (y_offset, z_abs) を X 軸方向 [x_start .. x_end] にスイープし、
+    厚み thickness を持ったソリッドシェル（上下面＋前後小口＋両端面）を bmesh に追加する。
+    """
+    n_pts = len(profile_yz_top)
+    if n_pts < 2:
+        return
+    edge_mat = mat_idx if cap_mat_idx is None else cap_mat_idx
+    uv_layer = bm.loops.layers.uv.verify()
+
+    top_start = []
+    top_end = []
+    bot_start = []
+    bot_end = []
+
+    for i, (py, pz) in enumerate(profile_yz_top):
+        # 隣接点から断面内の垂直法線を求めて厚み方向オフセット
+        y_prev, z_prev = profile_yz_top[max(0, i - 1)]
+        y_next, z_next = profile_yz_top[min(n_pts - 1, i + 1)]
+        ty = y_next - y_prev
+        tz = z_next - z_prev
+        length = math.hypot(ty, tz)
+        if length < 1e-6:
+            ny, nz = 0.0, 1.0
+        else:
+            ny, nz = -tz / length, ty / length
+            if nz < 0.0:
+                ny, nz = -ny, -nz
+
+        wy = y_center + py
+        top_start.append(bm.verts.new(Vector((x_start, wy, pz))))
+        top_end.append(bm.verts.new(Vector((x_end, wy, pz))))
+        bot_start.append(bm.verts.new(Vector((x_start, wy - ny * thickness, pz - nz * thickness))))
+        bot_end.append(bm.verts.new(Vector((x_end, wy - ny * thickness, pz - nz * thickness))))
+
+    for i in range(n_pts - 1):
+        u0 = i / (n_pts - 1)
+        u1 = (i + 1) / (n_pts - 1)
+        # 上面
+        f_top = bm.faces.new([top_start[i], top_end[i], top_end[i + 1], top_start[i + 1]])
+        f_top.material_index = mat_idx
+        f_top.loops[0][uv_layer].uv = Vector((0.0, u0))
+        f_top.loops[1][uv_layer].uv = Vector((1.0, u0))
+        f_top.loops[2][uv_layer].uv = Vector((1.0, u1))
+        f_top.loops[3][uv_layer].uv = Vector((0.0, u1))
+        # 下面
+        f_bot = bm.faces.new([bot_start[i + 1], bot_end[i + 1], bot_end[i], bot_start[i]])
+        f_bot.material_index = mat_idx
+        f_bot.loops[0][uv_layer].uv = Vector((0.0, u1))
+        f_bot.loops[1][uv_layer].uv = Vector((1.0, u1))
+        f_bot.loops[2][uv_layer].uv = Vector((1.0, u0))
+        f_bot.loops[3][uv_layer].uv = Vector((0.0, u0))
+        # X 始端・終端側面
+        f_xs = bm.faces.new([bot_start[i], top_start[i], top_start[i + 1], bot_start[i + 1]])
+        f_xs.material_index = edge_mat
+        f_xe = bm.faces.new([top_end[i], bot_end[i], bot_end[i + 1], top_end[i + 1]])
+        f_xe.material_index = edge_mat
+
+    # Y 両端の軒先小口キャップ
+    f_y0 = bm.faces.new([bot_start[0], bot_end[0], top_end[0], top_start[0]])
+    f_y0.material_index = edge_mat
+    f_y1 = bm.faces.new([top_start[-1], top_end[-1], bot_end[-1], bot_start[-1]])
+    f_y1.material_index = edge_mat
+
+
+def add_sloped_span_box(
+    bm: bmesh.types.BMesh,
+    p0: Vector,
+    p1: Vector,
+    width: float,
+    thickness: float,
+    mat_idx: int = 0,
+):
+    """3D 2点 p0 -> p1 を結ぶ傾斜/水平スパンボックス（幅 width, 厚み thickness）を追加する"""
+    span_vec = p1 - p0
+    if span_vec.length < 1e-4:
+        return
+    t = span_vec.normalized()
+    horiz = Vector((span_vec.x, span_vec.y, 0.0))
+    if horiz.length < 1e-4:
+        n = Vector((0.0, 1.0, 0.0))
+    else:
+        hn = horiz.normalized()
+        n = Vector((-hn.y, hn.x, 0.0))
+    u = n.cross(t).normalized()
+    hw = width * 0.5
+    ht = thickness * 0.5
+
+    pts = [
+        p0 - n * hw - u * ht,
+        p1 - n * hw - u * ht,
+        p1 + n * hw - u * ht,
+        p0 + n * hw - u * ht,
+        p0 - n * hw + u * ht,
+        p1 - n * hw + u * ht,
+        p1 + n * hw + u * ht,
+        p0 + n * hw + u * ht,
+    ]
+    verts = [bm.verts.new(p) for p in pts]
+    uv_layer = bm.loops.layers.uv.verify()
+    uvs = [Vector((0.0, 0.0)), Vector((1.0, 0.0)), Vector((1.0, 1.0)), Vector((0.0, 1.0))]
+    for quad in [
+        (0, 3, 2, 1),
+        (4, 5, 6, 7),
+        (0, 1, 5, 4),
+        (2, 3, 7, 6),
+        (0, 4, 7, 3),
+        (1, 2, 6, 5),
+    ]:
+        f = bm.faces.new([verts[quad[0]], verts[quad[1]], verts[quad[2]], verts[quad[3]]])
+        f.material_index = mat_idx
+        for li, uv in enumerate(uvs):
+            f.loops[li][uv_layer].uv = uv
 
 
 def add_3d_stream_architectural_emblem(
@@ -2783,7 +2907,7 @@ def build_shibuya_pedestrian_deck_and_rail_overpass(
     # 1b. 渋谷駅東口歩道橋：明治通り横断スパン (-776, 400)
     add_skywalk_span(-776.0, 400.0, 0.9547, -0.2976, span_len=62.0, width=5.6, deck_h=8.35)
 
-    # 2. 東京メトロ銀座線 渋谷駅新駅舎（M字アーチ屋根ホーム）
+    # 2. 東京メトロ銀座線 渋谷駅新駅舎（内藤廣設計・象徴的M字アーチ屋根ホーム）
     # (-835, 315) -> Blender (bx = -85.0, by = 212.6), 東西スパン 122m で明治通り (-802, 315) 上空を横断
     ginza_wx = -835.0
     ginza_wz = 315.0
@@ -2791,34 +2915,159 @@ def build_shibuya_pedestrian_deck_and_rail_overpass(
     ginza_bx = ginza_wx - (-750.0)  # -85.0
     ginza_by = 527.6 - ginza_wz  # 212.6
     ginza_span_x = 122.0
-    ginza_depth_y = 14.4
+    ginza_depth_y = 15.6
+    ginza_half_y = ginza_depth_y * 0.5  # 7.8m
 
+    # 2a. 下部ホーム床版＆コンコース構造桁（桁下 Z = ginza_base_z + 14.2m >= Meiji-dori + 13.8m）
     add_box(
         bm,
-        center=Vector((ginza_bx, ginza_by, ginza_base_z + 14.8)),
-        size=Vector((ginza_span_x, ginza_depth_y, 1.2)),
-        mat_idx=8,
+        center=Vector((ginza_bx, ginza_by, ginza_base_z + 14.70)),
+        size=Vector((ginza_span_x, ginza_depth_y - 1.0, 1.00)),
+        mat_idx=8,  # ShutokoConcretePier
     )
-    add_box(
-        bm,
-        center=Vector((ginza_bx, ginza_by, ginza_base_z + 16.8)),
-        size=Vector((ginza_span_x - 0.8, ginza_depth_y - 0.7, 2.8)),
-        mat_idx=1,
-    )
-    add_box(
-        bm,
-        center=Vector((ginza_bx, ginza_by, ginza_base_z + 18.6)),
-        size=Vector((ginza_span_x + 2.0, ginza_depth_y + 0.8, 0.85)),
-        mat_idx=0,
-    )
-    for arch_idx in range(17):
-        ax = ginza_bx - ginza_span_x * 0.5 + (arch_idx + 0.5) * (ginza_span_x / 17.0)
+    for side_s in [-1.0, 1.0]:
         add_box(
             bm,
-            center=Vector((ax, ginza_by, ginza_base_z + 17.2)),
-            size=Vector((0.55, ginza_depth_y + 1.0, 3.6)),
-            mat_idx=0,
+            center=Vector(
+                (ginza_bx, ginza_by + side_s * (ginza_half_y - 0.65), ginza_base_z + 14.95)
+            ),
+            size=Vector((ginza_span_x + 0.6, 0.45, 0.52)),
+            mat_idx=0,  # StreamWhitePanel（床版エッジトリム）
         )
+        add_box(
+            bm,
+            center=Vector((ginza_bx, ginza_by + side_s * 6.2, ginza_base_z + 14.24)),
+            size=Vector((ginza_span_x - 4.0, 0.32, 0.10)),
+            mat_idx=6,  # WarmPlazaGlow（ホーム下ライン照明）
+        )
+
+    # 2b. 連続ガラスカーテンウォール側壁＋プラットフォーム内部ウォーム発光コア（Z = +15.2m .. +18.0m）
+    add_box(
+        bm,
+        center=Vector((ginza_bx, ginza_by, ginza_base_z + 16.55)),
+        size=Vector((ginza_span_x - 3.6, ginza_depth_y - 4.2, 1.90)),
+        mat_idx=6,  # WarmPlazaGlow（ホーム内照明コア）
+    )
+    for side_s in [-1.0, 1.0]:
+        wall_y = ginza_by + side_s * 6.90
+        add_box(
+            bm,
+            center=Vector((ginza_bx, wall_y, ginza_base_z + 16.60)),
+            size=Vector((ginza_span_x - 1.2, 0.22, 2.80)),
+            mat_idx=1,  # StreamCurtainGlass
+        )
+        # 上下ダークスチールサッシ帯
+        for sill_z in [15.25, 17.95]:
+            add_box(
+                bm,
+                center=Vector((ginza_bx, wall_y + side_s * 0.08, ginza_base_z + sill_z)),
+                size=Vector((ginza_span_x - 0.8, 0.28, 0.24)),
+                mat_idx=2,  # StreamDarkVoidSteel
+            )
+
+    # 2c. 湾曲M字アーチ屋根シェル（中央谷 + 対称双峰アーチ + 中央スカイライト + 17連M字鉄骨ポータルリブ）
+    def ginza_m_arch_z(u_norm: float) -> float:
+        return (
+            ginza_base_z
+            + 18.0
+            + 0.40 * (1.0 - u_norm * u_norm)
+            + 2.10 * (math.sin(math.pi * u_norm) ** 2)
+        )
+
+    m_segs = 24
+    m_profile = [
+        (
+            (-1.0 + 2.0 * (i / m_segs)) * ginza_half_y,
+            ginza_m_arch_z(-1.0 + 2.0 * (i / m_segs)),
+        )
+        for i in range(m_segs + 1)
+    ]
+    add_extruded_profile_x(
+        bm,
+        x_start=ginza_bx - ginza_span_x * 0.5 - 1.0,
+        x_end=ginza_bx + ginza_span_x * 0.5 + 1.0,
+        y_center=ginza_by,
+        profile_yz_top=m_profile,
+        thickness=0.42,
+        mat_idx=0,  # StreamWhitePanel
+        cap_mat_idx=2,
+    )
+    # 中央谷のスカイライト採光帯（|u| <= 0.14）
+    sky_segs = 6
+    sky_profile = [
+        (
+            (-0.14 + 0.28 * (i / sky_segs)) * ginza_half_y,
+            ginza_m_arch_z(-0.14 + 0.28 * (i / sky_segs)) + 0.08,
+        )
+        for i in range(sky_segs + 1)
+    ]
+    add_extruded_profile_x(
+        bm,
+        x_start=ginza_bx - ginza_span_x * 0.5 + 1.0,
+        x_end=ginza_bx + ginza_span_x * 0.5 - 1.0,
+        y_center=ginza_by,
+        profile_yz_top=sky_profile,
+        thickness=0.18,
+        mat_idx=1,  # StreamCurtainGlass
+        cap_mat_idx=10,
+    )
+    for sky_side in [-1.0, 1.0]:
+        add_box(
+            bm,
+            center=Vector((ginza_bx, ginza_by + sky_side * 1.12, ginza_m_arch_z(0.14) + 0.04)),
+            size=Vector((ginza_span_x - 2.0, 0.16, 0.14)),
+            mat_idx=10,  # ShibuyaSkyEdgeGlow
+        )
+
+    # 17連の湾曲M字鉄骨ポータルフレームリブ＆側壁縦柱
+    rib_profile = [
+        (
+            (-1.0 + 2.0 * (i / m_segs)) * (ginza_half_y + 0.16),
+            ginza_m_arch_z(-1.0 + 2.0 * (i / m_segs)) + 0.16,
+        )
+        for i in range(m_segs + 1)
+    ]
+    for arch_idx in range(17):
+        ax = ginza_bx - ginza_span_x * 0.5 + (arch_idx + 0.5) * (ginza_span_x / 17.0)
+        add_extruded_profile_x(
+            bm,
+            x_start=ax - 0.20,
+            x_end=ax + 0.20,
+            y_center=ginza_by,
+            profile_yz_top=rib_profile,
+            thickness=0.46,
+            mat_idx=3,  # StreamGalvanizedFrame
+        )
+        for side_s in [-1.0, 1.0]:
+            add_box(
+                bm,
+                center=Vector((ax, ginza_by + side_s * 7.22, ginza_base_z + 16.55)),
+                size=Vector((0.38, 0.44, 3.10)),
+                mat_idx=3,  # StreamGalvanizedFrame
+            )
+            add_box(
+                bm,
+                center=Vector((ax, ginza_by + side_s * 6.96, ginza_base_z + 16.60)),
+                size=Vector((0.20, 0.26, 2.85)),
+                mat_idx=2,  # StreamDarkVoidSteel（ガラスマリオン）
+            )
+
+    # 東西両端ゲーブルガラス壁＆ポータル額縁
+    for end_s in [-1.0, 1.0]:
+        ex = ginza_bx + end_s * (ginza_span_x * 0.5 - 0.5)
+        add_box(
+            bm,
+            center=Vector((ex, ginza_by, ginza_base_z + 16.95)),
+            size=Vector((0.32, ginza_depth_y - 1.6, 3.60)),
+            mat_idx=1,  # StreamCurtainGlass
+        )
+        add_box(
+            bm,
+            center=Vector((ex + end_s * 0.18, ginza_by, ginza_base_z + 15.25)),
+            size=Vector((0.36, ginza_depth_y - 1.2, 0.34)),
+            mat_idx=2,  # StreamDarkVoidSteel
+        )
+
     # 銀座線駅舎 東西支持橋脚（JR線路側・明治通り東側歩道に接地）
     for pier_wx in [-884.0, -778.0]:
         p_bx = pier_wx - (-750.0)
@@ -3567,73 +3816,67 @@ def build_shibuya_qfront_109_complex(
 
     front_x = qf_cx - qf_w * 0.5  # bx = 293.0（スクランブル交差点正対南面）
 
-    # 1a. 1F SHIBUYA TSUTAYA 路面ガラスストアフロント＆奥まったアーケード（Z = 0.0m .. 4.75m）
-    # `step_249_shot_1.png` で暗いグレー箱に見えていた 1F を、実写ストリートビューに準拠した
-    # 「高輝度店内照明ディスプレイ＋バックライト白サインヘッダ＋自動ドア入口＋トランサム縦マリオン＋奥まったアーケード柱」で構築
+    # 1a. 1F SHIBUYA TSUTAYA 路面ガラスストアフロント＆深みのあるアーケード（Z = 0.0m .. 4.75m）
     # 足元御影石風ダーク幅木（Z = 0.0m .. 0.22m）
     add_box(
         bm,
-        center=Vector((front_x - 0.24, qf_cy, 0.11)),
-        size=Vector((0.52, qf_d - 0.2, 0.22)),
+        center=Vector((front_x - 0.28, qf_cy, 0.11)),
+        size=Vector((0.64, qf_d - 0.2, 0.22)),
         mat_idx=2,  # StreamDarkVoidSteel
     )
-    # 1F 奥まった高輝度店内ショーケース（Z = 0.22m .. 3.88m）:
-    # `ShibuyaQfrontMedia` (dayIntensity=0.90) の下部ウォーム店内領域 v=[0.0, 0.155] を 1:1 スケールで展開し、
-    # 昼間でも2Fスターバックスと同等の明るい暖色店内空間（書棚・照明天井・ガラス扉）を鮮明に表現する
+    # 1F 奥まった高輝度店内ショーケース（Z = 0.22m .. 3.88m）
     add_box(
         bm,
-        center=Vector((front_x - 0.12, qf_cy, 2.05)),
-        size=Vector((0.16, qf_d - 0.8, 3.66)),
+        center=Vector((front_x - 0.14, qf_cy, 2.05)),
+        size=Vector((0.14, qf_d - 0.8, 3.66)),
         mat_idx=14,  # ShibuyaQfrontMedia（高輝度ウォーム店舗インテリア）
         uv_rect=(0.0, 0.0, 1.0, 0.155),
     )
     # 1F 店内天井のウォームLED照明コープ（Z = 3.62m .. 3.86m）
     add_box(
         bm,
-        center=Vector((front_x - 0.20, qf_cy, 3.74)),
+        center=Vector((front_x - 0.22, qf_cy, 3.74)),
         size=Vector((0.18, qf_d - 1.0, 0.22)),
         mat_idx=6,  # WarmPlazaGlow
     )
-    # 1F バックライト店舗ファシアサインヘッダ帯（Z = 3.88m .. 4.52m: "SHIBUYA TSUTAYA" 白発光サインバンド）
+    # 1F バックライト店舗ファシアサインヘッダ帯（Z = 3.88m .. 4.52m）
     add_box(
         bm,
-        center=Vector((front_x - 0.26, qf_cy, 4.20)),
-        size=Vector((0.26, qf_d - 0.6, 0.64)),
+        center=Vector((front_x - 0.36, qf_cy, 4.20)),
+        size=Vector((0.28, qf_d - 0.6, 0.64)),
         mat_idx=2,  # StreamDarkVoidSteel（サインヘッダ外枠）
     )
     for sign_bay_y, sign_bay_w in [(-5.1, 4.0), (0.0, 5.2), (5.1, 4.0)]:
-        # バックライトホワイトアクリル看板面
         add_box(
             bm,
-            center=Vector((front_x - 0.34, qf_cy + sign_bay_y, 4.20)),
+            center=Vector((front_x - 0.44, qf_cy + sign_bay_y, 4.20)),
             size=Vector((0.16, sign_bay_w, 0.44)),
             mat_idx=0,  # StreamWhitePanel
         )
-        # サイン上下の暖色・シアンバックライトエッジ
         add_box(
             bm,
-            center=Vector((front_x - 0.36, qf_cy + sign_bay_y, 4.44)),
+            center=Vector((front_x - 0.46, qf_cy + sign_bay_y, 4.44)),
             size=Vector((0.14, sign_bay_w - 0.2, 0.07)),
             mat_idx=10,  # ShibuyaSkyEdgeGlow
         )
         add_box(
             bm,
-            center=Vector((front_x - 0.36, qf_cy + sign_bay_y, 3.96)),
+            center=Vector((front_x - 0.46, qf_cy + sign_bay_y, 3.96)),
             size=Vector((0.14, sign_bay_w - 0.2, 0.07)),
             mat_idx=6,  # WarmPlazaGlow
         )
-    # 1F アーケード構造ピラー（4本のステンレス被覆コラムが奥行 0.38m の立体アーケードを形成）
-    for pil_y in [-7.35, -3.0, 3.0, 7.35]:
+    # 1F アーケード構造ピラー（4本のステンレス被覆コラムが奥まった立体アーケードを形成）
+    for pil_y in [-7.30, -3.0, 3.0, 7.30]:
         add_box(
             bm,
-            center=Vector((front_x - 0.30, qf_cy + pil_y, 2.35)),
-            size=Vector((0.38, 0.44, 4.70)),
+            center=Vector((front_x - 0.48, qf_cy + pil_y, 2.35)),
+            size=Vector((0.40, 0.44, 4.70)),
             mat_idx=3,  # StreamGalvanizedFrame
         )
         add_box(
             bm,
-            center=Vector((front_x - 0.34, qf_cy + pil_y, 2.35)),
-            size=Vector((0.34, 0.24, 4.66)),
+            center=Vector((front_x - 0.52, qf_cy + pil_y, 2.35)),
+            size=Vector((0.36, 0.24, 4.66)),
             mat_idx=2,  # StreamDarkVoidSteel
         )
     # 1F 中央＆左右エントランス自動ドアポータル枠（Z = 0.15m .. 3.25m）＋ ドア無目バー ＋ 縦トランサムマリオン
@@ -3641,11 +3884,10 @@ def build_shibuya_qfront_109_complex(
         bm,
         center=Vector((front_x - 0.30, qf_cy, 3.22)),
         size=Vector((0.28, qf_d - 0.8, 0.18)),
-        mat_idx=3,  # StreamGalvanizedFrame（1F全幅ドア上無目トランサムバー）
+        mat_idx=3,  # StreamGalvanizedFrame
     )
     for door_cy in [-5.1, 0.0, 5.1]:
         door_w = 3.4 if door_cy == 0.0 else 2.6
-        # 自動ドア枠（左・右・中央合わせ目・下部キックプレート）
         for df_off in [-door_w * 0.5, door_w * 0.5]:
             add_box(
                 bm,
@@ -3675,7 +3917,7 @@ def build_shibuya_qfront_109_complex(
             mat_idx=2,  # StreamDarkVoidSteel
         )
 
-    # 1F 店舗エントランス庇キャノピー & 軒裏ウォームダウンライト天井（Z = 4.62m .. 4.92m）
+    # 1F 店舗エントランス庇キャノピー & 軒裏ウォームダウンライトポッド（Z = 4.55m .. 4.92m）
     add_box(
         bm,
         center=Vector((front_x - 0.68, qf_cy, 4.76)),
@@ -3686,13 +3928,13 @@ def build_shibuya_qfront_109_complex(
         bm,
         center=Vector((front_x - 1.26, qf_cy, 4.76)),
         size=Vector((0.12, qf_d - 0.6, 0.22)),
-        mat_idx=3,  # StreamGalvanizedFrame（庇先端ステンレスエッジ）
+        mat_idx=3,  # StreamGalvanizedFrame
     )
     add_box(
         bm,
         center=Vector((front_x - 0.66, qf_cy, 4.58)),
         size=Vector((0.96, qf_d - 1.0, 0.10)),
-        mat_idx=0,  # StreamWhitePanel（明るい軒裏天井パネル）
+        mat_idx=0,  # StreamWhitePanel
     )
     add_box(
         bm,
@@ -3700,6 +3942,15 @@ def build_shibuya_qfront_109_complex(
         size=Vector((0.32, qf_d - 1.2, 0.08)),
         mat_idx=6,  # WarmPlazaGlow（庇裏ライン照明）
     )
+    for dl_y in [-5.8, -3.5, -1.2, 1.2, 3.5, 5.8]:
+        add_cylinder_z(
+            bm,
+            center=Vector((front_x - 0.56, qf_cy + dl_y, 4.53)),
+            radius=0.14,
+            height=0.06,
+            segments=8,
+            mat_idx=6,  # WarmPlazaGlow（軒裏ダウンライト）
+        )
 
     # 1b. 2F SHIBUYA TSUTAYA / STARBUCKS 展望カフェガラス帯（Z = 4.95m .. 9.75m）
     # `shibuya_qfront.jpg` 下部の実写スターバックス窓領域 v=[0.0, 0.195] を 2F に正確配置
@@ -3787,15 +4038,37 @@ def build_shibuya_qfront_109_complex(
                 mat_idx=2,  # StreamDarkVoidSteel
             )
 
-    # 1d. 3F〜7F スクランブル交差点直視 巨大湾曲LEDビジョン「Q'S EYE」＆「QFRONT / TSUTAYA」サイン (Z = 10.2m .. 38.6m)
-    # `uv_rect=(0.0, 0.195, 1.0, 1.0)` により、3F位置に2Fスタバ窓が二重表示されるバグを完全根絶
-    add_box(
+    # 1d. 3F〜7F スクランブル交差点直視 巨大湾曲LEDビジョン「Q'S EYE」＆額縁ベゼル (Z = 10.2m .. 38.6m)
+    qe_r = 28.0
+    qe_half_ang = math.asin(7.05 / qe_r)
+    qe_cx = front_x + qe_r - 0.80
+    add_cylindrical_panel_z(
         bm,
-        center=Vector((front_x - 0.18, qf_cy, 24.4)),
-        size=Vector((0.68, qf_d - 1.2, 28.4)),
+        center=Vector((qe_cx, qf_cy, 24.4)),
+        r_inner=qe_r - 0.28,
+        r_outer=qe_r,
+        height=28.4,
+        start_rad=math.pi - qe_half_ang,
+        end_rad=math.pi + qe_half_ang,
+        segments=20,
         mat_idx=14,  # ShibuyaQfrontMedia
+        inner_mat_idx=2,
         uv_rect=(0.0, 0.195, 1.0, 1.0),
     )
+    # 湾曲スクリーン左右の凹型ダークスチール額縁ベゼル＆シアン/マゼンタ縁取り（斜め視点でも文字が隠れないよう外縁・奥行きを調整）
+    for side_y in [-1.0, 1.0]:
+        add_box(
+            bm,
+            center=Vector((front_x + 0.02, qf_cy + side_y * 7.42, 24.4)),
+            size=Vector((0.50, 0.44, 29.0)),
+            mat_idx=2,  # StreamDarkVoidSteel
+        )
+        add_box(
+            bm,
+            center=Vector((front_x - 0.12, qf_cy + side_y * 7.16, 24.4)),
+            size=Vector((0.16, 0.12, 28.2)),
+            mat_idx=13 if side_y < 0.0 else 10,
+        )
     # 8F 上層建築ガラス＆クラウンルーバーファサード (Z = 38.8m .. 45.4m)
     add_box(
         bm,
@@ -3833,11 +4106,23 @@ def build_shibuya_qfront_109_complex(
     for frame_z in [9.95, 14.8, 38.7, 45.4]:
         add_box(
             bm,
-            center=Vector((front_x - 0.26, qf_cy, frame_z)),
-            size=Vector((0.82, qf_d - 0.8, 0.55)),
+            center=Vector((front_x - 0.34, qf_cy, frame_z)),
+            size=Vector((0.92, qf_d - 0.6, 0.55)),
             mat_idx=2,  # StreamDarkVoidSteel
         )
-    # 屋上ペントハウス＆シアンアクセントライン
+    # 屋上クラウンパラペット＆「QFRONT」バックライトヘッダフレーム＆シアンアクセントライン
+    add_box(
+        bm,
+        center=Vector((front_x + 0.18, qf_cy, qf_h + 0.70)),
+        size=Vector((0.62, qf_d - 0.4, 1.40)),
+        mat_idx=2,  # StreamDarkVoidSteel
+    )
+    add_box(
+        bm,
+        center=Vector((front_x - 0.16, qf_cy, qf_h + 0.72)),
+        size=Vector((0.18, 8.6, 0.76)),
+        mat_idx=0,  # StreamWhitePanel（クラウンヘッダ）
+    )
     add_box(
         bm,
         center=Vector((qf_cx + 1.5, qf_cy, qf_h + 2.0)),
@@ -4559,123 +4844,255 @@ def build_shibuya_magnet_and_station_front(
     mesh = bpy.data.meshes.new("ShibuyaMagnetMesh")
     bm = bmesh.new()
 
-    cx = 304.0  # worldZ = 289.0（[277..301]: スクランブル交差点北歩道へ正対）
-    cy = -84.8  # worldX = -779.8（[-784.0..-775.6]: 公園通りと北側JR高架橋[-774.45..-763.95]の間の正規街区に完全退避）
+    cx = 303.0  # worldZ ∈ [212.9..236.9] (bid=33 z<=211.3 と スクランブル交差点 z>=257 の間)
+    cy = -81.5  # worldX ∈ [-961.3..-945.7] (公園通りとJR線路西側歩道の正規街区に厳密収容)
     w_x = 24.0  # worldZ 方向奥行き
-    d_y = 8.4  # worldX 方向間口幅
+    d_y = 15.6  # worldX 方向間口幅
     h_z = 42.0
+    sw_r = 4.2
+    sw_cx = cx - w_x * 0.5 + sw_r
+    sw_cy = cy + d_y * 0.5 - sw_r
 
-    # 1. メインビルボリューム（ダークサッシコア）
-    add_box(
-        bm,
-        center=Vector((cx, cy, h_z * 0.5)),
-        size=Vector((w_x, d_y, h_z)),
-        mat_idx=2,  # StreamDarkVoidSteel
-    )
-    # ガラスカーテンウォールレイヤー（全4面に突き出し北・東面からも無地白壁を見せない）
-    add_box(
-        bm,
-        center=Vector((cx, cy, h_z * 0.5 + 2.5)),
-        size=Vector((w_x + 0.22, d_y + 0.22, h_z - 5.5)),
-        mat_idx=1,  # StreamCurtainGlass
-    )
-    # 1F〜2F 全周路面店舗暖色照明＆商業ショーウィンドウ（等倍1フロア、JR高架クリアランス厳守）
-    add_box(
-        bm,
-        center=Vector((cx, cy, 4.4)),
-        size=Vector((w_x + 0.16, d_y + 0.16, 8.2)),
-        mat_idx=6,  # WarmPlazaGlow
-    )
-    add_box(
-        bm,
-        center=Vector((cx, cy, 2.5)),
-        size=Vector((w_x + 0.22, d_y + 0.20, 4.6)),
-        mat_idx=19,  # ShibuyaCommercialFacade（1フロア等倍路面ショーウィンドウ）
-        uv_rect=(0.0, 0.0, 1.0, 0.24),
-    )
-    # 各階水平アルミスパンドレル＆縦マリオン（公園通り北行・JR東側のどの視点でも高密度ファサード化）
-    for fl in range(9):
-        fz = 9.0 + fl * 4.0
+    def add_l_rounded_prism(
+        inset: float, z_center: float, height: float, mat_idx: int, uv_rect: tuple | None = None
+    ) -> None:
+        """SW アール角 (sw_cx, sw_cy) と面一に接合する L字2ウィング構造（角の突き抜けを完全防止）"""
+        # Wing 1: 東側〜北東側フル奥行 (x ∈ [sw_cx, cx + w_x/2], y ∈ [cy - d_y/2, cy + d_y/2])
+        wx1_min = sw_cx
+        wx1_max = cx + w_x * 0.5 + inset
+        wy1_min = cy - d_y * 0.5 - inset
+        wy1_max = cy + d_y * 0.5 + inset
         add_box(
             bm,
-            center=Vector((cx, cy, fz)),
-            size=Vector((w_x + 0.32, d_y + 0.24, 0.34)),
-            mat_idx=3,  # StreamGalvanizedFrame
+            center=Vector(((wx1_min + wx1_max) * 0.5, (wy1_min + wy1_max) * 0.5, z_center)),
+            size=Vector((wx1_max - wx1_min, wy1_max - wy1_min, height)),
+            mat_idx=mat_idx,
+            uv_rect=uv_rect,
         )
-    # 1F〜屋上直前まで実写ファサードを一体展開（南・西・北3面へ拡張）
-    # 南面（駅前連絡路向き）
+        # Wing 2: 南側〜東寄りウィング (x ∈ [cx - w_x/2, cx + w_x/2], y ∈ [cy - d_y/2, sw_cy])
+        wx2_min = cx - w_x * 0.5 - inset
+        wx2_max = cx + w_x * 0.5 + inset
+        wy2_min = cy - d_y * 0.5 - inset
+        wy2_max = sw_cy
+        add_box(
+            bm,
+            center=Vector(((wx2_min + wx2_max) * 0.5, (wy2_min + wy2_max) * 0.5, z_center)),
+            size=Vector((wx2_max - wx2_min, wy2_max - wy2_min, height)),
+            mat_idx=mat_idx,
+            uv_rect=uv_rect,
+        )
+
+    # 1. メインビルボリューム（L字＋SWアール角で鋭角の突き抜け無し）
+    add_l_rounded_prism(0.0, h_z * 0.5, h_z, mat_idx=2)
+    add_l_rounded_prism(0.11, h_z * 0.5 + 2.5, h_z - 5.5, mat_idx=1)
+    # 1F〜2F 路面店舗暖色照明＆商業ショーウィンドウ
+    add_l_rounded_prism(0.08, 4.4, 8.2, mat_idx=6)
+    add_l_rounded_prism(0.12, 2.5, 4.6, mat_idx=19, uv_rect=(0.0, 0.0, 1.0, 0.24))
+    # 各階水平アルミスパンドレル
+    for fl in range(9):
+        fz = 9.0 + fl * 4.0
+        add_l_rounded_prism(0.16, fz, 0.34, mat_idx=3)
+        add_cylindrical_panel_z(
+            bm,
+            center=Vector((sw_cx, sw_cy, fz)),
+            r_inner=sw_r - 0.1,
+            r_outer=sw_r + 0.16,
+            height=0.34,
+            start_rad=math.pi * 0.5,
+            end_rad=math.pi,
+            segments=16,
+            mat_idx=3,
+        )
+
+    # 2. スクランブル交差点に正対する南西角アール曲面シリンダー＆湾曲LEDビジョン「渋谷駅前ビジョン」
+    add_cylinder_z(
+        bm,
+        center=Vector((sw_cx, sw_cy, h_z * 0.5)),
+        radius=sw_r - 0.02,
+        height=h_z,
+        segments=20,
+        mat_idx=2,  # StreamDarkVoidSteel
+    )
+    add_cylindrical_panel_z(
+        bm,
+        center=Vector((sw_cx, sw_cy, 4.4)),
+        r_inner=sw_r - 0.05,
+        r_outer=sw_r + 0.12,
+        height=8.2,
+        start_rad=math.pi * 0.5,
+        end_rad=math.pi,
+        segments=16,
+        mat_idx=6,  # 1F-2F アール角ウォーム照明
+    )
+    add_cylindrical_panel_z(
+        bm,
+        center=Vector((sw_cx, sw_cy, 2.5)),
+        r_inner=sw_r - 0.02,
+        r_outer=sw_r + 0.16,
+        height=4.6,
+        start_rad=math.pi * 0.5,
+        end_rad=math.pi,
+        segments=16,
+        mat_idx=19,  # ShibuyaCommercialFacade（1F 路面ショーウィンドウ連続）
+        inner_mat_idx=2,
+        uv_rect=(0.0, 0.0, 1.0, 0.24),
+    )
+    add_cylindrical_panel_z(
+        bm,
+        center=Vector((sw_cx, sw_cy, 24.0)),
+        r_inner=sw_r - 0.10,
+        r_outer=sw_r + 0.36,
+        height=30.8,
+        start_rad=math.pi * 0.5,
+        end_rad=math.pi,
+        segments=16,
+        mat_idx=23,  # ShibuyaMagnetFacade
+        inner_mat_idx=2,
+    )
+    # 湾曲LEDビジョン上下のダークスチール額縁リング＆マゼンタアクセント帯
+    for ring_z in [8.2, 39.8]:
+        add_cylindrical_panel_z(
+            bm,
+            center=Vector((sw_cx, sw_cy, ring_z)),
+            r_inner=sw_r - 0.05,
+            r_outer=sw_r + 0.46,
+            height=0.55,
+            start_rad=math.pi * 0.48,
+            end_rad=math.pi * 1.02,
+            segments=16,
+            mat_idx=2,  # StreamDarkVoidSteel
+        )
+    for mag_z in [8.65, 39.35]:
+        add_cylindrical_panel_z(
+            bm,
+            center=Vector((sw_cx, sw_cy, mag_z)),
+            r_inner=sw_r + 0.05,
+            r_outer=sw_r + 0.50,
+            height=0.30,
+            start_rad=math.pi * 0.48,
+            end_rad=math.pi * 1.02,
+            segments=16,
+            mat_idx=13,  # ShibuyaQfront109Accent（マゼンタアクセント）
+        )
+
+    # 3. 南・北・西面の大型LEDビジョン＆ダークスチールフレーム
+    # 南面（駅前連絡路向き、SW アール柱を除く範囲）
+    south_w = d_y - sw_r - 0.6
+    south_cy = cy - sw_r * 0.5 + 0.1
     add_box(
         bm,
-        center=Vector((cx - w_x * 0.5 - 0.35, cy, 18.0)),
-        size=Vector((0.6, d_y - 1.2, 35.0)),
+        center=Vector((cx - w_x * 0.5 - 0.35, south_cy, 24.0)),
+        size=Vector((0.6, south_w, 30.8)),
         mat_idx=23,  # ShibuyaMagnetFacade
+    )
+    add_box(
+        bm,
+        center=Vector((cx - w_x * 0.5 - 0.22, south_cy, 24.0)),
+        size=Vector((0.5, south_w + 0.6, 31.8)),
+        mat_idx=2,  # StreamDarkVoidSteel
     )
     # 北面（公園通り奥・神南方面から見ても実写ファサード展開）
     add_box(
         bm,
-        center=Vector((cx + w_x * 0.5 + 0.30, cy, 19.0)),
-        size=Vector((0.45, d_y - 1.2, 34.0)),
+        center=Vector((cx + w_x * 0.5 + 0.30, cy, 22.0)),
+        size=Vector((0.45, d_y - 1.4, 31.0)),
         mat_idx=23,  # ShibuyaMagnetFacade
     )
-    # 西面（スクランブル交差点・公園通り向き）
+    # 西面（スクランブル交差点・公園通り向き、SW アール柱を除く範囲）
+    west_len = w_x - sw_r - 0.8
+    west_cx = cx + sw_r * 0.5 - 0.1
     add_box(
         bm,
-        center=Vector((cx, cy - d_y * 0.5 - 0.35, 18.0)),
-        size=Vector((w_x - 1.8, 0.6, 35.0)),
+        center=Vector((west_cx, cy + d_y * 0.5 + 0.35, 24.0)),
+        size=Vector((west_len, 0.6, 30.8)),
         mat_idx=23,  # ShibuyaMagnetFacade
     )
-    # 東面（JR山手線高架側: worldX <= -775.6 を厳守し、カーテンウォール＋縦マリオンで構成）
+    add_box(
+        bm,
+        center=Vector((west_cx, cy + d_y * 0.5 + 0.22, 24.0)),
+        size=Vector((west_len + 0.6, 0.5, 31.8)),
+        mat_idx=2,  # StreamDarkVoidSteel
+    )
+    # 東面（JR山手線高架側: カーテンウォール＋縦マリオン）
     for mag_mx in [-8.0, -4.0, 0.0, 4.0, 8.0]:
         add_box(
             bm,
-            center=Vector((cx + mag_mx, cy + d_y * 0.5 + 0.08, 23.0)),
+            center=Vector((cx + mag_mx, cy - d_y * 0.5 - 0.08, 23.0)),
             size=Vector((0.26, 0.14, 37.0)),
             mat_idx=2,  # StreamDarkVoidSteel
         )
-    # ファサード周囲のダークスチールトリムフレーム
-    add_box(
-        bm,
-        center=Vector((cx - w_x * 0.5 - 0.2, cy, 18.2)),
-        size=Vector((0.5, d_y - 1.2, 36.0)),
-        mat_idx=2,  # StreamDarkVoidSteel
-    )
-    add_box(
-        bm,
-        center=Vector((cx, cy - d_y * 0.5 - 0.2, 18.2)),
-        size=Vector((w_x - 2.4, 0.5, 36.0)),
-        mat_idx=2,  # StreamDarkVoidSteel
-    )
-    # 屋上 MAG's PARK 展望デッキ（Z = 42.0m）
-    add_box(
-        bm,
-        center=Vector((cx, cy, 42.6)),
-        size=Vector((w_x - 1.5, d_y - 0.8, 1.2)),
-        mat_idx=3,  # StreamGalvanizedFrame
-    )
-    # 展望ガラスフェンス（南西見下ろし角）
-    add_box(
-        bm,
-        center=Vector((cx - w_x * 0.5 + 1.0, cy, 43.5)),
-        size=Vector((0.3, d_y - 1.2, 1.6)),
-        mat_idx=1,  # StreamCurtainGlass
-    )
-    add_box(
-        bm,
-        center=Vector((cx, cy - d_y * 0.5 + 1.0, 43.5)),
-        size=Vector((w_x - 2.0, 0.3, 1.6)),
-        mat_idx=1,  # StreamCurtainGlass
-    )
-    # 屋上パーゴラ＆ラウンジ構造物
-    add_box(
-        bm,
-        center=Vector((cx + 4.0, cy + 0.5, 45.0)),
-        size=Vector((10.0, 5.6, 4.0)),
-        mat_idx=2,  # StreamDarkVoidSteel
-    )
-    # 航空障害灯（屋上パーゴラ天端 z=47.0 にフランジ座付きで接地）
+
+    # 4. 屋上 MAG's PARK 展望デッキ＆全周ガラス手すり・パーゴラルーバー（Z = 42.0m .. 46.8m）
+    add_l_rounded_prism(-0.4, 42.45, 0.90, mat_idx=3)
     add_cylinder_z(
         bm,
-        center=Vector((cx + 7.2, cy - 1.5, 47.08)),
+        center=Vector((sw_cx, sw_cy, 42.45)),
+        radius=sw_r - 0.4,
+        height=0.90,
+        segments=20,
+        mat_idx=3,
+    )
+    add_cylindrical_panel_z(
+        bm,
+        center=Vector((sw_cx, sw_cy, 43.65)),
+        r_inner=sw_r - 0.72,
+        r_outer=sw_r - 0.54,
+        height=1.50,
+        start_rad=math.pi * 0.5,
+        end_rad=math.pi,
+        segments=16,
+        mat_idx=1,
+    )
+    add_cylindrical_panel_z(
+        bm,
+        center=Vector((sw_cx, sw_cy, 44.45)),
+        r_inner=sw_r - 0.76,
+        r_outer=sw_r - 0.50,
+        height=0.12,
+        start_rad=math.pi * 0.5,
+        end_rad=math.pi,
+        segments=16,
+        mat_idx=3,
+    )
+    # 屋上展望ガラス手すり＋ステンレス笠木（4辺＋南西アール角）
+    for s_cx, s_cy, s_sx, s_sy in [
+        (cx + w_x * 0.5 - 0.65, cy, 0.18, d_y - 1.4),
+        (cx - w_x * 0.5 + 0.65, south_cy, 0.18, d_y - sw_r - 0.6),
+        (cx, cy - d_y * 0.5 + 0.65, w_x - 1.4, 0.18),
+        (west_cx, cy + d_y * 0.5 - 0.65, w_x - sw_r - 0.6, 0.18),
+    ]:
+        add_box(bm, center=Vector((s_cx, s_cy, 43.65)), size=Vector((s_sx, s_sy, 1.50)), mat_idx=1)
+        add_box(
+            bm,
+            center=Vector((s_cx, s_cy, 44.45)),
+            size=Vector((s_sx + 0.08, s_sy + 0.08, 0.12)),
+            mat_idx=3,
+        )
+    # 屋上パーゴラフレーム＆ルーバー＆テラス暖色照明
+    add_box(
+        bm,
+        center=Vector((cx + 3.5, cy - 0.6, 44.6)),
+        size=Vector((10.5, 8.6, 3.6)),
+        mat_idx=2,  # StreamDarkVoidSteel
+    )
+    add_box(
+        bm,
+        center=Vector((cx + 3.5, cy - 0.6, 43.35)),
+        size=Vector((10.8, 8.9, 0.8)),
+        mat_idx=6,  # WarmPlazaGlow（屋上テラス照明）
+    )
+    for perg_i in range(6):
+        px_l = cx - 6.0 + perg_i * 2.2
+        add_box(
+            bm,
+            center=Vector((px_l, cy + 1.2, 46.55)),
+            size=Vector((0.24, 9.6, 0.28)),
+            mat_idx=3,  # StreamGalvanizedFrame
+        )
+    # 航空障害灯（屋上パーゴラ天端 z=46.4 にフランジ座付きで接地）
+    add_cylinder_z(
+        bm,
+        center=Vector((cx + 7.2, cy - 1.5, 46.48)),
         radius=0.55,
         height=0.16,
         segments=12,
@@ -4683,7 +5100,7 @@ def build_shibuya_magnet_and_station_front(
     )
     add_cylinder_z(
         bm,
-        center=Vector((cx + 7.2, cy - 1.5, 47.56)),
+        center=Vector((cx + 7.2, cy - 1.5, 46.96)),
         radius=0.35,
         height=0.80,
         segments=12,
@@ -5815,6 +6232,886 @@ def build_shibuya_hachiko_statue(
     return obj
 
 
+def _wpos(wx: float, wz: float, h: float) -> Vector:
+    """ワールド座標 (wx, wz) + 地盤高からの相対高さ h を Blender 座標へ変換する"""
+    return Vector((wx - (-750.0), 527.6 - wz, sample_shibuya_terrain_y(wx, wz) + h))
+
+
+def build_shibuya_west_pedestrian_deck(
+    materials: dict[str, bpy.types.Material],
+) -> bpy.types.Object:
+    """
+    渋谷駅西口ペデストリアンデッキ（Tamagawa-dori / 国道246号 跨道マルチアーム歩道橋網）
+    - Hub (-950, 466) ↔ JR西口 (-904, 445) / フクラス 2F (-1000, 456) / 南西着地 (-990, 558) /
+      サクラステージ北 (-920, 584) / マークシティ東 (-1120, 434) / 南側東西連絡 (-990,558 ↔ -922,548)
+    - 全スパンで deckBottomY >= localTerrainY + 5.85m (> +4.8m R2安全基準) を厳密保証し、
+      首都高3号線直下スパン (ArmC, ArmD1) はキャノピー無しのオープンエア高欄仕様として高架桁下と干渉しない。
+    """
+    mesh = bpy.data.meshes.new("ShibuyaWestPedestrianDeckMesh")
+    bm = bmesh.new()
+
+    def add_west_deck_span(
+        wx0: float,
+        wz0: float,
+        wx1: float,
+        wz1: float,
+        width: float,
+        with_canopy: bool = False,
+    ) -> None:
+        base_z0 = sample_shibuya_terrain_y(wx0, wz0) + 6.45
+        base_z1 = sample_shibuya_terrain_y(wx1, wz1) + 6.45
+        # スパン中間点の地盤隆起でクリアランスが 5.85m を下回らないよう底上げ補正
+        extra_lift = 0.0
+        for step in range(9):
+            ratio = step / 8.0
+            sx = wx0 + (wx1 - wx0) * ratio
+            sz = wz0 + (wz1 - wz0) * ratio
+            req_z = sample_shibuya_terrain_y(sx, sz) + 6.45
+            interp_z = base_z0 + (base_z1 - base_z0) * ratio
+            if req_z - interp_z > extra_lift:
+                extra_lift = req_z - interp_z
+
+        z0 = base_z0 + extra_lift
+        z1 = base_z1 + extra_lift
+        p0 = Vector((wx0 - (-750.0), 527.6 - wz0, z0))
+        p1 = Vector((wx1 - (-750.0), 527.6 - wz1, z1))
+        span_vec = p1 - p0
+        horiz = Vector((span_vec.x, span_vec.y, 0.0))
+        t_h = horiz.normalized()
+        n_dir = Vector((-t_h.y, t_h.x, 0.0))
+
+        # 床版スラブ (厚み 0.52m, 中心 z0..z1) & 下部ダークスチール桁 (中心 -0.43m, 厚み 0.34m -> 底面 z - 0.60m)
+        add_sloped_span_box(bm, p0, p1, width=width, thickness=0.52, mat_idx=0)
+        add_sloped_span_box(
+            bm,
+            p0 - Vector((0.0, 0.0, 0.43)),
+            p1 - Vector((0.0, 0.0, 0.43)),
+            width=max(1.4, width - 0.7),
+            thickness=0.34,
+            mat_idx=2,  # StreamDarkVoidSteel
+        )
+        # 軒裏ライン照明
+        add_sloped_span_box(
+            bm,
+            p0 - Vector((0.0, 0.0, 0.62)),
+            p1 - Vector((0.0, 0.0, 0.62)),
+            width=0.32,
+            thickness=0.06,
+            mat_idx=6,  # WarmPlazaGlow
+        )
+        # 両側ガラス欄干 (1.15m) + ステンレス手すり笠木
+        for side in [-1.0, 1.0]:
+            off = n_dir * (side * (width * 0.5 - 0.14))
+            add_sloped_span_box(
+                bm,
+                p0 + off + Vector((0.0, 0.0, 0.84)),
+                p1 + off + Vector((0.0, 0.0, 0.84)),
+                width=0.14,
+                thickness=1.15,
+                mat_idx=10,  # ShibuyaSkyEdgeGlow
+            )
+            add_sloped_span_box(
+                bm,
+                p0 + off + Vector((0.0, 0.0, 1.46)),
+                p1 + off + Vector((0.0, 0.0, 1.46)),
+                width=0.24,
+                thickness=0.12,
+                mat_idx=3,  # StreamGalvanizedFrame
+            )
+
+        # 首都高影外の区間のみ軽量キャノピーを設置 (top <= terrainY + 9.25m)
+        if with_canopy:
+            add_sloped_span_box(
+                bm,
+                p0 + Vector((0.0, 0.0, 2.68)),
+                p1 + Vector((0.0, 0.0, 2.68)),
+                width=width + 0.4,
+                thickness=0.18,
+                mat_idx=0,  # StreamWhitePanel
+            )
+            num_posts = max(2, int(horiz.length / 12.0) + 1)
+            for pi in range(num_posts):
+                r = 0.08 + 0.84 * (pi / max(1, num_posts - 1))
+                p_base = p0.lerp(p1, r)
+                for side in [-1.0, 1.0]:
+                    post_xy = p_base + n_dir * (side * (width * 0.5 - 0.22))
+                    add_cylinder_z(
+                        bm,
+                        center=post_xy + Vector((0.0, 0.0, 1.42)),
+                        radius=0.11,
+                        height=2.45,
+                        segments=8,
+                        mat_idx=3,
+                    )
+
+    # 9アームの西口デッキスパン網（全PLATEAU建物回避＋マークシティ・サクラステージ直結）
+    # Arm A: Hub -> JR West Exit
+    add_west_deck_span(-950.0, 466.0, -904.0, 445.0, width=6.0, with_canopy=True)
+    # Arm B: Hub -> Fukuras 2F Stub
+    add_west_deck_span(-950.0, 466.0, -1000.0, 456.0, width=6.2, with_canopy=True)
+    # Arm C: Fukuras 2F Junction -> SW Landing (Tamagawa-west 横断・首都高下オープンエア仕様)
+    add_west_deck_span(-1000.0, 456.0, -988.0, 542.0, width=5.8, with_canopy=False)
+    # Arm D1: Hub -> SE Landing (Tamagawa-west 横断・首都高下オープンエア仕様)
+    add_west_deck_span(-950.0, 466.0, -912.0, 532.0, width=5.8, with_canopy=False)
+    # Arm D2: SE Landing -> Sakura Stage North Terrace (x=-912 オープン廊下経由で北壁 z=583.78 へ直結)
+    add_west_deck_span(-912.0, 532.0, -912.0, 585.5, width=6.4, with_canopy=True)
+    # Arm E1..E2: Fukuras SW -> Plaza Junction -> Mark City East Tower 東壁 (x=-1123.40, z∈[399.6,435.2] へ直結)
+    add_west_deck_span(-1057.0, 463.0, -1088.0, 463.0, width=5.2, with_canopy=True)
+    add_west_deck_span(-1088.0, 463.0, -1125.5, 432.0, width=5.2, with_canopy=True)
+    # Arm F: South E-W Connector
+    add_west_deck_span(-988.0, 542.0, -912.0, 532.0, width=5.4, with_canopy=True)
+
+    # 結節ジャンクション広場スラブ（Hub, Fukuras2F, SW Landing, SE Landing, JR Landing, ArmE中継）
+    for jx, jz, jw, jd in [
+        (-950.0, 466.0, 11.0, 10.0),
+        (-1000.0, 456.0, 9.6, 9.6),
+        (-988.0, 542.0, 10.0, 8.0),
+        (-912.0, 532.0, 11.0, 10.0),
+        (-904.0, 445.0, 9.5, 9.0),
+        (-1088.0, 463.0, 7.6, 7.6),
+    ]:
+        j_ty = sample_shibuya_terrain_y(jx, jz)
+        j_bx = jx - (-750.0)
+        j_by = 527.6 - jz
+        add_box(
+            bm, center=Vector((j_bx, j_by, j_ty + 6.45)), size=Vector((jw, jd, 0.56)), mat_idx=0
+        )
+        add_box(
+            bm,
+            center=Vector((j_bx, j_by, j_ty + 6.02)),
+            size=Vector((jw - 0.8, jd - 0.8, 0.34)),
+            mat_idx=2,
+        )
+
+    # 安全歩道着地スチール橋脚（全車道から >=14m 離隔・PLATEAU建物非干渉座標のみ）
+    for px_w, pz_w in [
+        (-950.0, 466.0),
+        (-904.0, 445.0),
+        (-1000.0, 456.0),
+        (-988.0, 542.0),
+        (-912.0, 532.0),
+        (-1062.0, 463.0),
+        (-1088.0, 463.0),
+        (-1117.0, 439.0),
+    ]:
+        p_ty = sample_shibuya_terrain_y(px_w, pz_w)
+        p_bx = px_w - (-750.0)
+        p_by = 527.6 - pz_w
+        p_bot = p_ty - 3.0
+        p_top = p_ty + 6.15
+        add_cylinder_z(
+            bm,
+            center=Vector((p_bx, p_by, (p_bot + p_top) * 0.5)),
+            radius=0.48,
+            height=p_top - p_bot,
+            segments=12,
+            mat_idx=3,  # StreamGalvanizedFrame
+        )
+        add_cylinder_z(
+            bm,
+            center=Vector((p_bx, p_by, p_ty + 0.35)),
+            radius=0.72,
+            height=0.70,
+            segments=12,
+            mat_idx=8,  # ShutokoConcretePier
+        )
+
+    # 南西・南東・JR西口着地 ガラスエレベーター＆階段コア（歩行空間・車道・PLATEAU建物を遮らない外縁横付け）
+    for jx_w, jz_w, off_x, off_z in [
+        (-988.0, 542.0, 7.5, 1.5),
+        (-912.0, 532.0, 7.2, 0.0),
+        (-904.0, 445.0, 0.0, -6.2),
+    ]:
+        cx_w = jx_w + off_x
+        cz_w = jz_w + off_z
+        c_ty = sample_shibuya_terrain_y(cx_w, cz_w)
+        c_bx = cx_w - (-750.0)
+        c_by = 527.6 - cz_w
+        j_bx = jx_w - (-750.0)
+        j_by = 527.6 - jz_w
+        # 2F 連絡アプローチスラブ（デッキとエレベーターコアを水平接続）
+        add_box(
+            bm,
+            center=Vector(((j_bx + c_bx) * 0.5, (j_by + c_by) * 0.5, c_ty + 6.45)),
+            size=Vector((max(3.6, abs(off_x) + 3.6), max(3.6, abs(off_z) + 3.6), 0.50)),
+            mat_idx=0,
+        )
+        add_box(
+            bm,
+            center=Vector((c_bx, c_by, c_ty + 3.1)),
+            size=Vector((3.8, 3.8, 12.2)),
+            mat_idx=1,  # StreamCurtainGlass
+        )
+        add_box(
+            bm,
+            center=Vector((c_bx, c_by, c_ty + 3.1)),
+            size=Vector((2.2, 2.2, 11.8)),
+            mat_idx=6,  # WarmPlazaGlow（エレベーターシャフト照明）
+        )
+        add_box(
+            bm,
+            center=Vector((c_bx, c_by, c_ty + 9.40)),
+            size=Vector((4.3, 4.3, 0.45)),
+            mat_idx=2,  # StreamDarkVoidSteel
+        )
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj = bpy.data.objects.new("ShibuyaWestPedestrianDeck", mesh)
+    assign_materials_to_object(obj, materials)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def build_shibuya_jr_station_hachiko_facade(
+    materials: dict[str, bpy.types.Material],
+) -> bpy.types.Object:
+    """
+    JR渋谷駅 ハチ公口駅舎ファサード・改札アーケード・JR看板＆山手線/埼京線プラットフォーム上屋
+    - 駅舎本体: world x ∈ [-950.0, -906.0], z ∈ [292.0, 354.0] (ハチ公広場プロップ x <= -966.4 と非干渉)
+    - 西側庇キャノピー: x ∈ [-956.0, -948.0] (既存 ShibuyaStationHachikoEntranceCanopy と 10m 以上離隔)
+    - ホーム上屋: JR高架中心軸 (-891.6, 278.0) -> (-873.6, 372.0) 上空 Z = +13.0m..+14.8m
+    """
+    mesh = bpy.data.meshes.new("ShibuyaJrStationHachikoFacadeMesh")
+    bm = bmesh.new()
+
+    wx_min, wx_max = -950.0, -906.0
+    wz_min, wz_max = 292.0, 354.0
+    cx_w = (wx_min + wx_max) * 0.5  # -928.0
+    cz_w = (wz_min + wz_max) * 0.5  # 323.0
+    w_x = wx_max - wx_min  # 44.0m
+    d_y = wz_max - wz_min  # 62.0m
+    bx = cx_w - (-750.0)
+    by = 527.6 - cz_w
+    base_z = sample_shibuya_terrain_y(cx_w, cz_w)
+
+    # 1. メイン駅舎コンコース躯体（地中スカート -3.0m .. 屋上 +14.5m）
+    h_tot = 17.5
+    add_box(
+        bm,
+        center=Vector((bx, by, base_z - 3.0 + h_tot * 0.5)),
+        size=Vector((w_x, d_y, h_tot)),
+        mat_idx=2,  # StreamDarkVoidSteel
+    )
+    # 2F〜3F 連続ガラスカーテンウォール＋水平アルミスパンドレル＆縦マリオン（西面＝ハチ公広場正面）
+    add_box(
+        bm,
+        center=Vector((bx - 0.35, by, base_z + 9.2)),
+        size=Vector((w_x + 0.5, d_y - 0.6, 8.8)),
+        mat_idx=1,  # StreamCurtainGlass
+    )
+    for sp_z in [6.2, 9.2, 12.2]:
+        add_box(
+            bm,
+            center=Vector((bx - w_x * 0.5 - 0.52, by, base_z + sp_z)),
+            size=Vector((0.36, d_y - 0.4, 0.42)),
+            mat_idx=3,  # StreamGalvanizedFrame（水平スパンドレル帯）
+        )
+    for m_off in range(-28, 30, 4):
+        add_box(
+            bm,
+            center=Vector((bx - w_x * 0.5 - 0.48, by + float(m_off), base_z + 9.2)),
+            size=Vector((0.30, 0.22, 9.2)),
+            mat_idx=2,  # StreamDarkVoidSteel（細密縦マリオン）
+        )
+    # 1F 奥まったハチ公改札口アーケード（ダークポータル柱＋自動改札列＋間接照明天井）
+    west_x = bx - w_x * 0.5
+    add_box(
+        bm,
+        center=Vector((west_x + 0.25, by, base_z + 2.3)),
+        size=Vector((0.8, d_y - 2.4, 4.6)),
+        mat_idx=6,  # WarmPlazaGlow（明るい改札コンコース内部）
+    )
+    for portal_y in range(-26, 28, 6):
+        add_box(
+            bm,
+            center=Vector((west_x - 0.16, by + float(portal_y), base_z + 2.35)),
+            size=Vector((0.46, 0.56, 4.70)),
+            mat_idx=2,  # StreamDarkVoidSteel（1F 改札ポータル壁柱）
+        )
+    add_box(
+        bm,
+        center=Vector((west_x - 0.20, by, base_z + 3.85)),
+        size=Vector((0.44, d_y - 2.0, 0.55)),
+        mat_idx=2,  # StreamDarkVoidSteel（1F 改札上部トランサム梁）
+    )
+    for gate_y in range(-24, 28, 4):
+        add_box(
+            bm,
+            center=Vector((west_x - 0.35, by + float(gate_y), base_z + 0.65)),
+            size=Vector((1.35, 0.22, 1.05)),
+            mat_idx=3,  # 自動改札機ステンレス筐体
+        )
+    # 西側エントランス庇キャノピー（x ∈ [-956, -948], Z = base_z + 5.1m）
+    add_box(
+        bm,
+        center=Vector((west_x - 3.0, by, base_z + 5.10)),
+        size=Vector((6.4, d_y - 1.6, 0.38)),
+        mat_idx=2,  # StreamDarkVoidSteel
+    )
+    add_box(
+        bm,
+        center=Vector((west_x - 3.0, by, base_z + 4.86)),
+        size=Vector((5.8, d_y - 2.4, 0.12)),
+        mat_idx=6,  # WarmPlazaGlow（庇裏照明）
+    )
+    for col_y in [-24.0, -12.0, 0.0, 12.0, 24.0]:
+        col_wz = cz_w - col_y
+        col_ty = sample_shibuya_terrain_y(-955.0, col_wz)
+        add_cylinder_z(
+            bm,
+            center=Vector((west_x - 5.0, by + col_y, (col_ty - 2.0 + base_z + 5.0) * 0.5)),
+            radius=0.28,
+            height=(base_z + 5.0) - (col_ty - 2.0),
+            segments=10,
+            mat_idx=3,  # StreamGalvanizedFrame
+        )
+    # JR東日本コーポレートグリーン帯＆バックライト「JR 渋谷駅」ファシアサインボックス
+    add_box(
+        bm,
+        center=Vector((west_x - 5.95, by, base_z + 5.38)),
+        size=Vector((0.55, d_y - 1.4, 0.85)),
+        mat_idx=22,  # JRGreenSteel
+    )
+    add_box(
+        bm,
+        center=Vector((west_x - 6.18, by, base_z + 5.38)),
+        size=Vector((0.20, 16.0, 0.62)),
+        mat_idx=0,  # StreamWhitePanel
+    )
+    add_box(
+        bm,
+        center=Vector((west_x - 6.24, by, base_z + 5.38)),
+        size=Vector((0.10, 14.8, 0.42)),
+        mat_idx=6,  # WarmPlazaGlow
+    )
+    # 屋上パラペット＆JRグリーン冠部ライン
+    add_box(
+        bm,
+        center=Vector((bx, by, base_z + 14.35)),
+        size=Vector((w_x + 0.8, d_y + 0.8, 0.80)),
+        mat_idx=22,  # JRGreenSteel
+    )
+
+    # 2. 山手線・埼京線 プラットフォーム V字バタフライ上屋（Z = +13.0m .. +14.8m、架線ビーム +12.35m 上空）
+    p_s = Vector((-891.6 - (-750.0), 527.6 - 278.0, 0.0))
+    p_e = Vector((-873.6 - (-750.0), 527.6 - 372.0, 0.0))
+    jr_tan = (p_e - p_s).normalized()
+    jr_norm = Vector((-jr_tan.y, jr_tan.x, 0.0))
+    jr_len = (p_e - p_s).length
+    jr_mid = (p_s + p_e) * 0.5
+    jr_base_z = sample_shibuya_terrain_y(-882.6, 325.0)
+
+    for plat_side in [-1.0, 1.0]:
+        plat_c = jr_mid + jr_norm * (plat_side * 5.6)
+        # プラットフォーム側 V字屋根スラブ＋スチールトラス支柱
+        add_oriented_box(
+            bm,
+            center=Vector((plat_c.x, plat_c.y, jr_base_z + 13.6)),
+            tangent_dir=jr_tan,
+            normal_dir=jr_norm,
+            size_tangent=jr_len,
+            size_normal=5.4,
+            size_z=0.30,
+            mat_idx=0,  # StreamWhitePanel
+        )
+        add_oriented_box(
+            bm,
+            center=Vector((plat_c.x, plat_c.y, jr_base_z + 13.38)),
+            tangent_dir=jr_tan,
+            normal_dir=jr_norm,
+            size_tangent=jr_len - 2.0,
+            size_normal=1.6,
+            size_z=0.14,
+            mat_idx=6,  # WarmPlazaGlow（ホーム天井照明）
+        )
+        for truss_i in range(9):
+            r = -0.45 + 0.90 * (truss_i / 8.0)
+            tc = plat_c + jr_tan * (r * jr_len)
+            add_cylinder_z(
+                bm,
+                center=Vector((tc.x, tc.y, jr_base_z + 11.7)),
+                radius=0.18,
+                height=3.6,
+                segments=8,
+                mat_idx=3,  # StreamGalvanizedFrame
+            )
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj = bpy.data.objects.new("ShibuyaJrStationHachikoFacade", mesh)
+    assign_materials_to_object(obj, materials)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def build_shibuya_station_koban(
+    materials: dict[str, bpy.types.Material],
+) -> bpy.types.Object:
+    """
+    渋谷警察署 渋谷駅前交番（スクランブル交差点〜ハチ公口間の象徴的アールガラス交番）
+    配置: (-961.5, 301.5) (Scramble 44x44 pad z<=297.8, ハチ公像 (-984.4, 324.6) と完全クリア)
+    """
+    mesh = bpy.data.meshes.new("ShibuyaStationKobanMesh")
+    bm = bmesh.new()
+
+    wx, wz = -961.5, 301.5
+    bx = wx - (-750.0)
+    by = 527.6 - wz
+    base_z = sample_shibuya_terrain_y(wx, wz)
+
+    # アール角付き 2階建て交番本体 (6.4m x 5.2m x 7.2m, 地中スカート -2.5m)
+    add_box(
+        bm,
+        center=Vector((bx + 0.6, by - 0.4, base_z + 2.35)),
+        size=Vector((5.2, 4.4, 9.7)),
+        mat_idx=2,  # StreamDarkVoidSteel
+    )
+    # スクランブル交差点向き北西コーナーのアール曲面ガラス＋ステンレス枠
+    arc_cx = bx - 0.6
+    arc_cy = by + 0.4
+    add_cylinder_z(
+        bm,
+        center=Vector((arc_cx, arc_cy, base_z + 2.35)),
+        radius=2.35,
+        height=9.7,
+        segments=20,
+        mat_idx=2,
+    )
+    add_cylindrical_panel_z(
+        bm,
+        center=Vector((arc_cx, arc_cy, base_z + 3.6)),
+        r_inner=2.20,
+        r_outer=2.48,
+        height=6.2,
+        start_rad=math.pi * 0.45,
+        end_rad=math.pi * 1.15,
+        segments=16,
+        mat_idx=1,  # StreamCurtainGlass
+        inner_mat_idx=6,
+    )
+    # 1F・2F ウォーム室内照明ガラス帯
+    add_box(
+        bm,
+        center=Vector((bx - 0.1, by + 0.1, base_z + 1.85)),
+        size=Vector((5.6, 4.6, 2.8)),
+        mat_idx=6,  # WarmPlazaGlow
+    )
+    # ステンレス水平スラブ帯＆屋上庇
+    for band_z in [3.55, 6.95]:
+        add_cylinder_z(
+            bm,
+            center=Vector((arc_cx, arc_cy, base_z + band_z)),
+            radius=2.62,
+            height=0.34,
+            segments=20,
+            mat_idx=3,  # StreamGalvanizedFrame
+        )
+        add_box(
+            bm,
+            center=Vector((bx + 0.6, by - 0.4, base_z + band_z)),
+            size=Vector((5.6, 4.8, 0.34)),
+            mat_idx=3,
+        )
+    # 屋上「KOBAN / 渋谷駅前交番」サインボックス＆赤色灯ビーコン＋曲線ガラス縦マリオン
+    for k_ang in [0.55, 0.72, 0.89, 1.06]:
+        kr = math.pi * k_ang
+        mx = arc_cx + math.cos(kr) * 2.46
+        my = arc_cy + math.sin(kr) * 2.46
+        add_cylinder_z(
+            bm,
+            center=Vector((mx, my, base_z + 3.6)),
+            radius=0.06,
+            height=6.2,
+            segments=8,
+            mat_idx=3,
+        )
+    add_box(
+        bm,
+        center=Vector((bx - 0.2, by + 0.4, base_z + 7.55)),
+        size=Vector((3.2, 2.2, 0.72)),
+        mat_idx=0,  # StreamWhitePanel
+    )
+    add_box(
+        bm,
+        center=Vector((bx - 0.2, by + 0.4, base_z + 7.98)),
+        size=Vector((3.0, 2.0, 0.16)),
+        mat_idx=10,  # ShibuyaSkyEdgeGlow
+    )
+    add_cylinder_z(
+        bm,
+        center=Vector((bx - 0.9, by + 0.9, base_z + 8.32)),
+        radius=0.22,
+        height=0.55,
+        segments=10,
+        mat_idx=7,  # BeaconRed
+    )
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj = bpy.data.objects.new("ShibuyaStationKoban", mesh)
+    assign_materials_to_object(obj, materials)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def build_shibuya_subway_canopies(
+    materials: dict[str, bpy.types.Material],
+) -> bpy.types.Object:
+    """
+    東京メトロ・東急 渋谷駅 地下鉄出入口 ガラスアーチキャノピー群 (A8, A3, B2)
+    すべて歩道・広場内の車道クリア座標に配置。
+    """
+    mesh = bpy.data.meshes.new("ShibuyaSubwayCanopiesMesh")
+    bm = bmesh.new()
+
+    canopies = [
+        # (name, wx, wz, tangent_w_x, tangent_w_z)
+        ("A8", -963.0, 312.0, 0.0, 1.0),
+        ("A3", -1018.0, 223.5, 0.707, -0.707),
+        ("B2", -796.0, 217.0, 0.96, 0.28),
+    ]
+
+    for _, wx, wz, twx, twz in canopies:
+        bx = wx - (-750.0)
+        by = 527.6 - wz
+        ty = sample_shibuya_terrain_y(wx, wz)
+        t_dir = Vector((twx, -twz, 0.0)).normalized()
+        n_dir = Vector((-t_dir.y, t_dir.x, 0.0))
+        c_pos = Vector((bx, by, ty))
+
+        # 御影石・ダーク階段胸壁 (地中 -2.0m .. +1.05m)
+        for side in [-1.0, 1.0]:
+            wall_c = c_pos + n_dir * (side * 1.35) + Vector((0.0, 0.0, -0.48))
+            add_oriented_box(
+                bm,
+                center=wall_c,
+                tangent_dir=t_dir,
+                normal_dir=n_dir,
+                size_tangent=5.2,
+                size_normal=0.28,
+                size_z=3.05,
+                mat_idx=2,  # StreamDarkVoidSteel
+            )
+        # 階段口ウォーム発光コア
+        add_oriented_box(
+            bm,
+            center=c_pos + Vector((0.0, 0.0, 0.55)),
+            tangent_dir=t_dir,
+            normal_dir=n_dir,
+            size_tangent=4.2,
+            size_normal=2.1,
+            size_z=1.1,
+            mat_idx=6,  # WarmPlazaGlow
+        )
+        # ステンレスアーチフレームリブ 4本＋ガラスバレル屋根
+        for rib_t in [-2.3, -0.75, 0.75, 2.3]:
+            for side in [-1.0, 1.0]:
+                post_c = c_pos + t_dir * rib_t + n_dir * (side * 1.35) + Vector((0.0, 0.0, 1.95))
+                add_cylinder_z(bm, center=post_c, radius=0.08, height=2.1, segments=8, mat_idx=3)
+            add_oriented_box(
+                bm,
+                center=c_pos + t_dir * rib_t + Vector((0.0, 0.0, 3.05)),
+                tangent_dir=t_dir,
+                normal_dir=n_dir,
+                size_tangent=0.14,
+                size_normal=2.95,
+                size_z=0.14,
+                mat_idx=3,  # StreamGalvanizedFrame
+            )
+        # ガラスキャノピールーフ + 東京メトロブルー発光サイン帯
+        add_oriented_box(
+            bm,
+            center=c_pos + Vector((0.0, 0.0, 3.16)),
+            tangent_dir=t_dir,
+            normal_dir=n_dir,
+            size_tangent=5.4,
+            size_normal=3.1,
+            size_z=0.14,
+            mat_idx=1,  # StreamCurtainGlass
+        )
+        add_oriented_box(
+            bm,
+            center=c_pos + t_dir * 2.55 + Vector((0.0, 0.0, 2.86)),
+            tangent_dir=t_dir,
+            normal_dir=n_dir,
+            size_tangent=0.22,
+            size_normal=2.85,
+            size_z=0.38,
+            mat_idx=10,  # ShibuyaSkyEdgeGlow
+        )
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj = bpy.data.objects.new("ShibuyaSubwayCanopies", mesh)
+    assign_materials_to_object(obj, materials)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def build_shibuya_west_bus_terminal(
+    materials: dict[str, bpy.types.Material],
+) -> bpy.types.Object:
+    """
+    渋谷駅西口バスターミナル（モヤイ像モニュメント＋3列曲線バス乗降アイランド・上屋シェルター）
+    配置: world x ∈ [-992, -912], z ∈ [364, 458] (玉川通りから >= 43m 北のロータリー広場)
+    """
+    mesh = bpy.data.meshes.new("ShibuyaWestBusTerminalMesh")
+    bm = bmesh.new()
+
+    # 1. モヤイ像（新島抗火石彫像風モニュメント＆段状御影石台座）at (-934.0, 394.0)
+    moy_wx, moy_wz = -934.0, 394.0
+    moy_bx = moy_wx - (-750.0)
+    moy_by = 527.6 - moy_wz
+    moy_ty = sample_shibuya_terrain_y(moy_wx, moy_wz)
+
+    # 地中スカート -1.5m + 二段花崗岩台座
+    add_box(
+        bm,
+        center=Vector((moy_bx, moy_by, moy_ty - 0.65)),
+        size=Vector((3.2, 3.2, 1.7)),
+        mat_idx=31,  # HachikoGranite
+    )
+    add_box(
+        bm,
+        center=Vector((moy_bx, moy_by, moy_ty + 0.35)),
+        size=Vector((2.4, 2.4, 0.32)),
+        mat_idx=31,
+    )
+    # アップライトリング
+    add_cylinder_z(
+        bm,
+        center=Vector((moy_bx, moy_by, moy_ty + 0.54)),
+        radius=0.88,
+        height=0.08,
+        segments=14,
+        mat_idx=6,  # WarmPlazaGlow
+    )
+    # モヤイ彫像本体（胴体＋突出した眉弓・鼻梁・顎の彫刻ボリューム）
+    add_box(
+        bm,
+        center=Vector((moy_bx, moy_by, moy_ty + 1.85)),
+        size=Vector((1.05, 0.95, 2.60)),
+        mat_idx=8,  # ShutokoConcretePier（抗火石風グレーストーン）
+    )
+    add_box(
+        bm,
+        center=Vector((moy_bx - 0.45, moy_by, moy_ty + 2.45)),
+        size=Vector((0.36, 0.72, 0.32)),
+        mat_idx=8,
+    )
+    add_box(
+        bm,
+        center=Vector((moy_bx - 0.56, moy_by, moy_ty + 2.05)),
+        size=Vector((0.32, 0.28, 0.62)),
+        mat_idx=8,
+    )
+
+    # 2. 3列のバス乗降アイランド＆シェルター上屋（wx = -982, -962, -942, wz ∈ [398, 442]）
+    for island_idx, i_wx in enumerate([-982.0, -962.0, -942.0]):
+        i_wz = 420.0
+        i_bx = i_wx - (-750.0)
+        i_by = 527.6 - i_wz
+        i_ty = sample_shibuya_terrain_y(i_wx, i_wz)
+        # 縁石付き御影石アイランド（地中 -1.5m .. +0.22m）
+        add_box(
+            bm,
+            center=Vector((i_bx, i_by, i_ty - 0.64)),
+            size=Vector((4.2, 38.0, 1.72)),
+            mat_idx=31,  # HachikoGranite
+        )
+        # バス待ち上屋シェルター（北側・南側2スパン）
+        for sh_off_z in [-10.0, 10.0]:
+            sh_ty = sample_shibuya_terrain_y(i_wx, i_wz + sh_off_z)
+            sh_by = 527.6 - (i_wz + sh_off_z)
+            # スチール支柱
+            for col_off in [-5.5, 0.0, 5.5]:
+                add_cylinder_z(
+                    bm,
+                    center=Vector((i_bx + 0.8, sh_by + col_off, sh_ty + 1.55)),
+                    radius=0.14,
+                    height=2.9,
+                    segments=8,
+                    mat_idx=2,  # StreamDarkVoidSteel
+                )
+            # ガラス防風スクリーン
+            add_box(
+                bm,
+                center=Vector((i_bx + 0.95, sh_by, sh_ty + 1.45)),
+                size=Vector((0.12, 11.4, 2.2)),
+                mat_idx=1,  # StreamCurtainGlass
+            )
+            # 片持ちルーフキャノピー＋軒裏照明
+            add_box(
+                bm,
+                center=Vector((i_bx - 0.15, sh_by, sh_ty + 3.05)),
+                size=Vector((3.2, 13.6, 0.22)),
+                mat_idx=3,  # StreamGalvanizedFrame
+            )
+            add_box(
+                bm,
+                center=Vector((i_bx - 0.15, sh_by, sh_ty + 2.91)),
+                size=Vector((2.4, 12.6, 0.08)),
+                mat_idx=6,  # WarmPlazaGlow
+            )
+        # バス停ポールトーテム（各島北端）
+        tot_ty = sample_shibuya_terrain_y(i_wx, i_wz - 17.0)
+        tot_by = 527.6 - (i_wz - 17.0)
+        add_box(
+            bm,
+            center=Vector((i_bx, tot_by, tot_ty + 1.45)),
+            size=Vector((0.46, 0.22, 2.50)),
+            mat_idx=22 if (island_idx % 2 == 0) else 2,
+        )
+        add_box(
+            bm,
+            center=Vector((i_bx, tot_by, tot_ty + 2.35)),
+            size=Vector((0.50, 0.26, 0.56)),
+            mat_idx=6,  # WarmPlazaGlow（行先表示板）
+        )
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj = bpy.data.objects.new("ShibuyaWestBusTerminal", mesh)
+    assign_materials_to_object(obj, materials)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def build_shibuya_river_bridges(
+    materials: dict[str, bpy.types.Material],
+) -> bpy.types.Object:
+    """
+    渋谷川（Shibuya River）歩行者専用橋梁群：稲荷橋 (-674.9, 566.1) ＆ 金王橋 (-612.8, 628.0)
+    - riverChannelWidth = 7.6m / 護岸パラペット頂部 = ty + 1.0m を跨ぐ deck = ty + 1.28m
+    - 明治通り・稲荷橋広場・PLATEAU沿川建築群から完全離隔し、両岸遊歩道へスロープ接続する。
+    """
+    mesh = bpy.data.meshes.new("ShibuyaRiverBridgesMesh")
+    bm = bmesh.new()
+
+    bridges = [
+        # (name, wx, wz, river_tw_x, river_tw_z, span_len, width)
+        ("Inaribashi", -674.9, 566.1, 0.7091, 0.7051, 11.4, 4.4),
+        ("Konnobashi", -612.8, 628.0, 0.6892, 0.7246, 11.6, 4.2),
+    ]
+
+    for _, wx, wz, twx, twz, span_len, width in bridges:
+        bx = wx - (-750.0)
+        by = 527.6 - wz
+        ty = sample_shibuya_terrain_y(wx, wz)
+        # 川接線 t_dir と 川横断方向 n_dir（橋軸方向）
+        t_dir = Vector((twx, -twz, 0.0)).normalized()
+        n_dir = Vector((-t_dir.y, t_dir.x, 0.0))
+        deck_z = ty + 1.28
+
+        # 橋梁主桁床版（御影石舗装＋ダークスチール側面桁）
+        add_oriented_box(
+            bm,
+            center=Vector((bx, by, deck_z)),
+            tangent_dir=n_dir,
+            normal_dir=t_dir,
+            size_tangent=span_len,
+            size_normal=width,
+            size_z=0.34,
+            mat_idx=31,  # HachikoGranite
+        )
+        add_oriented_box(
+            bm,
+            center=Vector((bx, by, deck_z - 0.14)),
+            tangent_dir=n_dir,
+            normal_dir=t_dir,
+            size_tangent=span_len - 0.2,
+            size_normal=width + 0.18,
+            size_z=0.22,
+            mat_idx=2,  # StreamDarkVoidSteel
+        )
+
+        # 両岸アプローチスロープ＆地中橋台アバットメント
+        for end_s in [-1.0, 1.0]:
+            p_top = Vector((bx, by, deck_z)) + n_dir * (end_s * (span_len * 0.5))
+            p_bot = Vector((bx, by, ty + 0.04)) + n_dir * (end_s * (span_len * 0.5 + 3.4))
+            add_sloped_span_box(bm, p_top, p_bot, width=width, thickness=0.28, mat_idx=31)
+            abut_c = Vector((bx, by, ty - 0.45)) + n_dir * (end_s * (span_len * 0.5 + 0.4))
+            add_oriented_box(
+                bm,
+                center=abut_c,
+                tangent_dir=n_dir,
+                normal_dir=t_dir,
+                size_tangent=1.4,
+                size_normal=width + 0.2,
+                size_z=2.6,
+                mat_idx=8,  # ShutokoConcretePier
+            )
+
+        # 両側ガラス高欄・縦手すり子・手すり笠木・4隅ウォーム照明ボラード
+        for side in [-1.0, 1.0]:
+            rail_off = t_dir * (side * (width * 0.5 - 0.14))
+            add_oriented_box(
+                bm,
+                center=Vector((bx + rail_off.x, by + rail_off.y, deck_z + 0.62)),
+                tangent_dir=n_dir,
+                normal_dir=t_dir,
+                size_tangent=span_len,
+                size_normal=0.08,
+                size_z=0.92,
+                mat_idx=1,  # StreamCurtainGlass
+            )
+            add_oriented_box(
+                bm,
+                center=Vector((bx + rail_off.x, by + rail_off.y, deck_z + 1.12)),
+                tangent_dir=n_dir,
+                normal_dir=t_dir,
+                size_tangent=span_len + 0.2,
+                size_normal=0.14,
+                size_z=0.10,
+                mat_idx=3,  # StreamGalvanizedFrame
+            )
+            for post_i in range(7):
+                u = -0.48 + 0.96 * (post_i / 6.0)
+                pc = Vector((bx + rail_off.x, by + rail_off.y, deck_z + 0.62)) + n_dir * (
+                    u * span_len
+                )
+                add_cylinder_z(bm, center=pc, radius=0.05, height=1.08, segments=8, mat_idx=3)
+            for end_s in [-1.0, 1.0]:
+                bc = Vector((bx + rail_off.x, by + rail_off.y, deck_z + 0.72)) + n_dir * (
+                    end_s * (span_len * 0.5 + 0.25)
+                )
+                add_cylinder_z(bm, center=bc, radius=0.12, height=1.22, segments=10, mat_idx=2)
+                add_cylinder_z(
+                    bm,
+                    center=bc + Vector((0.0, 0.0, 0.52)),
+                    radius=0.11,
+                    height=0.20,
+                    segments=10,
+                    mat_idx=6,  # WarmPlazaGlow
+                )
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj = bpy.data.objects.new("ShibuyaRiverBridges", mesh)
+    assign_materials_to_object(obj, materials)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
 def generate_shibuya_stream():
     """渋谷ストリーム・主要ランドマーク群・センター街・ハチ公像を 1:1 非反転 実座標＋地形標高へ生成・配置して GLB エクスポートする"""
     clean_scene()
@@ -5901,6 +7198,24 @@ def generate_shibuya_stream():
     hachiko_statue = build_shibuya_hachiko_statue(materials)
     hachiko_statue.parent = root
 
+    west_deck = build_shibuya_west_pedestrian_deck(materials)
+    west_deck.parent = root
+
+    jr_hachiko_facade = build_shibuya_jr_station_hachiko_facade(materials)
+    jr_hachiko_facade.parent = root
+
+    station_koban = build_shibuya_station_koban(materials)
+    station_koban.parent = root
+
+    subway_canopies = build_shibuya_subway_canopies(materials)
+    subway_canopies.parent = root
+
+    west_bus_terminal = build_shibuya_west_bus_terminal(materials)
+    west_bus_terminal.parent = root
+
+    river_bridges = build_shibuya_river_bridges(materials)
+    river_bridges.parent = root
+
     print("Preserving procedural and cylindrical UV coordinates for all mesh objects...")
     for m_obj in bpy.data.objects:
         if m_obj.type == "MESH" and m_obj.data.uv_layers:
@@ -5917,17 +7232,9 @@ def generate_shibuya_stream():
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, "shibuya_stream.glb")
 
-    bpy.ops.export_scene.gltf(
-        filepath=out_path,
-        export_format="GLB",
-        export_yup=True,
-        export_apply=True,
-        export_texcoords=True,
-        export_normals=True,
-        export_extras=True,
-    )
+    exported_bytes = export_glb(out_path, draco=True)
     print(
-        f"Successfully exported Shibuya Stream & Landmarks model to: {out_path} ({os.path.getsize(out_path):,} bytes)"
+        f"Successfully exported Shibuya Stream & Landmarks model to: {out_path} ({exported_bytes:,} bytes)"
     )
     out_dist_path = os.path.abspath("apps/web/dist/models/shibuya_stream.glb")
     if os.path.exists(os.path.dirname(out_dist_path)):
@@ -5987,6 +7294,36 @@ def render_360_review(review_dir: str):
     def bpos(wx: float, wz: float, h: float) -> Vector:
         return Vector((wx - (-750.0), 527.6 - wz, sample_shibuya_terrain_y(wx, wz) + h))
 
+    # レビュー用の地形基準メッシュ（エクスポート後に生成するため GLB には含まれない）
+    t_mesh = bpy.data.meshes.new("ReviewTerrainMesh")
+    t_bm = bmesh.new()
+    gx_n, gz_n = 48, 48
+    t_verts = []
+    for iz in range(gz_n + 1):
+        row_v = []
+        wz = -100.0 + 1000.0 * (iz / gz_n)
+        for ix in range(gx_n + 1):
+            wx = -1450.0 + 1000.0 * (ix / gx_n)
+            row_v.append(t_bm.verts.new(bpos(wx, wz, 0.0)))
+        t_verts.append(row_v)
+    for iz in range(gz_n):
+        for ix in range(gx_n):
+            t_bm.faces.new(
+                [
+                    t_verts[iz][ix],
+                    t_verts[iz][ix + 1],
+                    t_verts[iz + 1][ix + 1],
+                    t_verts[iz + 1][ix],
+                ]
+            )
+    t_bm.normal_update()
+    t_bm.to_mesh(t_mesh)
+    t_bm.free()
+    t_mat = create_material("ReviewTerrainMat", (0.14, 0.16, 0.19, 1.0), roughness=0.90)
+    t_mesh.materials.append(t_mat)
+    t_obj = bpy.data.objects.new("ReviewTerrain", t_mesh)
+    scene.collection.objects.link(t_obj)
+
     views = [
         ("00_overview_southeast", bpos(-550.0, 720.0, 220.0), bpos(-930.0, 340.0, 50.0), 26.0),
         ("01_overview_northeast", bpos(-540.0, 20.0, 220.0), bpos(-950.0, 340.0, 50.0), 26.0),
@@ -6005,6 +7342,48 @@ def render_360_review(review_dir: str):
         ("09_hachiko_closeup_side", bpos(-981.0, 321.5, 2.0), bpos(-984.4, 324.6, 1.3), 38.0),
         ("10_scramble_sq_hikarie", bpos(-795.0, 380.0, 15.0), bpos(-835.7, 391.1, 80.0), 22.0),
         ("11_cerulean_sakura_fukuras", bpos(-975.0, 515.0, 18.0), bpos(-1085.0, 600.0, 70.0), 22.0),
+        # M1 専用360度・アイレベル収束レビューアングル
+        ("12_ginza_line_m_arch_ne", bpos(-785.0, 270.0, 22.0), bpos(-835.0, 315.0, 17.0), 24.0),
+        (
+            "13_ginza_line_m_arch_meiji_driver",
+            bpos(-802.0, 365.0, 1.3),
+            bpos(-802.0, 315.0, 16.5),
+            24.0,
+        ),
+        ("14_west_deck_aerial", bpos(-1055.0, 555.0, 48.0), bpos(-955.0, 495.0, 7.0), 24.0),
+        (
+            "15_west_deck_tamagawa_driver",
+            bpos(-1045.0, 548.0, 1.3),
+            bpos(-945.0, 505.0, 6.5),
+            24.0,
+        ),
+        ("16_jr_hachiko_koban_plaza", bpos(-995.0, 290.0, 4.5), bpos(-942.0, 320.0, 6.0), 24.0),
+        ("17_west_bus_moyai", bpos(-988.0, 380.0, 7.5), bpos(-948.0, 415.0, 2.5), 24.0),
+        ("18_qfront_magnet_closeup", bpos(-990.0, 282.0, 4.0), bpos(-976.0, 232.0, 20.0), 22.0),
+        (
+            "19_river_bridges_inaribashi",
+            bpos(-640.0, 592.0, 12.0),
+            bpos(-674.9, 566.1, 1.5),
+            28.0,
+        ),
+        (
+            "20_river_bridges_konnobashi",
+            bpos(-580.0, 652.0, 12.0),
+            bpos(-612.8, 628.0, 1.5),
+            28.0,
+        ),
+        (
+            "21_west_deck_markcity_conn",
+            bpos(-1095.0, 488.0, 26.0),
+            bpos(-1115.0, 442.0, 8.0),
+            26.0,
+        ),
+        (
+            "22_west_deck_sakura_conn",
+            bpos(-948.0, 515.0, 22.0),
+            bpos(-912.0, 578.0, 8.0),
+            26.0,
+        ),
     ]
 
     for name, cam_pos, target_pos, lens in views:
@@ -6024,5 +7403,9 @@ if __name__ == "__main__":
     generate_shibuya_stream()
     if "--render-review" in sys.argv:
         idx = sys.argv.index("--render-review")
-        target_dir = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else "/tmp/shibuya_review_r3"
+        target_dir = (
+            sys.argv[idx + 1]
+            if idx + 1 < len(sys.argv)
+            else str(resolve_temp_dir("shibuya_review_r3"))
+        )
         render_360_review(target_dir)

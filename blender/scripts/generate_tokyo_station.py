@@ -30,7 +30,8 @@ StationRoot (Empty)
 """
 
 import math
-import os
+import sys
+from pathlib import Path
 
 import bpy
 
@@ -40,10 +41,12 @@ import bpy
 import bmesh
 from mathutils import Vector
 
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
 
-def clean_scene():
-    """既存のシーン内オブジェクトとマテリアルを全消去して初期化"""
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+from common.export_utils import export_glb  # noqa: E402
+from common.scene_utils import clean_scene, resolve_repo_root  # noqa: E402
 
 
 def create_pbr_material(
@@ -1288,22 +1291,10 @@ def generate_tokyo_station():
         p_name = obj.parent.name if obj.parent else "None"
         print(f"  - {obj.name} (Type: {obj.type}, Parent: {p_name})")
 
-    out_dir = os.path.abspath("apps/web/public/models")
-    os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, "tokyo_station.glb")
-
-    bpy.ops.export_scene.gltf(
-        filepath=out_path,
-        export_format="GLB",
-        export_yup=True,
-        export_apply=True,
-        export_texcoords=True,
-        export_normals=True,
-        export_extras=True,
-    )
-    print(
-        f"Successfully exported Tokyo Station model to: {out_path} ({os.path.getsize(out_path):,} bytes)"
-    )
+    repo_root = resolve_repo_root(globals().get("__file__"))
+    out_path = repo_root / "apps" / "web" / "public" / "models" / "tokyo_station.glb"
+    exported_bytes = export_glb(out_path, draco=True)
+    print(f"Successfully exported Tokyo Station model to: {out_path} ({exported_bytes:,} bytes)")
 
 
 if __name__ == "__main__":

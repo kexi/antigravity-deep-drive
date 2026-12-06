@@ -1,5 +1,8 @@
 ---
 title: 渋谷エリア実写・Googleマップ比較に基づく地形平坦化・車線方向・青看板・JRガード・センター街接続改修
+status: superseded
+superseded_by:
+  - 056-shibuya-true-1to1-gis-non-mirrored-sloped-overhaul.md
 tags:
   - roads
   - open-data

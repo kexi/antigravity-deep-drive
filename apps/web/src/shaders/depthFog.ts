@@ -1,4 +1,8 @@
 import * as THREE from "three";
+import {
+  POST_PROCESS_SCREEN_OUTPUT_GLSL,
+  resolvePostProcessRenderTargetType,
+} from "./postProcessUtils";
 
 export interface DepthFogOptions {
   fogColor?: number;
@@ -6,6 +10,7 @@ export interface DepthFogOptions {
   density?: number;
   heightFalloff?: number;
   startDistance?: number;
+  renderer?: THREE.WebGLRenderer;
 }
 
 /**
@@ -38,12 +43,13 @@ export class DepthFogPass {
   ) {
     this.sceneCamera = camera;
 
-    // 深度テクスチャ付きレンダーターゲット
+    // 深度テクスチャ付きレンダーターゲット（モバイル非対応時は UnsignedByteType へ安全フォールバック）
+    const rtType = resolvePostProcessRenderTargetType(options.renderer);
     this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
-      type: THREE.HalfFloatType,
+      type: rtType,
       depthBuffer: true,
       depthTexture: new THREE.DepthTexture(width, height, THREE.UnsignedIntType),
     });
@@ -54,8 +60,8 @@ export class DepthFogPass {
       cameraNear: { value: camera.near },
       cameraFar: { value: camera.far },
       uCameraPosition: { value: camera.position.clone() },
-      cameraWorldMatrix: { value: camera.matrixWorld },
-      cameraProjectionInverse: { value: camera.projectionMatrixInverse },
+      cameraWorldMatrix: { value: camera.matrixWorld.clone() },
+      cameraProjectionInverse: { value: camera.projectionMatrixInverse.clone() },
       uFogColor: { value: new THREE.Color(options.fogColor ?? 0xfdba74) },
       uSunColor: { value: new THREE.Color(options.sunColor ?? 0xff8844) },
       uSunDirection: { value: new THREE.Vector3(0.5, 0.3, -0.8).normalize() },
@@ -63,6 +69,8 @@ export class DepthFogPass {
       uHeightFalloff: { value: options.heightFalloff ?? 0.04 },
       uStartDistance: { value: options.startDistance ?? 10.0 },
       uInscatteringIntensity: { value: 1.2 },
+      uOutputToScreen: { value: 0.0 },
+      uToneMappingExposure: { value: 1.1 },
     };
 
     const vertexShader = /* glsl */ `
@@ -89,6 +97,7 @@ export class DepthFogPass {
       uniform float uHeightFalloff;
       uniform float uStartDistance;
       uniform float uInscatteringIntensity;
+      ${POST_PROCESS_SCREEN_OUTPUT_GLSL}
 
       varying vec2 vUv;
 
@@ -112,7 +121,7 @@ export class DepthFogPass {
 
         // 背景（空・無限遠）の場合はフォグ計算をスキップまたはソフトブレンド
         if (depth >= 0.9999) {
-          gl_FragColor = sceneColor;
+          gl_FragColor = vec4(applyScreenOutput(sceneColor.rgb), sceneColor.a);
           return;
         }
 
@@ -138,14 +147,17 @@ export class DepthFogPass {
         float safeFalloff = max(0.0001, uHeightFalloff);
 
         float opticalDepth = 0.0;
-        if (abs(deltaY) > 0.001) {
-          // 指数高度積分の解析解: exp(-uHeightFalloff * camY)
+        if (effectiveDist > 0.0001) {
           float expCam = exp(clamp(-uHeightFalloff * camY, -20.0, 20.0));
-          float expDelta = exp(clamp(-uHeightFalloff * deltaY, -20.0, 20.0));
-          opticalDepth = (uDensity / safeFalloff) * expCam * (1.0 - expDelta) / (deltaY / effectiveDist);
-        } else {
-          float expCam = exp(clamp(-uHeightFalloff * camY, -20.0, 20.0));
-          opticalDepth = uDensity * expCam * effectiveDist;
+          if (abs(deltaY) > 0.001) {
+            // 指数高度積分の解析解: exp(-uHeightFalloff * camY)
+            // Why not (1.0 - expDelta) / (deltaY / effectiveDist):
+            // effectiveDist が 0 に近い近距離で 0 除算 (Inf/NaN) が起きるのを防ぐため乗算形にする。
+            float expDelta = exp(clamp(-uHeightFalloff * deltaY, -20.0, 20.0));
+            opticalDepth = (uDensity / safeFalloff) * expCam * (1.0 - expDelta) * (effectiveDist / deltaY);
+          } else {
+            opticalDepth = uDensity * expCam * effectiveDist;
+          }
         }
 
         // 透過率 (Beer's Law)
@@ -157,11 +169,14 @@ export class DepthFogPass {
         float phase = henyeyGreenstein(cosTheta, 0.65) * 3.14159265;
         vec3 inscatterColor = mix(uFogColor, uSunColor, clamp(phase * uInscatteringIntensity, 0.0, 1.0));
 
-        // 最終合成カラー（万一の HDR 異常値・負値を安全範囲にクランプ）
+        // 最終合成カラー（画面直接出力時は ACESFilmic トーンマップ + sRGB 変換を適用）
         vec3 safeSceneRgb = clamp(sceneColor.rgb, vec3(0.0), vec3(4.0));
         vec3 finalColor = mix(safeSceneRgb, inscatterColor, fogFactor);
+        vec3 outputColor = uOutputToScreen > 0.5
+          ? applyScreenOutput(finalColor)
+          : clamp(finalColor, vec3(0.0), vec3(4.0));
 
-        gl_FragColor = vec4(clamp(finalColor, vec3(0.0), vec3(2.0)), sceneColor.a);
+        gl_FragColor = vec4(outputColor, sceneColor.a);
       }
     `;
 
@@ -182,6 +197,21 @@ export class DepthFogPass {
 
   public setSize(width: number, height: number): void {
     this.renderTarget.setSize(width, height);
+  }
+
+  public setOutputToScreen(enabled: boolean, exposure?: number): void {
+    this.material.uniforms.uOutputToScreen.value = enabled ? 1.0 : 0.0;
+    const hasExposure = exposure !== undefined && Number.isFinite(exposure);
+    if (hasExposure) {
+      this.material.uniforms.uToneMappingExposure.value = exposure!;
+    }
+  }
+
+  public dispose(): void {
+    this.renderTarget.depthTexture?.dispose();
+    this.renderTarget.dispose();
+    this.material.dispose();
+    this.quadMesh.geometry.dispose();
   }
 
   public setFogParams(params: {

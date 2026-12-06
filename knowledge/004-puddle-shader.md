@@ -1,5 +1,6 @@
 ---
 title: 物理ベース水たまりシェーダーと動的雨滴リップル法線表現
+status: active
 tags:
   - graphics
 trust_signals:

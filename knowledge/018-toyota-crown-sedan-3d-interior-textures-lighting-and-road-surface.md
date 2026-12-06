@@ -1,5 +1,8 @@
 ---
 title: トヨタ クラウン セダン (AZSH32) 360度モデリング・車内3Dテクスチャ・キャビン＆4眼LEDヘッドライト光源・路面状態分離・ドライバー視点防振
+status: superseded
+superseded_by:
+  - 061-blender-toyota-crown-sedan-class-a-sculpted-overhaul.md
 tags:
   - graphics
   - physics

@@ -24,6 +24,7 @@ import os
 import struct
 import sys
 import urllib.request
+from pathlib import Path
 
 import bpy
 
@@ -32,6 +33,12 @@ import bpy
 # sys.modules に登録されるため、アルファベット順で bmesh を先に import すると ModuleNotFoundError になる。
 import bmesh
 from mathutils import Vector
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from common.scene_utils import clean_scene, resolve_temp_dir  # noqa: E402
 
 # 東京駅丸の内原点と渋谷アンカー（1:1 非反転 WGS84 投影: +X = 東, -Z = 北）
 ORIGIN_LAT = 35.68158
@@ -168,6 +175,9 @@ LANDMARK_GML_IDS = {
     "bldg_9c42ff7c-c8bf-456a-ada2-4c416a2dc965",
     # 渋谷PARCO (公園通り・オルガン坂・宇田川街区)
     "bldg_a4b6c8d2-5e71-48f3-9c02-3b4e6a8d1113",
+    # JR渋谷駅（ハチ公口・西口駅舎）＆ 渋谷警察署渋谷駅前交番
+    "bldg_d7fb4726-719f-47a1-a94f-4d0a1e89a2e0",
+    "bldg_20234796-412f-494e-b712-f3f7d6e3197b",
 }
 
 # Project PLATEAU 13113 渋谷区 3D Tiles リーフタイル全20枚（X ∈ [-1732, -345], Z ∈ [-557, +1268]）
@@ -663,9 +673,13 @@ EXACT_INTERSECTION_CLEARANCES = [
 # shibuya_stream.glb・SHIBUYA_PLATEAU_BUILDINGS・沿道プロシージャル街区・拡張ビル(exp-bldg-*)の
 # 実体フットプリント（重複・Z-fighting 防止のためタイトな実寸範囲のみ除外）
 CUSTOM_LANDMARK_EXCLUSIONS = [
-    # shibuya_stream.glb 高精度ランドマーク群 & ハチ公広場・スクランブル地下鉄出入口ブース除外
-    ("ShibuyaHachikoPlaza", -1002.0, -966.0, 308.0, 350.0),
+    # shibuya_stream.glb 高精度ランドマーク群 & ハチ公広場・駅舎・交番・西口バスターミナル除外
+    ("ShibuyaHachikoPlaza", -1002.0, -948.0, 290.0, 355.0),
+    ("ShibuyaJrStationHachikoFacade", -956.0, -876.0, 285.0, 368.0),
+    ("ShibuyaWestBusTerminal", -1008.0, -860.0, 350.0, 468.0),
     ("ScrambleCenterGaiSubwayKiosk", -1042.0, -1024.0, 250.0, 266.0),
+    ("ShibuyaSubwayCanopy_A3", -1020.5, -1015.5, 221.5, 225.5),
+    ("ShibuyaSubwayCanopy_B2", -800.0, -792.0, 213.0, 221.0),
     ("13113-bldg-shibuya-stream", -774.0, -726.0, 484.0, 568.0),
     ("13113-bldg-scramble-square", -866.0, -805.0, 362.0, 420.0),
     ("13113-bldg-shibuya-hikarie", -748.0, -698.0, 302.0, 353.0),
@@ -674,9 +688,10 @@ CUSTOM_LANDMARK_EXCLUSIONS = [
     ("13113-bldg-cerulean-tower", -1120.0, -1067.0, 591.0, 641.0),
     ("13113-bldg-miyashita-park", -915.0, -875.0, 4.0, 94.0),
     ("13113-bldg-shibuya-mark-city", -1184.0, -1125.0, 401.0, 448.0),
-    ("13113-bldg-qfront-109", -1019.0, -999.0, 224.0, 247.0),
+    ("ShibuyaWestPedestrianDeck_ArmE", -1129.0, -1092.0, 438.0, 470.0),
+    ("13113-bldg-qfront-109", -1022.0, -996.0, 222.0, 250.0),
     ("Shibuya109_Y_Fork", -1196.0, -1170.0, 254.0, 278.0),
-    ("ShibuyaMagnet_Tower", -956.0, -944.0, 211.0, 237.0),
+    ("ShibuyaMagnet_Tower", -966.0, -943.0, 211.5, 244.0),
     ("ShibuyaToeiBic_Tower", -784.0, -756.0, 188.0, 216.0),
     ("13113-bldg-shibuya-parco", -1174.0, -1136.0, -28.0, 11.0),
     # SHIBUYA_PLATEAU_BUILDINGS プロシージャル高層ビル実寸フットプリント
@@ -750,16 +765,6 @@ CUSTOM_LANDMARK_EXCLUSIONS = [
 
 ROAD_CORRIDOR_POLYLINES = EXACT_CURVED_ROAD_CLEARANCES
 ROAD_INTERSECTION_CLEARANCES = EXACT_INTERSECTION_CLEARANCES
-
-
-def clean_scene() -> None:
-    """Blender シーン内の全オブジェクト・メッシュ・マテリアルをクリアする"""
-    for obj in list(bpy.data.objects):
-        bpy.data.objects.remove(obj, do_unlink=True)
-    for mesh in list(bpy.data.meshes):
-        bpy.data.meshes.remove(mesh, do_unlink=True)
-    for mat in list(bpy.data.materials):
-        bpy.data.materials.remove(mat, do_unlink=True)
 
 
 def create_pbr_material(
@@ -1874,7 +1879,7 @@ def prepare_b3dm_and_extract_glb(tile_name: str, cache_dir: str) -> tuple[str, d
 def generate_shibuya_plateau_city() -> str:
     """Project PLATEAU 渋谷区全20リーフタイルの実在建築メッシュを LOD2 建築モデリング化して GLB を生成する"""
     clean_scene()
-    cache_dir = "/tmp/shibuya_tiles"
+    cache_dir = os.environ.get("SHIBUYA_TILES_CACHE_DIR") or str(resolve_temp_dir("shibuya_tiles"))
     materials = setup_materials()
 
     total_buildings = 0
@@ -2983,5 +2988,9 @@ if __name__ == "__main__":
     generate_shibuya_plateau_city()
     if "--render-review" in sys.argv:
         idx = sys.argv.index("--render-review")
-        target_dir = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else "/tmp/shibuya_plateau_review"
+        target_dir = (
+            sys.argv[idx + 1]
+            if idx + 1 < len(sys.argv)
+            else str(resolve_temp_dir("shibuya_plateau_review"))
+        )
         render_360_review(target_dir)

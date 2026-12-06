@@ -1,5 +1,6 @@
 ---
 title: 全ウィンドウガラス（フロント・6ライトサイド・リア）の3D曲面モデリングと雨滴光学屈折・走行速度別空力ストリークシェーダー
+status: active
 tags:
   - graphics
 trust_signals:

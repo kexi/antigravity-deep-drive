@@ -1,5 +1,8 @@
 ---
 title: 渋谷エリア直角碁盤の目（格子グリッド）の完全廃止と実在有機的放射状曲線道路網への完全移行
+status: superseded
+superseded_by:
+  - 056-shibuya-true-1to1-gis-non-mirrored-sloped-overhaul.md
 tags:
   - architecture
   - roads

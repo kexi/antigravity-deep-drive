@@ -7,6 +7,13 @@ import { z } from "zod";
 export const LogLevelSchema = z.enum(["debug", "info", "warn", "error"]);
 export type LogLevel = z.infer<typeof LogLevelSchema>;
 
+const LOG_LEVEL_WEIGHT: Readonly<Record<LogLevel, number>> = {
+  debug: 10,
+  info: 20,
+  warn: 30,
+  error: 40,
+};
+
 export const TraceContextSchema = z.object({
   traceId: z.string().min(1),
   spanId: z.string().min(1),
@@ -35,22 +42,47 @@ declare global {
   }
 }
 
+function isTestRuntime(): boolean {
+  const globalProcess = (globalThis as { process?: { env?: Record<string, string | undefined> } })
+    .process;
+  const isVitestProcess = Boolean(
+    globalProcess?.env?.VITEST || globalProcess?.env?.NODE_ENV === "test",
+  );
+  if (isVitestProcess) {
+    return true;
+  }
+  const importMetaEnv = (import.meta as { env?: { MODE?: string } }).env;
+  return importMetaEnv?.MODE === "test";
+}
+
+export interface StructuredLoggerOptions {
+  maxBufferSize?: number;
+  consoleOutputEnabled?: boolean;
+  minLevel?: LogLevel;
+}
+
 export class StructuredLogger {
-  private logs: StructuredLogEntry[] = [];
+  private ringBuffer: Array<StructuredLogEntry | undefined>;
+  private ringHead = 0;
+  private ringCount = 0;
   private readonly maxBufferSize: number;
-  private activeTrace: TraceContext;
+  private rootTrace: TraceContext;
+  private traceStack: TraceContext[] = [];
   private spanCounter = 0;
   private consoleOutputEnabled: boolean;
+  private minLevel: LogLevel;
 
-  constructor(options?: { maxBufferSize?: number; consoleOutputEnabled?: boolean }) {
-    this.maxBufferSize = options?.maxBufferSize ?? 500;
-    this.consoleOutputEnabled = options?.consoleOutputEnabled ?? true;
-    this.activeTrace = {
+  constructor(options?: StructuredLoggerOptions) {
+    this.maxBufferSize = Math.max(1, Math.floor(options?.maxBufferSize ?? 500));
+    this.ringBuffer = Array.from<StructuredLogEntry | undefined>({ length: this.maxBufferSize });
+    this.consoleOutputEnabled = options?.consoleOutputEnabled ?? !isTestRuntime();
+    this.minLevel = options?.minLevel ?? "debug";
+    this.rootTrace = {
       traceId: this.generateId("trc"),
       spanId: this.generateId("spn"),
       operation: "session.root",
     };
-    this.syncBrowserGlobal();
+    this.bindBrowserGlobal();
   }
 
   /**
@@ -64,19 +96,81 @@ export class StructuredLogger {
     return `${prefix}_${timePart}_${countPart}`;
   }
 
-  private syncBrowserGlobal(): void {
+  private bindBrowserGlobal(): void {
     const isMissingWindow = typeof window === "undefined";
     if (isMissingWindow) {
       return;
     }
-    window.__DEEP_DRIVE_LOGS__ = this.logs;
+    try {
+      Object.defineProperty(window, "__DEEP_DRIVE_LOGS__", {
+        configurable: true,
+        enumerable: true,
+        get: () => this.getLogs(),
+      });
+    } catch {
+      window.__DEEP_DRIVE_LOGS__ = this.getLogs();
+    }
+  }
+
+  private pushToRingBuffer(entry: StructuredLogEntry): void {
+    const writeIndex = (this.ringHead + this.ringCount) % this.maxBufferSize;
+    this.ringBuffer[writeIndex] = entry;
+    const isAtCapacity = this.ringCount === this.maxBufferSize;
+    if (isAtCapacity) {
+      this.ringHead = (this.ringHead + 1) % this.maxBufferSize;
+    } else {
+      this.ringCount += 1;
+    }
+  }
+
+  private getCurrentActiveTrace(): TraceContext {
+    const stackSize = this.traceStack.length;
+    if (stackSize > 0) {
+      return this.traceStack[stackSize - 1]!;
+    }
+    return this.rootTrace;
+  }
+
+  private createChildTrace(
+    operation: string,
+    options?: { inheritTrace?: boolean; parentTrace?: TraceContext },
+  ): TraceContext {
+    const baseTrace = options?.parentTrace ?? this.getCurrentActiveTrace();
+    const shouldInherit = options?.inheritTrace ?? false;
+    return TraceContextSchema.parse({
+      traceId: shouldInherit ? baseTrace.traceId : this.generateId("trc"),
+      spanId: this.generateId("spn"),
+      parentSpanId: shouldInherit ? baseTrace.spanId : undefined,
+      operation,
+    });
+  }
+
+  private removeTraceFromStack(target: TraceContext): void {
+    for (let i = this.traceStack.length - 1; i >= 0; i -= 1) {
+      if (this.traceStack[i]?.spanId === target.spanId) {
+        this.traceStack.splice(i, 1);
+        return;
+      }
+    }
+  }
+
+  public setMinLevel(level: LogLevel): void {
+    this.minLevel = level;
+  }
+
+  public getMinLevel(): LogLevel {
+    return this.minLevel;
+  }
+
+  public setConsoleOutputEnabled(enabled: boolean): void {
+    this.consoleOutputEnabled = enabled;
   }
 
   /**
    * 現在のアクティブな TraceContext を取得する。
    */
   public getActiveTrace(): TraceContext {
-    return { ...this.activeTrace };
+    return { ...this.getCurrentActiveTrace() };
   }
 
   /**
@@ -87,15 +181,8 @@ export class StructuredLogger {
     operation: string,
     options?: { inheritTrace?: boolean; parentTrace?: TraceContext },
   ): TraceContext {
-    const baseTrace = options?.parentTrace ?? this.activeTrace;
-    const shouldInherit = options?.inheritTrace ?? false;
-    const nextTrace: TraceContext = TraceContextSchema.parse({
-      traceId: shouldInherit ? baseTrace.traceId : this.generateId("trc"),
-      spanId: this.generateId("spn"),
-      parentSpanId: shouldInherit ? baseTrace.spanId : undefined,
-      operation,
-    });
-    this.activeTrace = nextTrace;
+    const nextTrace = this.createChildTrace(operation, options);
+    this.rootTrace = nextTrace;
     return nextTrace;
   }
 
@@ -107,12 +194,13 @@ export class StructuredLogger {
     event: string,
     fn: (trace: TraceContext) => T,
     initialData?: Record<string, unknown>,
+    options?: { parentTrace?: TraceContext },
   ): T {
-    const previousTrace = this.activeTrace;
-    const trace = this.startTrace(`${module}.${event}`, {
+    const trace = this.createChildTrace(`${module}.${event}`, {
       inheritTrace: true,
-      parentTrace: previousTrace,
+      parentTrace: options?.parentTrace,
     });
+    this.traceStack.push(trace);
     const startMs = performance.now();
 
     try {
@@ -134,24 +222,29 @@ export class StructuredLogger {
       );
       throw error;
     } finally {
-      this.activeTrace = previousTrace;
+      this.removeTraceFromStack(trace);
     }
   }
 
   /**
    * 非同期処理に traceId / spanId を伝播させて実行し、所要時間を構造化ログに記録する。
+   * Why not 単一 activeTrace フィールドの上書き復元にしないか:
+   * 複数の非同期スパンが `Promise.all` 等で並行実行された際、先発スパンの `finally` が
+   * 後発スパンのコンテキストを巻き戻してトレース親子関係が破壊されるのを防ぐため、
+   * スパン単位のスタック除去と明示的な `trace` 参照でコンテキストを分離する。
    */
   public async withAsyncTrace<T>(
     module: string,
     event: string,
     fn: (trace: TraceContext) => Promise<T>,
     initialData?: Record<string, unknown>,
+    options?: { parentTrace?: TraceContext },
   ): Promise<T> {
-    const previousTrace = this.activeTrace;
-    const trace = this.startTrace(`${module}.${event}`, {
+    const trace = this.createChildTrace(`${module}.${event}`, {
       inheritTrace: true,
-      parentTrace: previousTrace,
+      parentTrace: options?.parentTrace,
     });
+    this.traceStack.push(trace);
     const startMs = performance.now();
 
     try {
@@ -173,7 +266,7 @@ export class StructuredLogger {
       );
       throw error;
     } finally {
-      this.activeTrace = previousTrace;
+      this.removeTraceFromStack(trace);
     }
   }
 
@@ -188,7 +281,7 @@ export class StructuredLogger {
     data: Record<string, unknown> = {},
     options?: { trace?: TraceContext; durationMs?: number },
   ): StructuredLogEntry {
-    const trace = options?.trace ?? this.activeTrace;
+    const trace = options?.trace ?? this.getCurrentActiveTrace();
     const rawEntry = {
       timestamp: new Date().toISOString(),
       level,
@@ -203,13 +296,12 @@ export class StructuredLogger {
     };
 
     const validatedEntry = StructuredLogEntrySchema.parse(rawEntry);
-    this.logs.push(validatedEntry);
-
-    const isOverflow = this.logs.length > this.maxBufferSize;
-    if (isOverflow) {
-      this.logs.shift();
+    const isBelowMinLevel = LOG_LEVEL_WEIGHT[level] < LOG_LEVEL_WEIGHT[this.minLevel];
+    if (isBelowMinLevel) {
+      return validatedEntry;
     }
-    this.syncBrowserGlobal();
+
+    this.pushToRingBuffer(validatedEntry);
 
     const shouldLogToConsole = this.consoleOutputEnabled;
     if (shouldLogToConsole) {
@@ -269,32 +361,41 @@ export class StructuredLogger {
   }
 
   /**
-   * 蓄積された構造化ログ一覧を取得する。
+   * 蓄積された構造化ログ一覧を時系列順で取得する。
    */
   public getLogs(): StructuredLogEntry[] {
-    return [...this.logs];
+    const result: StructuredLogEntry[] = [];
+    for (let i = 0; i < this.ringCount; i += 1) {
+      const idx = (this.ringHead + i) % this.maxBufferSize;
+      const entry = this.ringBuffer[idx];
+      if (entry !== undefined) {
+        result.push(entry);
+      }
+    }
+    return result;
   }
 
   /**
    * 指定した traceId に紐づく全スパンのログを時系列順で抽出する。
    */
   public queryByTraceId(traceId: string): StructuredLogEntry[] {
-    return this.logs.filter((entry) => entry.traceId === traceId);
+    return this.getLogs().filter((entry) => entry.traceId === traceId);
   }
 
   /**
    * 指定した event 名に一致する構造化ログを抽出する。
    */
   public queryByEvent(event: string): StructuredLogEntry[] {
-    return this.logs.filter((entry) => entry.event === event);
+    return this.getLogs().filter((entry) => entry.event === event);
   }
 
   /**
    * ログバッファをクリアする（テスト用）。
    */
   public clear(): void {
-    this.logs = [];
-    this.syncBrowserGlobal();
+    this.ringBuffer = Array.from<StructuredLogEntry | undefined>({ length: this.maxBufferSize });
+    this.ringHead = 0;
+    this.ringCount = 0;
   }
 }
 

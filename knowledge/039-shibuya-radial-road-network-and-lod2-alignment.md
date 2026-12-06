@@ -1,5 +1,8 @@
 ---
 title: 渋谷周辺エリア4倍拡大と実在放射状曲線道路網の再現およびPLATEAU LOD2建築モデリング・テクスチャ整合化
+status: superseded
+superseded_by:
+  - 056-shibuya-true-1to1-gis-non-mirrored-sloped-overhaul.md
 tags:
   - architecture
   - graphics

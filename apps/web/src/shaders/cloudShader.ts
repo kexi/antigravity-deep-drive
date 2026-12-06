@@ -515,4 +515,9 @@ export class VolumetricCloudDome {
       u.uCloudSunSteps.value = Math.max(0, Math.min(2, Math.round(params.cloudSunSteps!)));
     }
   }
+
+  public dispose(): void {
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+  }
 }

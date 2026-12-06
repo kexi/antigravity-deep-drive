@@ -1,5 +1,6 @@
 ---
 title: 皇居のお堀（和田倉濠・日比谷濠）とトロコイドGerstner波水面シェーダー
+status: active
 tags:
   - graphics
 trust_signals:

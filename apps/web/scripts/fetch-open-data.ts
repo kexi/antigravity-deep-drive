@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { localToWgs84, wgs84ToLocal } from "../src/openData/geoCoords";
 import {
   SHIBUYA_GSI_ROAD_SEGMENTS,
   SHIBUYA_PLATEAU_BUILDINGS,
@@ -15,67 +16,6 @@ import { TOKYO_MARUNOUCHI_OPEN_DATA } from "../src/openData/tokyoMarunouchiOpenD
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-// 東京駅丸の内駅前広場（行幸通り起点）の基準原点（JGD2011 / WGS84）
-const ORIGIN_LAT = 35.68158;
-const ORIGIN_LON = 139.76525;
-// 行幸通り中心軸（東京駅丸の内中央口から皇居・和田倉門方面への方位角: 東から反時計回り 165.1°）
-const GYOKO_AXIS_RAD = (165.1 * Math.PI) / 180;
-
-// 渋谷ストリーム（渋谷三丁目21-3）の渋谷ゾーンアンカー原点（JGD2011 / WGS84, 非鏡像 1:1 投影 +X=東, -Z=北）
-const SHIBUYA_ORIGIN_LAT = 35.65722;
-const SHIBUYA_ORIGIN_LON = 139.70319;
-const SHIBUYA_LOCAL_ANCHOR_X = -750.0;
-const SHIBUYA_LOCAL_ANCHOR_Z = 527.6;
-
-const METERS_PER_DEG_LAT = 110946.0;
-const METERS_PER_DEG_LON = 91188.0;
-
-// 単位ベクトル (+z: 行幸通り皇居方向 WNW, +x: 丸ビル・有楽町方向 SSW, -x: 新丸ビル・大手町方向 NNE)
-const UZ_EAST = Math.cos(GYOKO_AXIS_RAD);
-const UZ_NORTH = Math.sin(GYOKO_AXIS_RAD);
-const UX_EAST = -UZ_NORTH;
-const UX_NORTH = UZ_EAST;
-
-function localToWgs84(x: number, z: number): { lat: number; lon: number } {
-  const isShibuyaZone = x < -345;
-  if (isShibuyaZone) {
-    const eastM = x - SHIBUYA_LOCAL_ANCHOR_X;
-    const northM = SHIBUYA_LOCAL_ANCHOR_Z - z;
-    const lon = SHIBUYA_ORIGIN_LON + eastM / METERS_PER_DEG_LON;
-    const lat = SHIBUYA_ORIGIN_LAT + northM / METERS_PER_DEG_LAT;
-    return { lat, lon };
-  }
-
-  const dEast = x * UX_EAST + z * UZ_EAST;
-  const dNorth = x * UX_NORTH + z * UZ_NORTH;
-  const lon = ORIGIN_LON + dEast / METERS_PER_DEG_LON;
-  const lat = ORIGIN_LAT + dNorth / METERS_PER_DEG_LAT;
-  return { lat, lon };
-}
-
-function wgs84ToLocal(lat: number, lon: number): { x: number; z: number } {
-  const isShibuyaZone = lon < 139.725;
-  if (isShibuyaZone) {
-    const eastM = (lon - SHIBUYA_ORIGIN_LON) * METERS_PER_DEG_LON;
-    const northM = (lat - SHIBUYA_ORIGIN_LAT) * METERS_PER_DEG_LAT;
-    const x = SHIBUYA_LOCAL_ANCHOR_X + eastM;
-    const z = SHIBUYA_LOCAL_ANCHOR_Z - northM;
-    return {
-      x: Number(x.toFixed(2)),
-      z: Number(z.toFixed(2)),
-    };
-  }
-
-  const dEast = (lon - ORIGIN_LON) * METERS_PER_DEG_LON;
-  const dNorth = (lat - ORIGIN_LAT) * METERS_PER_DEG_LAT;
-  const x = dEast * UX_EAST + dNorth * UX_NORTH;
-  const z = dEast * UZ_EAST + dNorth * UZ_NORTH;
-  return {
-    x: Number(x.toFixed(2)),
-    z: Number(z.toFixed(2)),
-  };
-}
 
 function latLonToTilePixel(lat: number, lon: number, zoom: number) {
   const n = 2 ** zoom;

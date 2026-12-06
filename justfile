@@ -26,13 +26,13 @@ check-types:
 # 全パッケージのリントを実行する
 lint-code:
     pnpm -r lint
-    ruff check blender/scripts/
-    ruff format --check blender/scripts/
+    ruff check blender/scripts/ apps/web/scripts/generate_og_image.py
+    ruff format --check blender/scripts/ apps/web/scripts/generate_og_image.py
 
 # 全パッケージのコードを自動整形する
 format-code:
     pnpm -r format
-    ruff format blender/scripts/
+    ruff format blender/scripts/ apps/web/scripts/generate_og_image.py
 
 # 全パッケージのテストを実行する
 run-tests:
@@ -52,9 +52,14 @@ pin-actions:
     pinact run
     pinact run --verify
 
+# knowledge/配下のOKFドキュメントとタグ・リンク整合性を検証する
+check-knowledge:
+    node scripts/lint-knowledge.mjs
+
 # 型検査・リント・テスト・ビルドを一括実行して品質を検証する
 verify-all:
     just check-actions
+    just check-knowledge
     just check-types
     just lint-code
     just run-tests
@@ -83,10 +88,6 @@ start-blender-mcp:
 # ビルド成果物とキャッシュを削除する
 clean-cache:
     rm -rf apps/web/dist .turbo .cache
-
-# tsdownを使用してビルド済みJSアセットをminifyする
-minify-assets:
-    pnpm --filter web run minify
 
 # 東京都PLATEAUおよび国土地理院のオープンデータを取得して都市データバンドルを生成する
 fetch-open-data:

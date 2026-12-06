@@ -1,7 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { TokyoStationMap } from "../city/tokyoStationMap";
 import {
   getOpenDataCurvedRoadCorridors,
   localToWgs84,
@@ -12,6 +11,7 @@ import {
 } from "../openData/gsiPlateauLoader";
 import { parseUrlLocationQuery } from "../main";
 import { getNavigationMapLabels, type SupportedLocale } from "../core/i18n";
+import { createSharedCityMap, useSilentTestLogger, type SharedCityMapContext } from "./testHelpers";
 
 function minDistanceToSplineXZ(
   px: number,
@@ -38,6 +38,14 @@ function minDistanceToSplineXZ(
 }
 
 describe("渋谷・道玄坂・センター街マップ接続性と走行可能性保証", () => {
+  useSilentTestLogger();
+
+  let shared: SharedCityMapContext;
+
+  beforeAll(async () => {
+    shared = await createSharedCityMap({ deferGlbLoads: true });
+  }, 45_000);
+
   it("渋谷中心部コリドー群（スクランブル・道玄坂・センター街・文化村通り・井の頭通り・公園通り）が交差点・合流点で途切れなく接続することを保証する", () => {
     const corridors = getOpenDataCurvedRoadCorridors();
     const byId = new Map<string, NavigationRoadCorridorSpec>(
@@ -140,11 +148,8 @@ describe("渋谷・道玄坂・センター街マップ接続性と走行可能�
     expect(landmarkIds.has("13113-bldg-shibuya-mark-city")).toBe(true);
   });
 
-  it("渋谷の全連接道路で物理路面が途切れず、走行車線内に建築物・支柱・見えない壁コライダーが存在しないことを保証する", async () => {
-    await RAPIER.init();
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  it("渋谷の全連接道路で物理路面が途切れず、走行車線内に建築物・支柱・見えない壁コライダーが存在しないことを保証する", () => {
+    const { world, scene, cityMap } = shared;
 
     const shibuyaDriveIds = [
       "nav-road-shibuya-scramble",
@@ -585,12 +590,8 @@ describe("渋谷・道玄坂・センター街マップ接続性と走行可能�
     }
   });
 
-  it("回帰テスト3: 道玄坂・宮益坂 3D 傾斜路面の Rapier 走行可能 trimesh への連続ホイールレイキャスト一致を保証する", async () => {
-    await RAPIER.init();
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
-    world.step();
+  it("回帰テスト3: 道玄坂・宮益坂 3D 傾斜路面の Rapier 走行可能 trimesh への連続ホイールレイキャスト一致を保証する", () => {
+    const { world, cityMap } = shared;
 
     const drivableHandles = new Set(cityMap.getDrivableColliderHandles());
     const corridors = getOpenDataCurvedRoadCorridors();
@@ -630,11 +631,8 @@ describe("渋谷・道玄坂・センター街マップ接続性と走行可能�
     }
   }, 45_000);
 
-  it("回帰テスト4: 109 Y字路正立・JR桁裏リブ/腰壁・ハチ公街路樹/ブロンズ/バス停・金王坂/文化村街区・1F庇/袖看板・拡張信号機を保証する", async () => {
-    await RAPIER.init();
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  it("回帰テスト4: 109 Y字路正立・JR桁裏リブ/腰壁・ハチ公街路樹/ブロンズ/バス停・金王坂/文化村街区・1F庇/袖看板・拡張信号機を保証する", () => {
+    const { scene, cityMap } = shared;
 
     // 1. 109前Y字路および三角広場エプロン頂点法線が +Y 上向き（背面カリング防止）＆縁石ノーズが存在すること
     for (const meshName of ["Shibuya109YForkAsphalt", "Shibuya109TriangularPlazaApron"]) {
@@ -711,11 +709,7 @@ describe("渋谷・道玄坂・センター街マップ接続性と走行可能�
   }, 45_000);
 
   it("回帰テスト5: 稲荷橋広場非侵食・中央分離帯横断歩道手前トリム・明治通り2車線整合・R246×六本木通り離隔・排他ゾーン分離・交差点パッド標高を保証する", async () => {
-    await RAPIER.init();
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
-    scene.updateMatrixWorld(true);
+    const { world, scene, cityMap } = shared;
 
     // 1. ShibuyaInaribashiPlaza が明治通り車道（halfDriveable = 8.7m）へ侵食しないこと
     const corridors = getOpenDataCurvedRoadCorridors();

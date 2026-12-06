@@ -1,6 +1,11 @@
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
+import { detectDriveArea, getDriveAreaDefinition } from "../openData/geoCoords";
 import type { RoadSurfaceCondition, VehicleInput, VehicleState, WheelTelemetry } from "../types";
+import { FIXED_PHYSICS_DT } from "./physicsWorld";
+
+/** 1サブステップで許容する最大 dt [s]（PhysicsWorld.step のクランプ上限と統一し落下貫通を防止） */
+const MAX_VEHICLE_STEP_DT = 0.033;
 
 export interface GearSpec {
   readonly label: string;
@@ -152,6 +157,23 @@ export class VehiclePhysics {
   private lateralG = 0;
   private obstacleColliderHandleSet = new Set<number>();
   private drivableColliderHandleSet = new Set<number>();
+  private readonly chassisColliderHandle: number;
+  private readonly wheelRaycastFilter: (collider: RAPIER.Collider) => boolean;
+
+  // 毎サブステップ（最大240回/s）の GC スパイクを防ぐ事前確保スクラッチ領域
+  private readonly scratchQuat = new THREE.Quaternion();
+  private readonly scratchForward = new THREE.Vector3();
+  private readonly scratchLeft = new THREE.Vector3();
+  private readonly scratchUp = new THREE.Vector3();
+  private readonly scratchVel = new THREE.Vector3();
+  private readonly scratchAccel = new THREE.Vector3();
+  private readonly scratchRollTorque = new THREE.Vector3();
+  private readonly scratchCorrectiveTorque = new THREE.Vector3();
+  private readonly scratchWorldUp = new THREE.Vector3(0, 1, 0);
+  private readonly scratchStateQuat = new THREE.Quaternion();
+  private readonly scratchStateForward = new THREE.Vector3();
+  private readonly scratchStateRight = new THREE.Vector3();
+  private readonly scratchPhysicsVec: RAPIER.Vector3;
 
   private readonly maxSteerAngle = 0.52; // ラジアン (約30度)
   private readonly steerSpeed = 4.2;
@@ -215,6 +237,32 @@ export class VehiclePhysics {
       .setRestitution(0.12);
 
     this.collider = world.createCollider(colliderDesc, this.rigidBody);
+    this.chassisColliderHandle = this.collider.handle;
+    this.scratchPhysicsVec = new rapier.Vector3(0, 0, 0);
+    this.wheelRaycastFilter = (collider: RAPIER.Collider): boolean => {
+      const isSelfChassis = collider.handle === this.chassisColliderHandle;
+      if (isSelfChassis) {
+        return false;
+      }
+      const isRegisteredObstacle = this.obstacleColliderHandleSet.has(collider.handle);
+      if (isRegisteredObstacle) {
+        return false;
+      }
+      const isRegisteredDrivable = this.drivableColliderHandleSet.has(collider.handle);
+      if (isRegisteredDrivable) {
+        return true;
+      }
+      // 車道(y=-0.25)・歩道(y=0.075)・広域地面(y=-0.5)より高い位置にある垂直構造物（y > 0.20）は車輪レイキャストから除外し、シャシー剛体衝突のみで受け止める
+      const hasTranslation = typeof collider.translation === "function";
+      if (hasTranslation) {
+        const colPos = collider.translation();
+        const isElevatedStructure = colPos.y > 0.2;
+        if (isElevatedStructure) {
+          return false;
+        }
+      }
+      return true;
+    };
 
     this.rigidBody.setAdditionalMassProperties(
       spec.massKg,
@@ -354,13 +402,57 @@ export class VehiclePhysics {
     return Math.min(gearWheelForceN, powerLimitedForceN, tractionCappedForceN) * limiterScale;
   }
 
+  private setScratchRapierVec(x: number, y: number, z: number): RAPIER.Vector3 {
+    this.scratchPhysicsVec.x = x;
+    this.scratchPhysicsVec.y = y;
+    this.scratchPhysicsVec.z = z;
+    return this.scratchPhysicsVec;
+  }
+
+  private updateVisualFilter(dt: number): void {
+    const spec = CROWN_SEDAN_PHYSICS_SPEC;
+    const pos = this.rigidBody.translation();
+    const rot = this.rigidBody.rotation();
+    this.scratchQuat.set(rot.x, rot.y, rot.z, rot.w);
+
+    const visualHeightOffset =
+      spec.wheelRadiusM + spec.equilibriumSuspensionLengthM - spec.wheelConnectionY;
+    const rawVisualY = pos.y - visualHeightOffset;
+
+    if (!this.hasInitializedVisualFilter) {
+      this.smoothedVisualY = rawVisualY;
+      this.smoothedQuat.copy(this.scratchQuat);
+      this.hasInitializedVisualFilter = true;
+      return;
+    }
+
+    const yRate = this.isAutoHoldActive ? 12 : 28;
+    const qRate = this.isAutoHoldActive ? 14 : 30;
+    const yAlpha = 1 - Math.exp(-yRate * dt);
+    const qAlpha = 1 - Math.exp(-qRate * dt);
+    const isTinyVerticalNoise =
+      this.isAutoHoldActive && Math.abs(rawVisualY - this.smoothedVisualY) < 0.0015;
+    if (!isTinyVerticalNoise) {
+      this.smoothedVisualY = THREE.MathUtils.lerp(this.smoothedVisualY, rawVisualY, yAlpha);
+    }
+    const isTinyAngularNoise =
+      this.isAutoHoldActive && this.smoothedQuat.angleTo(this.scratchQuat) < 0.0015;
+    if (!isTinyAngularNoise) {
+      this.smoothedQuat.slerp(this.scratchQuat, qAlpha);
+    }
+  }
+
   public update(dt: number, input: VehicleInput): void {
-    const isDtValid = dt > 0 && dt < 0.1;
+    const isDtValid = Number.isFinite(dt) && dt > 0;
     if (!isDtValid) {
       return;
     }
-    this.lastStepDt = dt;
-    this.gearShiftCooldownS = Math.max(0, this.gearShiftCooldownS - dt);
+    // Why not dt >= 0.1 で早期リターンしないか:
+    // タブ復帰等のスパイクで update() をスキップすると、続く physics.step() だけが車輪レイキャスト無しで実行され
+    // 車体が路面を貫通・落下するため、PhysicsWorld.step() と同じ上限へクランプして必ず制御を実行する。
+    const clampedDt = Math.min(dt, MAX_VEHICLE_STEP_DT);
+    this.lastStepDt = clampedDt;
+    this.gearShiftCooldownS = Math.max(0, this.gearShiftCooldownS - clampedDt);
 
     const spec = CROWN_SEDAN_PHYSICS_SPEC;
     const surfaceProfile = ROAD_SURFACE_PROFILES[this.roadSurfaceCondition];
@@ -369,37 +461,39 @@ export class VehiclePhysics {
     const rotation = this.rigidBody.rotation();
     const linvel = this.rigidBody.linvel();
 
-    const q = new THREE.Quaternion(rotation.x, rotation.y, rotation.z, rotation.w);
-    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
-    const leftAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
-    const currentVelocity = new THREE.Vector3(linvel.x, linvel.y, linvel.z);
+    const q = this.scratchQuat.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    const forward = this.scratchForward.set(0, 0, 1).applyQuaternion(q);
+    const leftAxis = this.scratchLeft.set(1, 0, 0).applyQuaternion(q);
+    const up = this.scratchUp.set(0, 1, 0).applyQuaternion(q);
+    const currentVelocity = this.scratchVel.set(linvel.x, linvel.y, linvel.z);
     const forwardSpeed = currentVelocity.dot(forward);
 
     // 0. 実測加速度から車体前後G / 横Gを算出（メータークラスターのGセンサー表示・テレメトリ用）
     if (this.hasPrevVelocity) {
-      const accelWorld = currentVelocity.clone().sub(this.prevWorldVelocity).divideScalar(dt);
+      const accelWorld = this.scratchAccel
+        .copy(currentVelocity)
+        .sub(this.prevWorldVelocity)
+        .divideScalar(clampedDt);
       const rawLongG = THREE.MathUtils.clamp(accelWorld.dot(forward) / spec.gravityMs2, -2.0, 2.0);
       const rawLatG = THREE.MathUtils.clamp(accelWorld.dot(leftAxis) / spec.gravityMs2, -2.0, 2.0);
-      const gAlpha = 1 - Math.exp(-10 * dt);
+      const gAlpha = 1 - Math.exp(-10 * clampedDt);
       this.longitudinalG = THREE.MathUtils.lerp(this.longitudinalG, rawLongG, gAlpha);
       this.lateralG = THREE.MathUtils.lerp(this.lateralG, rawLatG, gAlpha);
     }
     this.prevWorldVelocity.copy(currentVelocity);
     this.hasPrevVelocity = true;
 
-    // 1. 車速に応じたステアリング角の補間（高速域での過敏な旋回を抑制）
+    // 1. 車速に応じたステアリング角の指数減衰補間（30/60/120fps で完全にフレームレート非依存）
     const speedRatio = Math.min(this.currentSpeedKmh / 140.0, 1.0);
     const targetMaxSteer = this.maxSteerAngle * (1.0 - speedRatio * 0.58);
     // 左旋回(input.steer < 0)で+Y軸周り左向きになるよう符号を合わせる
     const targetSteer = -input.steer * targetMaxSteer;
-    this.currentSteer = THREE.MathUtils.lerp(
-      this.currentSteer,
-      targetSteer,
-      Math.min(1.0, this.steerSpeed * dt),
-    );
+    const steerAlpha = 1 - Math.exp(-this.steerSpeed * clampedDt);
+    this.currentSteer = THREE.MathUtils.lerp(this.currentSteer, targetSteer, steerAlpha);
 
     // 2. FR 後輪軸駆動力・後退力・前後配分ブレーキ力の算出
+    // Rapier の setWheelBrake は1ステップあたりのインパルス上限のため、基準60Hz比でスケーリングしてFPS非依存化する
+    const brakeDtScale = clampedDt / FIXED_PHYSICS_DT;
     let rearAxleForceN = 0;
     let frontWheelBrake = 0;
     let rearWheelBrake = 0;
@@ -429,8 +523,10 @@ export class VehiclePhysics {
       const isMovingForward = forwardSpeed > 0.6;
       const shouldApplyServiceBrake = isMovingForward || isHandbrakeEngaged || isPressingThrottle;
       if (shouldApplyServiceBrake) {
-        frontWheelBrake = input.brake * spec.frontMaxBrakeImpulse * surfaceProfile.brakeGripScale;
-        rearWheelBrake = input.brake * spec.rearMaxBrakeImpulse * surfaceProfile.brakeGripScale;
+        frontWheelBrake =
+          input.brake * spec.frontMaxBrakeImpulse * surfaceProfile.brakeGripScale * brakeDtScale;
+        rearWheelBrake =
+          input.brake * spec.rearMaxBrakeImpulse * surfaceProfile.brakeGripScale * brakeDtScale;
       } else {
         // 停止中または後退中かつリバース入力（S / ArrowDown 単体保持）時のみリバースギア駆動
         const reverseSpeedKmh = Math.max(0, -forwardSpeed) * 3.6;
@@ -449,11 +545,11 @@ export class VehiclePhysics {
     if (isCoasting) {
       const isNearlyStationary = Math.abs(forwardSpeed) < 0.4;
       if (isNearlyStationary) {
-        frontWheelBrake = 16.0;
-        rearWheelBrake = 10.0;
+        frontWheelBrake = 16.0 * brakeDtScale;
+        rearWheelBrake = 10.0 * brakeDtScale;
       } else {
-        frontWheelBrake = 1.6;
-        rearWheelBrake = 2.8; // FR 後輪モーター回生ブレーキ主体の穏やかな減速
+        frontWheelBrake = 1.6 * brakeDtScale;
+        rearWheelBrake = 2.8 * brakeDtScale; // FR 後輪モーター回生ブレーキ主体の穏やかな減速
       }
     }
 
@@ -467,7 +563,8 @@ export class VehiclePhysics {
       this.vehicleController.setWheelSteering(i, isFront ? this.currentSteer : 0);
       this.vehicleController.setWheelEngineForce(i, isFront ? 0 : rearWheelEngineForceN);
 
-      const rearHandbrake = !isFront && isHandbrakeEngaged ? spec.rearMaxBrakeImpulse * 2.6 : 0;
+      const rearHandbrake =
+        !isFront && isHandbrakeEngaged ? spec.rearMaxBrakeImpulse * 2.6 * brakeDtScale : 0;
       const wheelBrake = isFront ? frontWheelBrake : rearWheelBrake + rearHandbrake;
       this.vehicleController.setWheelBrake(i, wheelBrake);
 
@@ -475,32 +572,8 @@ export class VehiclePhysics {
       this.vehicleController.setWheelSideFrictionStiffness(i, sideFriction);
     }
 
-    // 4. Rapier 車両物理コントローラーのステップ実行（自車シャシーおよび垂直障害物コライダーをレイキャストから除外）
-    const chassisColliderHandle = this.collider.handle;
-    this.vehicleController.updateVehicle(dt, undefined, undefined, (collider) => {
-      const isSelfChassis = collider.handle === chassisColliderHandle;
-      if (isSelfChassis) {
-        return false;
-      }
-      const isRegisteredObstacle = this.obstacleColliderHandleSet.has(collider.handle);
-      if (isRegisteredObstacle) {
-        return false;
-      }
-      const isRegisteredDrivable = this.drivableColliderHandleSet.has(collider.handle);
-      if (isRegisteredDrivable) {
-        return true;
-      }
-      // 車道(y=-0.25)・歩道(y=0.075)・広域地面(y=-0.5)より高い位置にある垂直構造物（y > 0.20）は車輪レイキャストから除外し、シャシー剛体衝突のみで受け止める
-      const hasTranslation = typeof collider.translation === "function";
-      if (hasTranslation) {
-        const colPos = collider.translation();
-        const isElevatedStructure = colPos.y > 0.2;
-        if (isElevatedStructure) {
-          return false;
-        }
-      }
-      return true;
-    });
+    // 4. Rapier 車両物理コントローラーのステップ実行（再利用フィルタクロージャで自車・障害物を除外）
+    this.vehicleController.updateVehicle(clampedDt, undefined, undefined, this.wheelRaycastFilter);
 
     // 4.2 接地カウント・物理的走行抵抗（空気抵抗 1/2 ρ Cd A v^2 + 質量比例転がり抵抗 Crr m g + 速度2乗ダウンフォース）
     let groundedWheelCount = 0;
@@ -527,10 +600,10 @@ export class VehiclePhysics {
       const invSpeed = 1 / totalSpeedMs;
 
       this.rigidBody.applyImpulse(
-        new this.rapier.Vector3(
-          -postStepVel.x * invSpeed * totalResistiveForceN * dt,
-          -aeroDownforceN * dt,
-          -postStepVel.z * invSpeed * totalResistiveForceN * dt,
+        this.setScratchRapierVec(
+          -postStepVel.x * invSpeed * totalResistiveForceN * clampedDt,
+          -aeroDownforceN * clampedDt,
+          -postStepVel.z * invSpeed * totalResistiveForceN * clampedDt,
         ),
         true,
       );
@@ -559,12 +632,14 @@ export class VehiclePhysics {
         (lRightRear - lLeftRear) * spec.rearAntiRollStiffnessNm * spec.halfTrackM;
     }
     if (Math.abs(localRollTorqueNm) > 1e-3) {
-      const worldRollTorque = new THREE.Vector3(0, 0, localRollTorqueNm).applyQuaternion(q);
+      const worldRollTorque = this.scratchRollTorque
+        .set(0, 0, localRollTorqueNm)
+        .applyQuaternion(q);
       this.rigidBody.applyTorqueImpulse(
-        new this.rapier.Vector3(
-          worldRollTorque.x * dt,
-          worldRollTorque.y * dt,
-          worldRollTorque.z * dt,
+        this.setScratchRapierVec(
+          worldRollTorque.x * clampedDt,
+          worldRollTorque.y * clampedDt,
+          worldRollTorque.z * clampedDt,
         ),
         true,
       );
@@ -591,15 +666,15 @@ export class VehiclePhysics {
         this.autoHoldAnchorZ = currentPos.z;
       }
 
-      const angularDecay = Math.exp(-22.0 * dt);
+      const angularDecay = Math.exp(-22.0 * clampedDt);
       const dampAng = (v: number): number => (Math.abs(v) < 0.003 ? 0 : v * angularDecay);
 
       // Why postStepVel.y は改変せず水平速度 (x, z) のみ 0 固定するか:
       // 鉛直方向は4輪サスペンションのバネ・ダンパー減衰と重力 (-mg) にそのまま委ねることで、
       // 静的平衡時の合計接地荷重 ΣF_susp = m*g (19,424 N) と 52:48 重量配分を歪めずに厳密維持できるため。
-      this.rigidBody.setLinvel(new this.rapier.Vector3(0, postStepVel.y, 0), true);
+      this.rigidBody.setLinvel(this.setScratchRapierVec(0, postStepVel.y, 0), true);
       this.rigidBody.setAngvel(
-        new this.rapier.Vector3(
+        this.setScratchRapierVec(
           dampAng(postStepAngVel.x),
           dampAng(postStepAngVel.y),
           dampAng(postStepAngVel.z),
@@ -610,7 +685,7 @@ export class VehiclePhysics {
       const hasAnchoredXZ = this.autoHoldAnchorX !== null && this.autoHoldAnchorZ !== null;
       if (hasAnchoredXZ) {
         this.rigidBody.setTranslation(
-          new this.rapier.Vector3(this.autoHoldAnchorX!, currentPos.y, this.autoHoldAnchorZ!),
+          this.setScratchRapierVec(this.autoHoldAnchorX!, currentPos.y, this.autoHoldAnchorZ!),
           true,
         );
       }
@@ -640,9 +715,11 @@ export class VehiclePhysics {
     const uprightDot = up.y;
     const isSeverelyTilted = uprightDot < 0.88;
     if (isSeverelyTilted) {
-      const correctiveTorque = new THREE.Vector3(0, 1, 0).cross(up).multiplyScalar(-1800.0 * dt);
+      const correctiveTorque = this.scratchCorrectiveTorque
+        .crossVectors(this.scratchWorldUp, up)
+        .multiplyScalar(-1800.0 * clampedDt);
       this.rigidBody.applyTorqueImpulse(
-        new this.rapier.Vector3(correctiveTorque.x, correctiveTorque.y, correctiveTorque.z),
+        this.setScratchRapierVec(correctiveTorque.x, correctiveTorque.y, correctiveTorque.z),
         true,
       );
     }
@@ -650,14 +727,17 @@ export class VehiclePhysics {
     // 6. ギア・エンジンRPM更新（実車ギア比とスロットル開度連動シフトスケジュール＋停止チャタリング防止ヒステリシス）
     this.updateGearAndRpm(measuredForwardSpeed, isReverseInputActive, input.throttle);
 
-    // 7. コース外落下時の安全リセット（車線境界線ではなく各エリアの走行車線中央へ復帰）
+    // 6.5 視覚姿勢ローパスフィルタ更新（getState() を純粋な読み取りに保つため update() 側で完結させる）
+    this.updateVisualFilter(clampedDt);
+
+    // 7. コース外落下時の安全リセット（単一GIS座標系の全6エリア SSOT から最寄りエリアの安全スポーン位置へ復帰）
     const isFallenOutOfBounds = transform.y < -10.0;
     if (isFallenOutOfBounds) {
-      const isInShibuyaZone = transform.x < -345;
-      const safeSpawn = isInShibuyaZone
-        ? new THREE.Vector3(-728.0, 1.5, 480.0)
-        : new THREE.Vector3(1.75, 1.0, 26.0);
-      this.resetPosition(safeSpawn, isInShibuyaZone ? -2.35 : 0);
+      const nearestAreaId = detectDriveArea(transform.x, transform.z);
+      const areaDef = getDriveAreaDefinition(nearestAreaId);
+      const safeSpawnY = Math.max(1.2, areaDef.spawnGroundOffsetY + 0.8);
+      const safeSpawn = new THREE.Vector3(areaDef.spawnLocal.x, safeSpawnY, areaDef.spawnLocal.z);
+      this.resetPosition(safeSpawn, areaDef.spawnYawRadians);
     }
   }
 
@@ -765,68 +845,51 @@ export class VehiclePhysics {
     }
   }
 
+  /**
+   * 現在の車両スナップショットを読み取り専用で返す（内部状態を一切書き換えない純粋ゲッター）。
+   * Why not getState() 内で smoothedVisualY や currentSpeedKmh を書き換えないか:
+   * 同一フレーム中に UI・カメラ・テスト等から複数回呼ばれた際にローパスフィルタが二重適用され、
+   * 姿勢や速度が破綻するのを防ぐため。視覚フィルタの更新は update() 側で完結させる。
+   */
   public getState(): VehicleState {
     const spec = CROWN_SEDAN_PHYSICS_SPEC;
     const pos = this.rigidBody.translation();
     const vel = this.rigidBody.linvel();
     const rot = this.rigidBody.rotation();
-    const rawQuat = new THREE.Quaternion(rot.x, rot.y, rot.z, rot.w);
 
-    // 物理ステップ（衝突応答解決）後の実測水平速度でスピードメーター表示値を同期する
-    // Why not update() 時点の currentVehicleSpeed() をそのまま返すか:
-    // update() は world.step() の前に呼ばれるため、壁や障害物に衝突して剛体が停止した直後でも
-    // 物理ステップ後の実際の速度減衰が即座に currentSpeedKmh に反映されるようにする。
+    let effectiveSpeedKmh = this.currentSpeedKmh;
     if (this.isAutoHoldActive) {
-      this.currentSpeedKmh = 0;
+      effectiveSpeedKmh = 0;
     } else {
       const postStepHorizontalSpeedMs = Math.hypot(vel.x, vel.z);
       const postStepSpeedKmh = postStepHorizontalSpeedMs * 3.6;
-      const isStoppedOrSlowedByCollision = postStepSpeedKmh < this.currentSpeedKmh;
+      const isStoppedOrSlowedByCollision = postStepSpeedKmh < effectiveSpeedKmh;
       if (isStoppedOrSlowedByCollision) {
-        this.currentSpeedKmh = postStepSpeedKmh;
+        effectiveSpeedKmh = postStepSpeedKmh;
       }
     }
 
-    // 物理ステップ後の衝突・停止減衰で停車域 (< 1.5 km/h) に達しリバース未入力の場合は "R" 残留を防止して "D 1" へ整合する
+    let effectiveGear = this.gear;
+    let effectiveRpm = this.engineRpm;
     const isStoppedWithoutReverseInput =
-      this.currentSpeedKmh < 1.5 && !this.lastReverseInputActive && this.gear === "R";
+      effectiveSpeedKmh < 1.5 && !this.lastReverseInputActive && effectiveGear === "R";
     if (isStoppedWithoutReverseInput) {
-      this.currentForwardGearIndex = 0;
-      this.gear = "D 1";
-      this.engineRpm = 800;
+      effectiveGear = "D 1";
+      effectiveRpm = 800;
     }
 
     // 静的平衡時の車高 pos.y = groundY + wheelRadius (0.34) + equilibriumSuspensionLength (0.2622) - wheelConnectionY (-0.02) = groundY + 0.6222
-    // これにより停車・平坦路走行時に car.glb のタイヤ底面 (local Y = 0.000m) が路面標高と 0mm 精度で一致する。
     const visualHeightOffset =
       spec.wheelRadiusM + spec.equilibriumSuspensionLengthM - spec.wheelConnectionY;
-    const rawVisualY = pos.y - visualHeightOffset;
+    const visualY = this.hasInitializedVisualFilter
+      ? this.smoothedVisualY
+      : pos.y - visualHeightOffset;
+    const stateQuat = this.hasInitializedVisualFilter
+      ? this.scratchStateQuat.copy(this.smoothedQuat)
+      : this.scratchStateQuat.set(rot.x, rot.y, rot.z, rot.w);
 
-    // 走行中は物理サスペンションのピッチ・ロール・上下荷重移動を鮮明に伝えるため追従帯域を広く取り、
-    // 停車オートホールド中のみサブミリ単位の微細ノイズデッドゾーンを効かせる。
-    if (!this.hasInitializedVisualFilter) {
-      this.smoothedVisualY = rawVisualY;
-      this.smoothedQuat.copy(rawQuat);
-      this.hasInitializedVisualFilter = true;
-    } else {
-      const yRate = this.isAutoHoldActive ? 12 : 28;
-      const qRate = this.isAutoHoldActive ? 14 : 30;
-      const yAlpha = 1 - Math.exp(-yRate * this.lastStepDt);
-      const qAlpha = 1 - Math.exp(-qRate * this.lastStepDt);
-      const isTinyVerticalNoise =
-        this.isAutoHoldActive && Math.abs(rawVisualY - this.smoothedVisualY) < 0.0015;
-      if (!isTinyVerticalNoise) {
-        this.smoothedVisualY = THREE.MathUtils.lerp(this.smoothedVisualY, rawVisualY, yAlpha);
-      }
-      const isTinyAngularNoise =
-        this.isAutoHoldActive && this.smoothedQuat.angleTo(rawQuat) < 0.0015;
-      if (!isTinyAngularNoise) {
-        this.smoothedQuat.slerp(rawQuat, qAlpha);
-      }
-    }
-
-    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.smoothedQuat);
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.smoothedQuat);
+    const forward = this.scratchStateForward.set(0, 0, 1).applyQuaternion(stateQuat);
+    const right = this.scratchStateRight.set(1, 0, 0).applyQuaternion(stateQuat);
     const heading = Math.atan2(forward.x, forward.z);
     const pitchAngle = Math.asin(THREE.MathUtils.clamp(forward.y, -1.0, 1.0));
     const rollAngle = Math.asin(THREE.MathUtils.clamp(-right.y, -1.0, 1.0));
@@ -845,15 +908,15 @@ export class VehiclePhysics {
     }
 
     return {
-      speedKmh: this.currentSpeedKmh,
-      engineRpm: this.engineRpm,
-      gear: this.gear,
-      position: { x: pos.x, y: this.smoothedVisualY, z: pos.z },
+      speedKmh: effectiveSpeedKmh,
+      engineRpm: effectiveRpm,
+      gear: effectiveGear,
+      position: { x: pos.x, y: visualY, z: pos.z },
       quaternion: {
-        x: this.smoothedQuat.x,
-        y: this.smoothedQuat.y,
-        z: this.smoothedQuat.z,
-        w: this.smoothedQuat.w,
+        x: stateQuat.x,
+        y: stateQuat.y,
+        z: stateQuat.z,
+        w: stateQuat.w,
       },
       velocity: { x: vel.x, y: vel.y, z: vel.z },
       headingAngle: heading,

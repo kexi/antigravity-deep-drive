@@ -1,5 +1,6 @@
 ---
 title: 三段階グラフィック品質プリセット（高 high / 中 medium / 低 low）の描画パイプライン制御設計
+status: active
 tags:
   - architecture
   - graphics

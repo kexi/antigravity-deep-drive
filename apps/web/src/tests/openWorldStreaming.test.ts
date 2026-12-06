@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeAll } from "vitest";
 import * as THREE from "three";
+import { useSilentTestLogger } from "./testHelpers";
 import {
   computeChunkPriorityScore,
   computeDistanceToChunkBounds,
@@ -25,6 +26,7 @@ import {
 import { RoadProps } from "../roads/roadProps";
 
 describe("OpenWorldStreamingSystem & Spatial Chunk Management", () => {
+  useSilentTestLogger();
   it("全48の空間チャンクが10倍大拡張大東京マップ（86.0km²: 西新宿・三軒茶屋・駒沢・下北沢・渋谷・東京駅・お台場・豊洲・上野・浅草・東京スカイツリー）を隙間なく網羅し、現在座標から適切なチャンクIDを解決できることを保証する", () => {
     expect(WORLD_CHUNK_DEFINITIONS.length).toBe(48);
     expect(OUTER_GREATER_TOKYO_CHUNK_IDS.size).toBe(28);
@@ -82,39 +84,39 @@ describe("OpenWorldStreamingSystem & Spatial Chunk Management", () => {
     // 八重洲東・昭和通り
     expect(resolveChunkIdAtPosition(700, 0)).toBe("yaesu-showadori-east");
 
-    // 10倍大拡張 外周28チャンク（86.0km² 全域）の代表座標解決を検証
-    expect(resolveChunkIdAtPosition(-2450, -2450)).toBe("shinjuku-west-tocho");
-    expect(resolveChunkIdAtPosition(-4600, -2200)).toBe("nakano-sakaue-honcho");
-    expect(resolveChunkIdAtPosition(-3100, -350)).toBe("hatsudai-sasazuka");
-    expect(resolveChunkIdAtPosition(-4600, -350)).toBe("shimokitazawa-daita");
-    expect(resolveChunkIdAtPosition(-3100, 1020)).toBe("sangenjaya-ikejiri");
-    expect(resolveChunkIdAtPosition(-4600, 1260)).toBe("setagaya-komazawa");
-    expect(resolveChunkIdAtPosition(-3100, 2150)).toBe("gakugeidaigaku-yutenji");
-    expect(resolveChunkIdAtPosition(-4600, 3650)).toBe("jiyugaoka-futako");
-    expect(resolveChunkIdAtPosition(-920, -1850)).toBe("yoyogi-shinjuku-south");
-    expect(resolveChunkIdAtPosition(-920, -3400)).toBe("shinjuku-kabukicho-east");
-    expect(resolveChunkIdAtPosition(-380, -1850)).toBe("yotsuya-shinanomachi");
-    expect(resolveChunkIdAtPosition(-380, -3400)).toBe("ichigaya-kagurazaka");
-    expect(resolveChunkIdAtPosition(650, -1850)).toBe("shinagawa-tamachi");
-    expect(resolveChunkIdAtPosition(650, -3400)).toBe("shinagawa-tennozu");
-    expect(resolveChunkIdAtPosition(-1620, 2150)).toBe("meguro-nakameguro");
-    expect(resolveChunkIdAtPosition(-1620, 3650)).toBe("gotanda-osaki");
-    expect(resolveChunkIdAtPosition(-45, 1780)).toBe("hiroo-azabu-juban");
-    expect(resolveChunkIdAtPosition(-160, 3180)).toBe("korakuen-bunkyo");
-    expect(resolveChunkIdAtPosition(650, 2150)).toBe("ueno-okachimachi");
-    expect(resolveChunkIdAtPosition(650, 3650)).toBe("asakusa-kuramae");
-    expect(resolveChunkIdAtPosition(1900, -1850)).toBe("odaiba-rainbow-bridge");
-    expect(resolveChunkIdAtPosition(3600, -3400)).toBe("ariake-tokyo-bigsight");
-    expect(resolveChunkIdAtPosition(2100, -350)).toBe("tsukiji-kachidoki");
-    expect(resolveChunkIdAtPosition(3600, -350)).toBe("toyosu-harumi");
-    expect(resolveChunkIdAtPosition(2100, 250)).toBe("monzennakacho-kiyosumi");
-    expect(resolveChunkIdAtPosition(3600, 250)).toBe("kiba-toyosu-east");
-    expect(resolveChunkIdAtPosition(2100, 2150)).toBe("ryogoku-sumida");
-    expect(resolveChunkIdAtPosition(3860, 3360)).toBe("kinshicho-skytree");
+    // 10倍大拡張 外周28チャンク（単一右手法線 GIS 座標系 163.2km² 全域）の代表座標解決を検証
+    expect(resolveChunkIdAtPosition(-2750, -3600)).toBe("shinjuku-west-tocho");
+    expect(resolveChunkIdAtPosition(-4650, -3600)).toBe("nakano-sakaue-honcho");
+    expect(resolveChunkIdAtPosition(-2750, -500)).toBe("hatsudai-sasazuka");
+    expect(resolveChunkIdAtPosition(-4650, -500)).toBe("shimokitazawa-daita");
+    expect(resolveChunkIdAtPosition(-3000, 1300)).toBe("sangenjaya-ikejiri");
+    expect(resolveChunkIdAtPosition(-4900, 1300)).toBe("setagaya-komazawa");
+    expect(resolveChunkIdAtPosition(-2750, 3500)).toBe("gakugeidaigaku-yutenji");
+    expect(resolveChunkIdAtPosition(-4650, 3500)).toBe("jiyugaoka-futako");
+    expect(resolveChunkIdAtPosition(-1205, -2400)).toBe("yoyogi-shinjuku-south");
+    expect(resolveChunkIdAtPosition(-1205, -4800)).toBe("shinjuku-kabukicho-east");
+    expect(resolveChunkIdAtPosition(-205, -2400)).toBe("yotsuya-shinanomachi");
+    expect(resolveChunkIdAtPosition(-205, -4800)).toBe("ichigaya-kagurazaka");
+    expect(resolveChunkIdAtPosition(700, -2400)).toBe("ueno-okachimachi");
+    expect(resolveChunkIdAtPosition(700, -4800)).toBe("asakusa-kuramae");
+    expect(resolveChunkIdAtPosition(-1205, 2200)).toBe("meguro-nakameguro");
+    expect(resolveChunkIdAtPosition(-1205, 3800)).toBe("gotanda-osaki");
+    expect(resolveChunkIdAtPosition(-205, 2200)).toBe("hiroo-azabu-juban");
+    expect(resolveChunkIdAtPosition(-205, 3800)).toBe("shinagawa-tamachi");
+    expect(resolveChunkIdAtPosition(700, 2200)).toBe("tsukiji-kachidoki");
+    expect(resolveChunkIdAtPosition(700, 3800)).toBe("shinagawa-tennozu");
+    expect(resolveChunkIdAtPosition(3690.9, -4844.4)).toBe("korakuen-bunkyo");
+    expect(resolveChunkIdAtPosition(9053.6, -5334.8)).toBe("kinshicho-skytree");
+    expect(resolveChunkIdAtPosition(3300, -1500)).toBe("ryogoku-sumida");
+    expect(resolveChunkIdAtPosition(7600, -1500)).toBe("monzennakacho-kiyosumi");
+    expect(resolveChunkIdAtPosition(3101.8, 376.7)).toBe("kiba-toyosu-east");
+    expect(resolveChunkIdAtPosition(7600, 900)).toBe("toyosu-harumi");
+    expect(resolveChunkIdAtPosition(4727.7, 2819.7)).toBe("odaiba-rainbow-bridge");
+    expect(resolveChunkIdAtPosition(5732.6, 3867.1)).toBe("ariake-tokyo-bigsight");
 
-    // 東西 10.0km × 南北 8.6km (= 86.0km²) 全域が隙間なく 48 チャンクで被覆されていること
-    for (let gx = -5400; gx <= 4200; gx += 400) {
-      for (let gz = -4000; gz <= 4200; gz += 400) {
+    // 東西 15.4km × 南北 10.6km (= 163.2km²) 全域が隙間なく 48 チャンクで被覆されていること
+    for (let gx = -5400; gx <= 9400; gx += 600) {
+      for (let gz = -5800; gz <= 4400; gz += 600) {
         const chunkId = resolveChunkIdAtPosition(gx, gz);
         const def = WORLD_CHUNK_DEFINITIONS.find((c) => c.id === chunkId)!;
         expect(gx).toBeGreaterThanOrEqual(def.bounds.minX);
@@ -433,6 +435,8 @@ describe("OpenWorldStreamingSystem & Spatial Chunk Management", () => {
 });
 
 describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）軽量化検証", () => {
+  useSilentTestLogger();
+
   const createMockPhysicsContext = () => {
     const mockBody = {} as any;
     const mockWorld = {
@@ -523,15 +527,23 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
     expect(lowSimplifiedCount).toBeGreaterThan(mediumSimplifiedCount);
   });
 
-  it("TokyoStationMap.updateDistanceCulling が距離に応じて高層ビル・街路樹・街灯・ボラード・道路付属物を LOD0(high) / LOD1(medium) / LOD2(low) / Culled へ動的に切り替え、遠方メッシュとシャドウ負荷を大幅に削減することを保証する", async () => {
-    const { mockWorld, mockRapier } = createMockPhysicsContext();
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, mockWorld, mockRapier, { deferGlbLoads: true });
+  let sharedActiveCityMap: TokyoStationMap;
 
-    // 全チャンクをアクティブ化
+  beforeAll(async () => {
+    const activeCtx = createMockPhysicsContext();
+    sharedActiveCityMap = new TokyoStationMap(
+      new THREE.Scene(),
+      activeCtx.mockWorld,
+      activeCtx.mockRapier,
+      { deferGlbLoads: true },
+    );
     for (const def of WORLD_CHUNK_DEFINITIONS) {
-      await cityMap.activateWorldChunk(def.id);
+      await sharedActiveCityMap.activateWorldChunk(def.id);
     }
+  }, 60_000);
+
+  it("TokyoStationMap.updateDistanceCulling が距離に応じて高層ビル・街路樹・街灯・ボラード・道路付属物を LOD0(high) / LOD1(medium) / LOD2(low) / Culled へ動的に切り替え、遠方メッシュとシャドウ負荷を大幅に削減することを保証する", () => {
+    const cityMap = sharedActiveCityMap;
 
     // 丸の内ビルディング（x ≈ 88.9, z ≈ 111.3）を対象に距離別のビルLOD遷移を検証
     const maruBuilding = cityMap.group.children.find(
@@ -578,14 +590,8 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
     expect(statsAtMarunouchi.simplifiedSubMeshCount).toBeGreaterThan(50);
   }, 45_000);
 
-  it("高精度ランドマークGLB（東京駅丸の内駅舎・渋谷ストリーム）が185m以遠の遠距離では自動的に軽量プロシージャルプロキシへ切り替わり、185m以内に近づくと高精度GLBへ復帰することを保証する", async () => {
-    const { mockWorld, mockRapier } = createMockPhysicsContext();
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, mockWorld, mockRapier, { deferGlbLoads: true });
-
-    for (const def of WORLD_CHUNK_DEFINITIONS) {
-      await cityMap.activateWorldChunk(def.id);
-    }
+  it("高精度ランドマークGLB（東京駅丸の内駅舎・渋谷ストリーム）が185m以遠の遠距離では自動的に軽量プロシージャルプロキシへ切り替わり、185m以内に近づくと高精度GLBへ復帰することを保証する", () => {
+    const cityMap = sharedActiveCityMap;
 
     // 東京駅丸の内駅舎（中心 x=0, z=-45）の高精度GLBがロード完了した状態をシミュレート注入
     const mockStationGlb = new THREE.Group();
@@ -613,12 +619,12 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
     cityMap.updateDistanceCulling(new THREE.Vector3(0, 0, 10), 380, true);
     expect(cityMap.glbStationGroup.visible).toBe(true);
     expect(cityMap.getLodStats().landmarkProxyActiveCount).toBe(0);
+    cityMap.group.remove(mockStationGlb);
+    cityMap.glbStationGroup = null;
   });
 
   it("遠方（maxDrawDistance 超・400m〜900m）や未ロード・Evict済みチャンクであっても、高層ビル・大型ランドマークは消滅せず軽量な LOD2（low: 3ボックスシルエット・castShadow=false）として描画され続け、小型プロップのみがカリングされることを保証する", async () => {
-    const { mockWorld, mockRapier } = createMockPhysicsContext();
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, mockWorld, mockRapier, { deferGlbLoads: true });
+    const cityMap = sharedActiveCityMap;
 
     // 初期状態（渋谷チャンクのみアクティブ化、丸の内チャンクは未ロード状態）
     await cityMap.activateWorldChunk("shibuya-core");
@@ -657,12 +663,13 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
     expect(stationProxy!.visible).toBe(true);
     expect(stationProxy!.userData.appliedLodTier).toBe("low");
     expect(cityMap.getLodStats().landmarkProxyActiveCount).toBeGreaterThanOrEqual(1);
+
+    // 共有インスタンスの丸の内チャンクを元に戻す
+    await cityMap.activateWorldChunk("marunouchi-core");
   });
 
   it("渋谷チャンクに首都高速3号渋谷線高架橋・東口歩道橋・JR/銀座線高架およびスクランブルスクエア（SHIBUYA SKY）・渋谷ヒカリエ（東急シアターオーブ）・MIYASHITA PARK・QFRONTのランドマーク意匠が生成され、GLBマテリアル変換が機能することを保証する", async () => {
-    const { mockWorld, mockRapier } = createMockPhysicsContext();
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, mockWorld, mockRapier, { deferGlbLoads: true });
+    const cityMap = sharedActiveCityMap;
 
     await cityMap.activateWorldChunk("shibuya-core");
 
@@ -770,9 +777,7 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
   });
 
   it("PLATEAU 渋谷実在建築物タイル群（shibuya_plateau_buildings.glb）が距離に応じて LOD0(高精細・影あり) / LOD1(中距離軽量化・影OFF) / LOD2(遠景シルエット・影OFF) / Culled へ自動遷移し、遠方の描画負荷とシャドウを大幅抑制することを保証する", async () => {
-    const { mockWorld, mockRapier } = createMockPhysicsContext();
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, mockWorld, mockRapier, { deferGlbLoads: true });
+    const cityMap = sharedActiveCityMap;
 
     await cityMap.activateWorldChunk("shibuya-core");
 
@@ -874,12 +879,13 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
     expect(miyamasuTileMesh.userData.appliedLodTier).toBe("culled");
     expect(namikibashiTileMesh.visible).toBe(false);
     expect(namikibashiTileMesh.userData.appliedLodTier).toBe("culled");
+    cityMap.group.remove(mockPlateauGroup);
+    cityMap.glbShibuyaPlateauGroup = null;
+    cityMap.plateauTileMeshes = [];
   });
 
   it("実在 PLATEAU GLB モデル（shibuya_plateau_buildings.glb）が渋谷区公式20リーフタイル＋20遠景プロキシを網羅し、広域渋谷チャンク連携およびペアリングが成立することを保証する", async () => {
-    const { mockWorld, mockRapier } = createMockPhysicsContext();
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, mockWorld, mockRapier, { deferGlbLoads: true });
+    const cityMap = sharedActiveCityMap;
 
     const expectedTileIds = [
       "data140",
@@ -1164,14 +1170,8 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
     expect(midGroup.visible).toBe(false);
   });
 
-  it("全建物グループ（拡張ビル群 exp-bldg-* を含む）が high/medium/low 各 LOD 距離で上部パーツだけ宙に浮かず接地状態を保つことを保証する", async () => {
-    const { mockWorld, mockRapier } = createMockPhysicsContext();
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, mockWorld, mockRapier, { deferGlbLoads: true });
-
-    for (const def of WORLD_CHUNK_DEFINITIONS) {
-      await cityMap.activateWorldChunk(def.id);
-    }
+  it("全建物グループ（拡張ビル群 exp-bldg-* を含む）が high/medium/low 各 LOD 距離で上部パーツだけ宙に浮かず接地状態を保つことを保証する", () => {
+    const cityMap = sharedActiveCityMap;
 
     expect(cityMap.plateauBuildingGroups.length).toBeGreaterThan(20);
 
@@ -1219,12 +1219,12 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
     expect(sampleShibuyaTerrainY(-900, 1500)).toBe(0);
     expect(sampleShibuyaTerrainY(3600, 3360)).toBe(0);
 
-    // 外周エリアのカーナビ道路名・ランドマーク検索が動作すること
-    expect(findNearestGsiRoad(-3100, 1020).displayName).toContain("玉川通り");
-    expect(findNearestGsiRoad(1900, -1850).displayName).toContain("レインボーブリッジ");
-    expect(findNearestPlateauBuilding(-2450, -2450).name).toContain("東京都庁");
-    expect(findNearestPlateauBuilding(-45, 1780).name).toContain("東京タワー");
-    expect(findNearestPlateauBuilding(3860, 3360).name).toContain("東京スカイツリー");
+    // 外周エリアのカーナビ道路名・ランドマーク検索が動作すること（単一右手法線 GIS 座標系）
+    expect(findNearestGsiRoad(-3580, 2044).displayName).toContain("玉川通り");
+    expect(findNearestGsiRoad(4727.7, 2819.7).displayName).toContain("レインボーブリッジ");
+    expect(findNearestPlateauBuilding(-1808.7, -3065.9).name).toContain("東京都庁");
+    expect(findNearestPlateauBuilding(3101.8, 376.7).name).toContain("東京タワー");
+    expect(findNearestPlateauBuilding(9053.6, -5334.8).name).toContain("東京スカイツリー");
 
     // 6エリア全てのスポーン座標が有効な道路上に配置されていること
     const areas: DriveAreaId[] = [
@@ -1242,9 +1242,8 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
       expect(Number.isFinite(spawn.position.z)).toBe(true);
     }
 
-    const { mockWorld, mockRapier } = createMockPhysicsContext();
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, mockWorld, mockRapier, { deferGlbLoads: true });
+    const cityMap = sharedActiveCityMap;
+    cityMap.evictWorldChunk("shinjuku-west-tocho");
 
     // 外周道路ネットワーク・水面・7大象徴ランドマーク・28外周チャンクビル群が構築されていること
     expect(cityMap.group.getObjectByName("GreaterTokyoArterialRoadNetwork")).toBeDefined();

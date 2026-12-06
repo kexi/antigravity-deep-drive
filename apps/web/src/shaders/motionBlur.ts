@@ -1,4 +1,8 @@
 import * as THREE from "three";
+import {
+  POST_PROCESS_SCREEN_OUTPUT_GLSL,
+  resolvePostProcessRenderTargetType,
+} from "./postProcessUtils";
 
 /**
  * 景色のモーションブラー用ポストプロセスシェーダー
@@ -36,6 +40,8 @@ export interface MotionBlurUniforms {
   uCameraFar: { value: number };
   uMaskNearDistance: { value: number };
   uMaskFarDistance: { value: number };
+  uOutputToScreen: { value: number };
+  uToneMappingExposure: { value: number };
 }
 
 export const MotionBlurShader = {
@@ -51,6 +57,8 @@ export const MotionBlurShader = {
     uCameraFar: { value: 600.0 },
     uMaskNearDistance: { value: 2.2 },
     uMaskFarDistance: { value: 3.0 },
+    uOutputToScreen: { value: 0.0 },
+    uToneMappingExposure: { value: 1.1 },
   },
 
   vertexShader: /* glsl */ `
@@ -73,6 +81,7 @@ export const MotionBlurShader = {
     uniform float uCameraFar;
     uniform float uMaskNearDistance;
     uniform float uMaskFarDistance;
+    ${POST_PROCESS_SCREEN_OUTPUT_GLSL}
     varying vec2 vUv;
 
     const int SAMPLES = 10;
@@ -102,14 +111,14 @@ export const MotionBlurShader = {
       vec4 baseColor = texture2D(tDiffuse, vUv);
 
       if (uEnabled < 0.5 || uStrength < 0.001) {
-        gl_FragColor = baseColor;
+        gl_FragColor = vec4(applyScreenOutput(baseColor.rgb), baseColor.a);
         return;
       }
 
       // 現在ピクセルが車内インテリア（カーナビ・メーター・ダッシュボード・ピラー等）であればブラーを除外
       float centerExteriorMask = computeExteriorMask(vUv);
       if (centerExteriorMask <= 0.001) {
-        gl_FragColor = baseColor;
+        gl_FragColor = vec4(applyScreenOutput(baseColor.rgb), baseColor.a);
         return;
       }
 
@@ -141,7 +150,11 @@ export const MotionBlurShader = {
         totalWeight += weight;
       }
 
-      gl_FragColor = clamp(accumColor / max(totalWeight, 0.0001), vec4(0.0), vec4(2.0));
+      vec4 blurred = accumColor / max(totalWeight, 0.0001);
+      vec3 outputRgb = uOutputToScreen > 0.5
+        ? applyScreenOutput(blurred.rgb)
+        : clamp(blurred.rgb, vec3(0.0), vec3(4.0));
+      gl_FragColor = vec4(outputRgb, clamp(blurred.a, 0.0, 1.0));
     }
   `,
 };
@@ -151,12 +164,15 @@ export class MotionBlurPass {
   public material: THREE.ShaderMaterial;
   private quadScene: THREE.Scene;
   private quadCamera: THREE.OrthographicCamera;
+  private quadMesh: THREE.Mesh;
 
-  constructor(width: number, height: number) {
+  constructor(width: number, height: number, renderer?: THREE.WebGLRenderer) {
+    const rtType = resolvePostProcessRenderTargetType(renderer);
     this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
+      type: rtType,
     });
 
     this.material = new THREE.ShaderMaterial({
@@ -171,12 +187,26 @@ export class MotionBlurPass {
     this.quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
     const quadGeo = new THREE.PlaneGeometry(2, 2);
-    const quadMesh = new THREE.Mesh(quadGeo, this.material);
-    this.quadScene.add(quadMesh);
+    this.quadMesh = new THREE.Mesh(quadGeo, this.material);
+    this.quadScene.add(this.quadMesh);
   }
 
   public setSize(width: number, height: number): void {
     this.renderTarget.setSize(width, height);
+  }
+
+  public setOutputToScreen(enabled: boolean, exposure?: number): void {
+    this.material.uniforms.uOutputToScreen.value = enabled ? 1.0 : 0.0;
+    const hasExposure = exposure !== undefined && Number.isFinite(exposure);
+    if (hasExposure) {
+      this.material.uniforms.uToneMappingExposure.value = exposure!;
+    }
+  }
+
+  public dispose(): void {
+    this.renderTarget.dispose();
+    this.material.dispose();
+    this.quadMesh.geometry.dispose();
   }
 
   public update(speedKmh: number, enabled: boolean, options?: MotionBlurUpdateOptions): void {

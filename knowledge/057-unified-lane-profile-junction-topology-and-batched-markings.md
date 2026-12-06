@@ -1,5 +1,6 @@
 ---
 title: 統一車線プロファイル・交差点トポロジー自動クリッピング・バッチ路面標示アーキテクチャ
+status: active
 tags:
   - architecture
   - roads

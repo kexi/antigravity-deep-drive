@@ -20,4 +20,7 @@ pre-commit:
       run: pnpm -r lint
     ruff:
       glob: "*.py"
-      run: ruff check blender/scripts/ && ruff format --check blender/scripts/
+      run: ruff check blender/scripts/ apps/web/scripts/generate_og_image.py && ruff format --check blender/scripts/ apps/web/scripts/generate_og_image.py
+    knowledge-lint:
+      glob: "{knowledge/*.{md,yml},scripts/lint-knowledge.mjs}"
+      run: node scripts/lint-knowledge.mjs

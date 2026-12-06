@@ -26,6 +26,7 @@ export class WetRoadMaterial extends THREE.MeshStandardMaterial {
 
     this.uRainWetness = { value: 0.0 };
     this.uTime = { value: 0.0 };
+    this.customProgramCacheKey = () => "wet-road-legacy-v1";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uRainWetness = this.uRainWetness;

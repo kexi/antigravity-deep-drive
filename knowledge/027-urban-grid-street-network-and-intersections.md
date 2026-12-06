@@ -1,11 +1,17 @@
 ---
 title: 渋谷・丸の内エリアの街中周回グリッド道路網・交差点開口分割・PLATEAU沿道街区の構築
+status: superseded
+superseded_by:
+  - 040-shibuya-grid-abolition-and-organic-radial-network.md
+  - 057-unified-lane-profile-junction-topology-and-batched-markings.md
 tags:
   - roads
   - open-data
   - physics
   - architecture
 trust_signals:
+  author: - "pnpm --dir apps/web exec vitest run (19テストファイル・149テスト全件 PASS)"
+  verified_date: "2026-11-03"
   verified_by:
     - "pnpm --dir apps/web exec vitest run (19テストファイル・149テスト全件 PASS)"
     - "Chrome DevTools MCP による渋谷エリア（稲荷橋通り・金王坂通り・桜丘ウエスト通り・宮下公園通り）および丸の内エリア（丸の内東通り・西通り）の実走行・カーナビ地図描画・GISテレメトリ表示確認"

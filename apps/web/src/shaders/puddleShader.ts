@@ -289,12 +289,13 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
 
           vec3 envColor = mix(skyGrad, cityReflection, buildingHeightMask * 0.64);
 
-          // 4. 街灯（アンバー）＆都市ネオンの滑らかな水面反射グロー
-          float lampLateral = exp(-abs(abs(worldPos.x) - 11.5) * 0.10);
-          float lampDirGlow = smoothstep(0.12, 0.72, abs(R.x));
+          // 4. 街灯（アンバー）＆都市ネオンの滑らかな水面反射グロー（座標非依存：86km² 全域で機能する方位角ベース反射）
+          // Why not exp(-abs(abs(worldPos.x) - 11.5) * 0.10):
+          // 丸の内原点 (x = ±11.5m) をハードコードすると、渋谷や大東京広域エリアで街灯反射が完全に消失するため。
+          float lampDirGlow = smoothstep(0.12, 0.72, abs(R.x)) * smoothstep(0.45, 0.04, R.y);
           float rippleDistort = (N.x + N.z) * 4.2;
-          float streetLampStreak = lampLateral * lampDirGlow * clamp(1.0 + rippleDistort, 0.45, 1.85);
-          vec3 lampGlowColor = vec3(1.0, 0.74, 0.34) * streetLampStreak * mix(0.32, 0.95, max(uNightFactor, uRainWetness * 0.65));
+          float streetLampStreak = lampDirGlow * clamp(1.0 + rippleDistort, 0.45, 1.85);
+          vec3 lampGlowColor = vec3(1.0, 0.74, 0.34) * streetLampStreak * mix(0.28, 0.85, max(uNightFactor, uRainWetness * 0.65));
 
           envColor += lampGlowColor;
 
@@ -395,50 +396,21 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
         `,
       );
 
-      // 法線マップ適用部: 舗装目地段差 + リップルによる水面法線の変調（距離 LOD: 165m 以内まで水面法線を平坦化）
-      shader.fragmentShader = shader.fragmentShader.replace(
-        "#include <normal_fragment_maps>",
-        /* glsl */ `
-        #include <normal_fragment_maps>
-
-        float normalCamDist = length(cameraPosition - vWorldPosition);
-        if (uSidewalkPavingMode > 0 && normalCamDist < 36.0) {
-          vec3 jointShift = vec3(sidewalkPaving.z * 0.14, 0.0, sidewalkPaving.w * 0.14);
-          vec3 jointViewPerturb = mat3(viewMatrix) * jointShift;
-          vec3 jointCombined = normal + clamp(jointViewPerturb, vec3(-0.18), vec3(0.18));
-          normal = jointCombined / max(length(jointCombined), 0.001);
-        }
-        if (uRainWetness > 0.01 && normalCamDist < 165.0) {
-          float normalDistFade = 1.0 - smoothstep(115.0, 165.0, normalCamDist);
-          float pMap = samplePuddleBasin(vWorldPosition.xz);
-          float effectiveThreshold = uPuddleThreshold - uRainWetness * 0.08;
-          float isPuddleArea = smoothstep(effectiveThreshold, effectiveThreshold + 0.07, pMap) * smoothstep(0.0, 0.25, uRainWetness) * normalDistFade;
-
-          if (isPuddleArea > 0.01) {
-            // 水たまり内での雨滴リップル＋微風さざ波法線を適用（降雨時のみ着水波紋を有効化）
-            float rippleLod = 1.0 - smoothstep(55.0, 115.0, normalCamDist);
-            vec3 rippleN = calculateRainRipples(vWorldPosition.xz, uTime, (uRainWetness * uRippleIntensity) * rippleLod);
-
-            // 法線マトリックス変換してサーフェス法線とブレンド（水面は平坦化してリップルのみを強調）
-            vec3 perturbedN = vec3(rippleN.x, rippleN.z, rippleN.y);
-            normal = normalize(mix(normal, normalize(mat3(viewMatrix) * perturbedN), isPuddleArea * 0.95));
-          }
-        }
-        `,
-      );
-
       // カラー・粗さ・メタルネス・解析的鏡面反射変調部: 水深・濡れ縁・鏡面化（距離 LOD: 175m 以内まで滑らかにフェード）
+      // How: Three.js meshphysical フラグメントでは color_fragment → metalnessmap_fragment → normal_fragment_maps の順に実行されるため、
+      // ここで samplePuddleBasin と calculateRainRipples を1回だけ評価してキャッシュ変数へ保持し、normal_fragment_maps で再利用する。
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <metalnessmap_fragment>",
         /* glsl */ `
         #include <metalnessmap_fragment>
-        float puddleCamDist = length(cameraPosition - vWorldPosition);
-        if (uSidewalkPavingMode > 0 && uRainWetness > 0.01 && puddleCamDist < 58.0) {
+        float cachedPuddleCore = 0.0;
+        vec3 cachedPuddleRippleN = vec3(0.0, 0.0, 1.0);
+        if (uSidewalkPavingMode > 0 && uRainWetness > 0.01 && pavingCamDist < 58.0) {
           diffuseColor.rgb *= mix(1.0, 0.65, sidewalkPaving.y * clamp(uRainWetness, 0.0, 1.0));
           roughnessFactor = clamp(roughnessFactor + sidewalkPaving.y * 0.14, 0.1, 0.96);
         }
-        if (uRainWetness > 0.01 && puddleCamDist < 175.0) {
-          float puddleDistFade = 1.0 - smoothstep(125.0, 175.0, puddleCamDist);
+        if (uRainWetness > 0.01 && pavingCamDist < 175.0) {
+          float puddleDistFade = 1.0 - smoothstep(125.0, 175.0, pavingCamDist);
           float pNoise = samplePuddleBasin(vWorldPosition.xz);
           float effectiveThreshold = uPuddleThreshold - uRainWetness * 0.08;
 
@@ -446,6 +418,7 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           float wetEdge = smoothstep(effectiveThreshold - 0.18, effectiveThreshold, pNoise) * puddleDistFade;
           // 水たまり本体（浅瀬〜深部）
           float puddleCore = smoothstep(effectiveThreshold, effectiveThreshold + 0.055, pNoise) * smoothstep(0.0, 0.25, uRainWetness) * puddleDistFade;
+          cachedPuddleCore = puddleCore;
           // 水際メニスカスリング（表面張力による境界の濃い縁取り）
           float meniscusRing = wetEdge * (1.0 - puddleCore);
 
@@ -463,14 +436,35 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           // 3. メタルネス (Metalness / Reflectivity): フレネル鏡面反射を強化
           metalnessFactor = mix(metalnessFactor, 0.84, puddleCore * 0.94);
 
-          // 4. 解析的平面鏡面反射: 空・太陽・都市ビル群・街灯ネオンの映り込みを加算
+          // 4. 解析的平面鏡面反射: 空・太陽・都市ビル群・街灯ネオンの映り込みを加算（波紋法線もここで1回だけ算出）
           if (puddleCore > 0.01) {
-            float rippleLod = 1.0 - smoothstep(55.0, 115.0, puddleCamDist);
-            vec3 rippleLocalN = calculateRainRipples(vWorldPosition.xz, uTime, (uRainWetness * uRippleIntensity) * rippleLod);
-            vec3 puddleWorldN = normalize(vec3(rippleLocalN.x * 0.72, rippleLocalN.z, rippleLocalN.y * 0.72));
+            float rippleLod = 1.0 - smoothstep(55.0, 115.0, pavingCamDist);
+            cachedPuddleRippleN = calculateRainRipples(vWorldPosition.xz, uTime, (uRainWetness * uRippleIntensity) * rippleLod);
+            vec3 puddleWorldN = normalize(vec3(cachedPuddleRippleN.x * 0.72, cachedPuddleRippleN.z, cachedPuddleRippleN.y * 0.72));
             vec3 puddleEnvReflection = clamp(calculatePuddleEnvReflection(vWorldPosition, puddleWorldN, puddleCore), vec3(0.0), vec3(1.50));
             totalEmissiveRadiance += puddleEnvReflection * puddleCore;
           }
+        }
+        `,
+      );
+
+      // 法線マップ適用部: 舗装目地段差 + キャッシュ済みリップルによる水面法線の変調（重複フェッチ・FBMを完全排除）
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <normal_fragment_maps>",
+        /* glsl */ `
+        #include <normal_fragment_maps>
+
+        if (uSidewalkPavingMode > 0 && pavingCamDist < 36.0) {
+          vec3 jointShift = vec3(sidewalkPaving.z * 0.14, 0.0, sidewalkPaving.w * 0.14);
+          vec3 jointViewPerturb = mat3(viewMatrix) * jointShift;
+          vec3 jointCombined = normal + clamp(jointViewPerturb, vec3(-0.18), vec3(0.18));
+          normal = jointCombined / max(length(jointCombined), 0.001);
+        }
+        if (cachedPuddleCore > 0.01 && pavingCamDist < 165.0) {
+          float normalDistFade = 1.0 - smoothstep(115.0, 165.0, pavingCamDist);
+          float isPuddleArea = cachedPuddleCore * normalDistFade;
+          vec3 perturbedN = vec3(cachedPuddleRippleN.x, cachedPuddleRippleN.z, cachedPuddleRippleN.y);
+          normal = normalize(mix(normal, normalize(mat3(viewMatrix) * perturbedN), isPuddleArea * 0.95));
         }
         `,
       );

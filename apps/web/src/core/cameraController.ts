@@ -58,6 +58,20 @@ export class CameraController {
   private targetGazeYawRad = 0;
   private targetGazePitchRad = 0;
 
+  // 毎フレームの Vector3 アロケーション（GCスパイク）を根絶するための事前確保スクラッチ領域
+  private readonly scratchHeadOffset = new THREE.Vector3();
+  private readonly scratchEyeLocal = new THREE.Vector3();
+  private readonly scratchEyeWorld = new THREE.Vector3();
+  private readonly scratchLookLocal = new THREE.Vector3();
+  private readonly scratchLookWorld = new THREE.Vector3();
+  private readonly scratchCarUp = new THREE.Vector3();
+  private readonly scratchWorldUp = new THREE.Vector3(0, 1, 0);
+  private readonly scratchCarPos = new THREE.Vector3();
+  private readonly scratchChaseOffset = new THREE.Vector3();
+  private readonly scratchLookTarget = new THREE.Vector3();
+  private readonly scratchForwardOffset = new THREE.Vector3();
+  private readonly scratchAxisY = new THREE.Vector3(0, 1, 0);
+
   constructor(aspect: number) {
     const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9;
     this.currentAspect = safeAspect;
@@ -179,9 +193,17 @@ export class CameraController {
     yawRad = this.currentGazeYawRad,
     pitchRad = this.currentGazePitchRad,
   ): THREE.Vector3 {
+    return this.computeDriverHeadOffsetInto(new THREE.Vector3(), yawRad, pitchRad);
+  }
+
+  private computeDriverHeadOffsetInto(
+    out: THREE.Vector3,
+    yawRad = this.currentGazeYawRad,
+    pitchRad = this.currentGazePitchRad,
+  ): THREE.Vector3 {
     const isNeutral = Math.abs(yawRad) < 1e-8 && Math.abs(pitchRad) < 1e-8;
     if (isNeutral) {
-      return new THREE.Vector3(0, 0, 0);
+      return out.set(0, 0, 0);
     }
 
     const d = CameraController.NECK_TO_EYE_FORWARD_M;
@@ -211,7 +233,7 @@ export class CameraController {
     // 3. 俯仰角（ピッチ）に伴うわずかな上下変位
     const pitchDy = d * Math.sin(pitchRad) * 0.35;
 
-    return new THREE.Vector3(neckDx + torsoDx, pitchDy, neckDz + torsoDz);
+    return out.set(neckDx + torsoDx, pitchDy, neckDz + torsoDz);
   }
 
   public getGazeState(locale: SupportedLocale = "ja"): GazeState {
@@ -300,12 +322,13 @@ export class CameraController {
     carGroup.updateMatrixWorld(true);
 
     // 2. ドライバー視点のアイポイント（日本の右ハンドル運転席の実寸位置 + 頭部・体幹回旋オフセット）
-    const headOffset = this.computeDriverHeadOffset(
+    const headOffset = this.computeDriverHeadOffsetInto(
+      this.scratchHeadOffset,
       this.currentGazeYawRad,
       this.currentGazePitchRad,
     );
-    const eyeLocal = CameraController.BASE_EYE_LOCAL.clone().add(headOffset);
-    const eyeWorld = eyeLocal.clone().applyMatrix4(carGroup.matrixWorld);
+    const eyeLocal = this.scratchEyeLocal.copy(CameraController.BASE_EYE_LOCAL).add(headOffset);
+    const eyeWorld = this.scratchEyeWorld.copy(eyeLocal).applyMatrix4(carGroup.matrixWorld);
     this.camera.position.copy(eyeWorld);
 
     // 3. ステアリング操作に伴う滑らかな視線移動と前庭動眼反射（ピッチ・ロール安定化）
@@ -331,13 +354,8 @@ export class CameraController {
     const isNeutralGaze =
       Math.abs(this.currentGazeYawRad) < 1e-7 && Math.abs(this.currentGazePitchRad) < 1e-7;
 
-    let lookLocal: THREE.Vector3;
     if (isNeutralGaze) {
-      lookLocal = new THREE.Vector3(
-        -0.34 - this.smoothedSteerLook,
-        0.96 + pitchCompensationY,
-        18.0,
-      );
+      this.scratchLookLocal.set(-0.34 - this.smoothedSteerLook, 0.96 + pitchCompensationY, 18.0);
     } else {
       const lookDistance = 17.94;
       const steerLookWeight = Math.max(0, Math.cos(this.currentGazeYawRad));
@@ -353,19 +371,20 @@ export class CameraController {
       );
 
       const cosPitch = Math.cos(totalPitch);
-      lookLocal = new THREE.Vector3(
+      this.scratchLookLocal.set(
         eyeLocal.x + lookDistance * Math.sin(totalYaw) * cosPitch,
         eyeLocal.y + lookDistance * Math.sin(totalPitch),
         eyeLocal.z + lookDistance * Math.cos(totalYaw) * cosPitch,
       );
     }
 
-    const lookWorld = lookLocal.applyMatrix4(carGroup.matrixWorld);
+    const lookWorld = this.scratchLookWorld
+      .copy(this.scratchLookLocal)
+      .applyMatrix4(carGroup.matrixWorld);
 
     // カメラの上方向ベクトルも車体ロールに対してわずかに水平維持（VORロール安定化）を効かせる
-    const carUp = new THREE.Vector3(0, 1, 0).transformDirection(carGroup.matrixWorld);
-    const worldUp = new THREE.Vector3(0, 1, 0);
-    this.camera.up.copy(carUp).lerp(worldUp, 0.35).normalize();
+    this.scratchCarUp.set(0, 1, 0).transformDirection(carGroup.matrixWorld);
+    this.camera.up.copy(this.scratchCarUp).lerp(this.scratchWorldUp, 0.35).normalize();
     this.camera.lookAt(lookWorld);
   }
 
@@ -380,7 +399,7 @@ export class CameraController {
    */
   private updateChaseCamera(dt: number, state: VehicleState, _carGroup: THREE.Group): void {
     this.camera.up.set(0, 1, 0);
-    const carPos = new THREE.Vector3(state.position.x, state.position.y, state.position.z);
+    const carPos = this.scratchCarPos.set(state.position.x, state.position.y, state.position.z);
 
     const shouldSnapChase = this.isChaseSnapPending;
     if (shouldSnapChase) {
@@ -398,27 +417,25 @@ export class CameraController {
     // 車両後方オフセット（視線変更時は車体周囲をオービット回転、距離 6.5m は速度によらず一定）
     const orbitYaw = this.smoothedChaseHeading + this.currentGazeYawRad;
     const pitchHeightOffset = Math.sin(-this.currentGazePitchRad) * 2.4;
-    const chaseOffset = new THREE.Vector3(
-      0,
-      THREE.MathUtils.clamp(2.6 + pitchHeightOffset, 1.0, 5.2),
-      -6.5,
-    );
-    chaseOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), orbitYaw);
+    this.scratchChaseOffset
+      .set(0, THREE.MathUtils.clamp(2.6 + pitchHeightOffset, 1.0, 5.2), -6.5)
+      .applyAxisAngle(this.scratchAxisY, orbitYaw);
 
-    this.currentCameraPos.copy(carPos).add(chaseOffset);
+    this.currentCameraPos.copy(carPos).add(this.scratchChaseOffset);
 
     // 注視点は車体中心より少し前方（オービット回転時は車両中心寄りへ補間）
     const forwardLookRatio = Math.max(0, Math.cos(this.currentGazeYawRad));
-    const lookTarget = carPos
-      .clone()
-      .add(new THREE.Vector3(0, 1.2 + Math.sin(this.currentGazePitchRad) * 1.4, 0));
-    const forwardOffset = new THREE.Vector3(0, 0, 4.0 * forwardLookRatio).applyAxisAngle(
-      new THREE.Vector3(0, 1, 0),
-      this.smoothedChaseHeading,
+    this.scratchLookTarget.set(
+      carPos.x,
+      carPos.y + 1.2 + Math.sin(this.currentGazePitchRad) * 1.4,
+      carPos.z,
     );
-    lookTarget.add(forwardOffset);
+    this.scratchForwardOffset
+      .set(0, 0, 4.0 * forwardLookRatio)
+      .applyAxisAngle(this.scratchAxisY, this.smoothedChaseHeading);
+    this.scratchLookTarget.add(this.scratchForwardOffset);
 
-    this.currentTarget.copy(lookTarget);
+    this.currentTarget.copy(this.scratchLookTarget);
     this.camera.position.copy(this.currentCameraPos);
     this.camera.lookAt(this.currentTarget);
   }
@@ -429,5 +446,16 @@ export class CameraController {
     this.camera.aspect = safeAspect;
     this.camera.fov = this.computeResponsiveFov(safeAspect);
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * カメラコントローラーの内部状態を初期化する（アプリ破棄時のライフサイクル統一用）。
+   */
+  public dispose(): void {
+    this.resetGaze(true);
+    this.isChaseSnapPending = true;
+    this.smoothedSteerLook = 0;
+    this.smoothedHorizonPitch = 0;
+    this.smoothedHorizonRoll = 0;
   }
 }

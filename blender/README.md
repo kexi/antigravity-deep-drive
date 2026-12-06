@@ -1,64 +1,86 @@
-# Blender モデリング & アセットパイプライン ガイド
+# Blender モデリング & 3D アセットパイプライン ガイド
 
-本プロジェクト（Tokyo Station Deep Drive）向けのBlenderモデリング規格およびglTF/GLBエクスポート手順です。
+本リポジトリ（Antigravity Deep Drive）における Blender 3D モデリング規格、共通スクリプト構成、Draco 圧縮パイプライン、および 360度収束レビュー手順を定義します。
 
 ---
 
-## 1. 車両モデルの階層構造（Hierarchy）
+## 1. 実行環境とワークフロー
 
-Three.js 側のローダー・コントローラーと完全に連動させるため、以下のオブジェクト命名規則と親子関係を維持してください：
+- **Blender MCP サーバー起動**:
+  ```bash
+  just start-blender-mcp
+  ```
+- **Blender CLI / `uv run --script` による再現可能なアセット生成（PEP 723 準拠）**:
+  ```bash
+  uv run --script blender/scripts/generate_vehicle_model.py
+  uv run --script blender/scripts/generate_tokyo_station.py
+  uv run --script blender/scripts/generate_shibuya_stream.py
+  uv run --script blender/scripts/generate_street_tree.py
+  uv run --script blender/scripts/generate_guardrail.py
+  ```
+- **GLB 一括 Draco 圧縮・過剰ポリゴン最適化**:
+  ```bash
+  /Applications/Blender.app/Contents/MacOS/Blender --background --python blender/scripts/optimize_glb_assets.py
+  ```
+- **Python Lint / Format 検証**:
+  ```bash
+  ruff check blender/scripts/
+  ruff format --check blender/scripts/
+  ```
 
-```
+---
+
+## 2. 共通モジュール構成 (`blender/scripts/common/`)
+
+新規・改修スクリプトでは重複実装を避け、`blender/scripts/common/` のヘルパーを利用してください：
+
+- [`common/scene_utils.py`](scripts/common/scene_utils.py)
+  - `resolve_repo_root(script_file)`: リポジトリルートを `__file__` または環境変数 `DEEP_DRIVE_REPO_ROOT` から動的解決（個人絶対パスのハードコード禁止）。
+  - `resolve_temp_dir(subdir)`: OS 標準の一時ディレクトリ配下へ作業ディレクトリを解決（`/tmp/` 直書き禁止）。
+  - `clean_scene()`: シーン内の全オブジェクト・メッシュ・マテリアル・画像・カメラ・ライトを初期化。
+  - `add_box()`: BMesh 共通直方体ビルダー。
+- [`common/materials.py`](scripts/common/materials.py)
+  - `create_pbr_material()`: glTF 2.0 互換の Principled BSDF マテリアル生成。
+- [`common/export_utils.py`](scripts/common/export_utils.py)
+  - `export_glb()`: Draco メッシュ圧縮デフォルト有効（level 6, position 14bit, normal 10bit, texcoord 12bit, `+Y Up`, `Apply Modifiers`）の統一 GLB エクスポート。
+  - `render_review_angles()`: 360度収束レビュー用のマルチアングル PNG 一括レンダリング。
+
+---
+
+## 3. GLB アセット一覧 (`apps/web/public/models/`)
+
+すべての GLB は **1 Unit = 1.0m（実寸スケール）**・**`+Y Up`**・**Draco 圧縮有効**で出力し、Three.js 側では共通ファクトリ [`createGltfLoader()`](../apps/web/src/assets/gltfLoaderFactory.ts)（`DRACOLoader` 接続済み）経由で読み込みます。
+
+| ファイル | 生成スクリプト | 内容 |
+|---|---|---|
+| `car.glb` | `generate_vehicle_model.py` | トヨタ クラウン セダン (AZSH32, 右ハンドル JDM) |
+| `tokyo_station.glb` | `generate_tokyo_station.py` | 東京駅丸の内駅舎（南北ドーム・ウィング棟） |
+| `shibuya_stream.glb` | `generate_shibuya_stream.py` | 渋谷ストリーム・スクランブルスクエア・ヒカリエ・109等ランドマーク群 |
+| `shibuya_plateau_buildings.glb` | `generate_shibuya_plateau.py` | Project PLATEAU 渋谷区建築群（3段階 LOD） |
+| `street_tree.glb` | `generate_street_tree.py` | 行幸通りイチョウ街路樹（`optimize_glb_assets.py` でポリゴン適正化済） |
+| `guardrail.glb` | `generate_guardrail.py` | JIS G 3193 日本標準 W ビームガードレール |
+
+---
+
+## 4. 車両モデル (`car.glb`) の階層構造（Hierarchy）
+
+Three.js 側（[`apps/web/src/vehicle/carModel.ts`](../apps/web/src/vehicle/carModel.ts)）と連動させるため、以下のノード名と親子関係を維持してください：
+
+```text
 CarRoot (Empty)
-├── Chassis (メッシュ: 外装ボディ、バンパー、グリル)
-├── Interior (メッシュ: ダッシュボード、センターコンソール、シート)
-├── SteeringWheel (メッシュ: ステアリングハンドル - ピボットは回転軸の中心)
-├── Windshield (メッシュ: フロントガラス - UV展開必須)
-├── WiperDriver (Empty または ボーン: 運転席ワイパーピボット)
-│   └── WiperBladeDriver (メッシュ: ワイパーアーム＆ブレード)
-├── WiperPassenger (Empty または ボーン: 助手席ワイパーピボット)
-│   └── WiperBladePassenger (メッシュ: ワイパーアーム＆ブレード)
-├── Wheel_FL (メッシュ: 前左タイヤ・ホイール)
-├── Wheel_FR (メッシュ: 前右タイヤ・ホイール)
-├── Wheel_RL (メッシュ: 後左タイヤ・ホイール)
-└── Wheel_RR (メッシュ: 後右タイヤ・ホイール)
+├── Chassis (外装ボディ、バンパー、グリル)
+├── Interior (ダッシュボード、センターコンソール、シート)
+├── RearviewMirror / RearviewMirrorGlass (ルームミラー)
+├── SideMirrorGlass_L / SideMirrorGlass_R (左右ドアミラー鏡面)
+├── Windshield / SideWindows / RearWindow (ガラス面: UV 正規化対応)
+├── Wheel_FL / Wheel_FR / Wheel_RL / Wheel_RR (4輪: ±0.86m / ±1.39m, R=0.340m)
+└── SteeringWheel / WiperDriver / WiperPassenger (アニメ対象は Three.js 側ピボットで制御)
 ```
 
 ---
 
-## 2. フロントガラス（Windshield）のUV展開ルール
+## 5. 360度収束レビュー規約
 
-フロントガラスに雨滴およびワイパー拭き取りシェーダー（`src/shaders/windshield.ts`）を正しくマッピングするために、以下のUV設定を行ってください：
-
-1. **UVアイランドの向き**:
-   - U軸（横方向）：左（運転席側）が `0.0`、右（助手席側）が `1.0`（※日本右ハンドルの場合）
-   - V軸（縦方向）：ガラス下端（カウル・ボンネット側）が `0.0`、ガラス上端（ルーフ側）が `1.0`
-2. **歪みの抑制**:
-   - 均等割り付け（Smart UV Project または シームを入れて Unwrap）を行い、雨滴が均等に流れるようにアスペクト比を維持します。
-
----
-
-## 3. ワイパーのピボット軸設定
-
-- ワイパーの回転軸（Origin / Pivot Point）は、フロントガラス下端のワイパーモーター取り付け位置（根元）に設定してください。
-- 回転軸はフロントガラスの傾斜法線（ローカルZ軸）に沿って回転（Rotation Z）するように配置します。
-
----
-
-## 4. Blender からの glTF/GLB エクスポート設定
-
-Blender 3.x / 4.x の `File > Export > glTF 2.0 (.glb)` で以下の項目を推奨します：
-
-- **Format**: `glTF Binary (.glb)`
-- **Include**:
-  - `Selected Objects`（必要なモデルのみ選択）
-  - `Custom Properties`（オン）
-- **Transform**:
-  - `+Y Up`（Three.js準拠）
-- **Geometry**:
-  - `Apply Modifiers`（オン）
-  - `UVs`（オン）
-  - `Normals`（オン）
-  - `Tangents`（法線マップを使用する場合オン）
-- **Animation**:
-  - アニメーションやモディファイアベイクが必要な場合は `Bake Animation` をオン
+1. モデリング・ジオメトリ修正のたびに、正面・背面・左右側面・斜め4方向・俯瞰・アイレベル（車内ドライバー視点含む）のマルチアングル画像をレンダリングする。
+2. 全アングルを視覚確認し、プロポーション破綻・パーツの浮きやめり込み・法線反転・視界遮蔽・テクスチャ歪みを洗い出す。
+3. 指摘事項がゼロに収束するまで「スクリプト修正 → GLB 再出力（Draco 圧縮）→ 360度レンダリング → レビュー」を繰り返す。

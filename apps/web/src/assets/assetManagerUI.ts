@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { createGltfLoader } from "./gltfLoaderFactory";
 import {
   assetManager,
   type AssetCategory,
@@ -167,6 +167,18 @@ export function parseAssetManagerOption(
 /**
  * 数値カラー (`0xff9944`) を `<input type="color">` 用の 6 桁 HEX 文字列 (`"#ff9944"`) に変換する。
  */
+/**
+ * HTML 特殊文字をエスケープし、YAML インポート等のユーザー由来文字列による DOM XSS を防止する。
+ */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
 export function numberToHexColorString(colorNum: number): string {
   const safeNum = Number.isFinite(colorNum) ? colorNum : 0;
   const clamped = Math.max(0, Math.min(0xffffff, Math.floor(safeNum)));
@@ -650,24 +662,24 @@ export class AssetManagerUI {
 
     this.summaryBarEl.innerHTML = `
       <div class="asset-stat-card">
-        <span class="asset-stat-label">${labels.total}</span>
-        <strong class="asset-stat-val">${summary.totalAssetsCount}</strong>
+        <span class="asset-stat-label">${escapeHtml(labels.total)}</span>
+        <strong class="asset-stat-val">${escapeHtml(summary.totalAssetsCount)}</strong>
       </div>
       <div class="asset-stat-card">
-        <span class="asset-stat-label">${labels.models}</span>
-        <strong class="asset-stat-val">${summary.modelsCount} GLB</strong>
+        <span class="asset-stat-label">${escapeHtml(labels.models)}</span>
+        <strong class="asset-stat-val">${escapeHtml(summary.modelsCount)} GLB</strong>
       </div>
       <div class="asset-stat-card">
-        <span class="asset-stat-label">${labels.tex3d}</span>
-        <strong class="asset-stat-val">${summary.textures3dCount} (${vramMb} MB)</strong>
+        <span class="asset-stat-label">${escapeHtml(labels.tex3d)}</span>
+        <strong class="asset-stat-val">${escapeHtml(summary.textures3dCount)} (${escapeHtml(vramMb)} MB)</strong>
       </div>
       <div class="asset-stat-card">
-        <span class="asset-stat-label">${labels.roadsSigns}</span>
-        <strong class="asset-stat-val">${summary.roadsCount} / ${summary.signsCount}</strong>
+        <span class="asset-stat-label">${escapeHtml(labels.roadsSigns)}</span>
+        <strong class="asset-stat-val">${escapeHtml(summary.roadsCount)} / ${escapeHtml(summary.signsCount)}</strong>
       </div>
       <div class="asset-stat-card">
-        <span class="asset-stat-label">${labels.boost}</span>
-        <strong class="asset-stat-val asset-stat-boost">${boostLabel}</strong>
+        <span class="asset-stat-label">${escapeHtml(labels.boost)}</span>
+        <strong class="asset-stat-val asset-stat-boost">${escapeHtml(boostLabel)}</strong>
       </div>
     `;
   }
@@ -791,38 +803,38 @@ export class AssetManagerUI {
       <div class="asset-editor-header">
         <div>
           <span class="asset-editor-badge">3D GLB MODEL</span>
-          <h3 class="asset-editor-title">${model.id}</h3>
+          <h3 class="asset-editor-title">${escapeHtml(model.id)}</h3>
         </div>
-        <code class="asset-editor-path">${model.path}</code>
+        <code class="asset-editor-path">${escapeHtml(model.path)}</code>
       </div>
       <div class="sign-field-grid">
         <div class="sign-field">
           <label for="asset-model-scale-x">Scale X</label>
-          <input id="asset-model-scale-x" type="number" step="0.05" min="0.05" max="20" value="${model.scale[0]}" />
+          <input id="asset-model-scale-x" type="number" step="0.05" min="0.05" max="20" value="${escapeHtml(model.scale[0])}" />
         </div>
         <div class="sign-field">
           <label for="asset-model-scale-y">Scale Y</label>
-          <input id="asset-model-scale-y" type="number" step="0.05" min="0.05" max="20" value="${model.scale[1]}" />
+          <input id="asset-model-scale-y" type="number" step="0.05" min="0.05" max="20" value="${escapeHtml(model.scale[1])}" />
         </div>
         <div class="sign-field">
           <label for="asset-model-scale-z">Scale Z</label>
-          <input id="asset-model-scale-z" type="number" step="0.05" min="0.05" max="20" value="${model.scale[2]}" />
+          <input id="asset-model-scale-z" type="number" step="0.05" min="0.05" max="20" value="${escapeHtml(model.scale[2])}" />
         </div>
         <div class="sign-field">
           <label for="asset-model-color">Fallback Color (HEX)</label>
-          <input id="asset-model-color" type="color" value="${hexColor}" />
+          <input id="asset-model-color" type="color" value="${escapeHtml(hexColor)}" />
         </div>
         <div class="sign-field">
           <label for="asset-model-offset-x">Offset X (m)</label>
-          <input id="asset-model-offset-x" type="number" step="0.05" value="${model.offset[0]}" />
+          <input id="asset-model-offset-x" type="number" step="0.05" value="${escapeHtml(model.offset[0])}" />
         </div>
         <div class="sign-field">
           <label for="asset-model-offset-y">Offset Y (m)</label>
-          <input id="asset-model-offset-y" type="number" step="0.05" value="${model.offset[1]}" />
+          <input id="asset-model-offset-y" type="number" step="0.05" value="${escapeHtml(model.offset[1])}" />
         </div>
         <div class="sign-field">
           <label for="asset-model-offset-z">Offset Z (m)</label>
-          <input id="asset-model-offset-z" type="number" step="0.05" value="${model.offset[2]}" />
+          <input id="asset-model-offset-z" type="number" step="0.05" value="${escapeHtml(model.offset[2])}" />
         </div>
       </div>
       <div class="sign-field full-width">
@@ -855,7 +867,10 @@ export class AssetManagerUI {
           ${
             subpartsEntries.length > 0
               ? subpartsEntries
-                  .map(([k, v]) => `<span class="sign-chip"><strong>${k}</strong>: ${v}</span>`)
+                  .map(
+                    ([k, v]) =>
+                      `<span class="sign-chip"><strong>${escapeHtml(k)}</strong>: ${escapeHtml(v)}</span>`,
+                  )
                   .join("")
               : `<span class="sign-chip">Single Mesh Root</span>`
           }
@@ -976,9 +991,9 @@ export class AssetManagerUI {
       <div class="asset-editor-header">
         <div>
           <span class="asset-editor-badge">PROCEDURAL 3D TEXTURE</span>
-          <h3 class="asset-editor-title">${tex.id}</h3>
+          <h3 class="asset-editor-title">${escapeHtml(tex.id)}</h3>
         </div>
-        <code class="asset-editor-path">${tex.type} (${vramKb} KB VRAM)</code>
+        <code class="asset-editor-path">${escapeHtml(tex.type)} (${escapeHtml(vramKb)} KB VRAM)</code>
       </div>
       <div class="sign-field-grid">
         <div class="sign-field">
@@ -994,7 +1009,7 @@ export class AssetManagerUI {
         </div>
         <div class="sign-field">
           <label for="asset-tex-roughness">Roughness Scale</label>
-          <input id="asset-tex-roughness" type="number" step="0.05" min="0.1" max="4.0" value="${tex.roughnessScale}" />
+          <input id="asset-tex-roughness" type="number" step="0.05" min="0.1" max="4.0" value="${escapeHtml(tex.roughnessScale)}" />
         </div>
         <div class="sign-field full-width">
           <label for="asset-tex-slice">Preview Z-Slice Depth (${Math.round(this.previewSliceZ * 100)}%)</label>
@@ -1056,26 +1071,26 @@ export class AssetManagerUI {
       <div class="asset-editor-header">
         <div>
           <span class="asset-editor-badge">GSI / PLATEAU ROAD SEGMENT</span>
-          <h3 class="asset-editor-title">${road.name}</h3>
+          <h3 class="asset-editor-title">${escapeHtml(road.name)}</h3>
         </div>
-        <code class="asset-editor-path">${road.id}</code>
+        <code class="asset-editor-path">${escapeHtml(road.id)}</code>
       </div>
       <div class="sign-field-grid">
         <div class="sign-field">
           <label for="asset-road-width">Width (m)</label>
-          <input id="asset-road-width" type="number" step="1" min="4" max="80" value="${road.width}" />
+          <input id="asset-road-width" type="number" step="1" min="4" max="80" value="${escapeHtml(road.width)}" />
         </div>
         <div class="sign-field">
           <label for="asset-road-lanes">Lanes</label>
-          <input id="asset-road-lanes" type="number" step="1" min="1" max="10" value="${road.lanes}" />
+          <input id="asset-road-lanes" type="number" step="1" min="1" max="10" value="${escapeHtml(road.lanes)}" />
         </div>
         <div class="sign-field">
           <label for="asset-road-speed">Speed Limit (km/h)</label>
-          <input id="asset-road-speed" type="number" step="10" min="20" max="100" value="${road.speedLimit}" />
+          <input id="asset-road-speed" type="number" step="10" min="20" max="100" value="${escapeHtml(road.speedLimit)}" />
         </div>
         <div class="sign-field">
           <label for="asset-road-sidewalk">Sidewalk Width (m)</label>
-          <input id="asset-road-sidewalk" type="number" step="0.5" min="0" max="20" value="${road.sidewalkWidth}" />
+          <input id="asset-road-sidewalk" type="number" step="0.5" min="0" max="20" value="${escapeHtml(road.sidewalkWidth)}" />
         </div>
         <div class="sign-field">
           <label for="asset-road-centerline">Center Line Type</label>
@@ -1220,10 +1235,10 @@ export class AssetManagerUI {
     container.innerHTML = `
       <div class="asset-editor-header">
         <div>
-          <span class="asset-editor-badge">JDM ROAD SIGN (${catLabel})</span>
-          <h3 class="asset-editor-title">${localizeRoadSignTitle(sign.type, locale)}</h3>
+          <span class="asset-editor-badge">JDM ROAD SIGN (${escapeHtml(catLabel)})</span>
+          <h3 class="asset-editor-title">${escapeHtml(localizeRoadSignTitle(sign.type, locale))}</h3>
         </div>
-        <code class="asset-editor-path">${sign.id}</code>
+        <code class="asset-editor-path">${escapeHtml(sign.id)}</code>
       </div>
       <div class="sign-field-grid">
         <div class="sign-field">
@@ -1232,30 +1247,30 @@ export class AssetManagerUI {
             ${Object.values(ROAD_SIGN_CATALOG)
               .map(
                 (item) =>
-                  `<option value="${item.type}" ${item.type === sign.type ? "selected" : ""}>${localizeRoadSignTitle(item.type, locale)}</option>`,
+                  `<option value="${escapeHtml(item.type)}" ${item.type === sign.type ? "selected" : ""}>${escapeHtml(localizeRoadSignTitle(item.type, locale))}</option>`,
               )
               .join("")}
           </select>
         </div>
         <div class="sign-field">
           <label for="asset-sign-label">Label</label>
-          <input id="asset-sign-label" type="text" value="${sign.label ?? ""}" />
+          <input id="asset-sign-label" type="text" value="${escapeHtml(sign.label ?? "")}" />
         </div>
         <div class="sign-field">
           <label for="asset-sign-sublabel">Sub Label</label>
-          <input id="asset-sign-sublabel" type="text" value="${sign.subLabel ?? ""}" />
+          <input id="asset-sign-sublabel" type="text" value="${escapeHtml(sign.subLabel ?? "")}" />
         </div>
         <div class="sign-field">
           <label for="asset-sign-speed">Speed Limit (km/h)</label>
-          <input id="asset-sign-speed" type="number" step="10" min="10" max="120" value="${sign.speedLimit ?? 50}" />
+          <input id="asset-sign-speed" type="number" step="10" min="10" max="120" value="${escapeHtml(sign.speedLimit ?? 50)}" />
         </div>
         <div class="sign-field">
           <label for="asset-sign-pos-x">Position X (m)</label>
-          <input id="asset-sign-pos-x" type="number" step="0.5" value="${sign.position[0]}" />
+          <input id="asset-sign-pos-x" type="number" step="0.5" value="${escapeHtml(sign.position[0])}" />
         </div>
         <div class="sign-field">
           <label for="asset-sign-pos-z">Position Z (m)</label>
-          <input id="asset-sign-pos-z" type="number" step="0.5" value="${sign.position[2]}" />
+          <input id="asset-sign-pos-z" type="number" step="0.5" value="${escapeHtml(sign.position[2])}" />
         </div>
       </div>
       <div class="sign-action-row">
@@ -1363,34 +1378,34 @@ export class AssetManagerUI {
       <div class="asset-editor-header">
         <div>
           <span class="asset-editor-badge">ATMOSPHERIC / LIGHTING PRESET</span>
-          <h3 class="asset-editor-title">${preset.name}</h3>
+          <h3 class="asset-editor-title">${escapeHtml(preset.name)}</h3>
         </div>
-        <code class="asset-editor-path">id: ${preset.id}</code>
+        <code class="asset-editor-path">id: ${escapeHtml(preset.id)}</code>
       </div>
       <div class="sign-field-grid">
         <div class="sign-field">
           <label for="asset-weather-sky">Sky Zenith Color</label>
-          <input id="asset-weather-sky" type="color" value="${numberToHexColorString(preset.skyColor)}" />
+          <input id="asset-weather-sky" type="color" value="${escapeHtml(numberToHexColorString(preset.skyColor))}" />
         </div>
         <div class="sign-field">
           <label for="asset-weather-sun">Sun / Moon Color</label>
-          <input id="asset-weather-sun" type="color" value="${numberToHexColorString(preset.sunColor)}" />
+          <input id="asset-weather-sun" type="color" value="${escapeHtml(numberToHexColorString(preset.sunColor))}" />
         </div>
         <div class="sign-field">
           <label for="asset-weather-fog-color">Horizon / Fog Color</label>
-          <input id="asset-weather-fog-color" type="color" value="${numberToHexColorString(preset.fogColor)}" />
+          <input id="asset-weather-fog-color" type="color" value="${escapeHtml(numberToHexColorString(preset.fogColor))}" />
         </div>
         <div class="sign-field">
           <label for="asset-weather-fog-density">Fog Density</label>
-          <input id="asset-weather-fog-density" type="number" step="0.0005" min="0" max="0.05" value="${preset.fogDensity}" />
+          <input id="asset-weather-fog-density" type="number" step="0.0005" min="0" max="0.05" value="${escapeHtml(preset.fogDensity)}" />
         </div>
         <div class="sign-field">
           <label for="asset-weather-rain-intensity">Rain Intensity (0.0 - 1.0)</label>
-          <input id="asset-weather-rain-intensity" type="number" step="0.05" min="0" max="1" value="${preset.rain.intensity}" />
+          <input id="asset-weather-rain-intensity" type="number" step="0.05" min="0" max="1" value="${escapeHtml(preset.rain.intensity)}" />
         </div>
         <div class="sign-field">
           <label for="asset-weather-flare-intensity">Lensflare Intensity</label>
-          <input id="asset-weather-flare-intensity" type="number" step="0.1" min="0" max="3" value="${preset.lensflare.intensity}" />
+          <input id="asset-weather-flare-intensity" type="number" step="0.1" min="0" max="3" value="${escapeHtml(preset.lensflare.intensity)}" />
         </div>
       </div>
       <div class="sign-action-row">
@@ -1619,7 +1634,7 @@ export class AssetManagerUI {
       return null;
     }
     this.gltfLoading.add(model.id);
-    const loader = new GLTFLoader();
+    const loader = createGltfLoader();
     const assetUrl = this.manager.resolveAssetUrl(model.path);
     loader.load(
       assetUrl,

@@ -1,5 +1,6 @@
 ---
 title: 統一歩道作成システム・共有マテリアルキャッシュ・交差点切下げスロープ・集水桝・歩道ネットワーク SSOT
+status: active
 tags:
   - architecture
   - roads

@@ -5,6 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "preinstall": "npx only-allow pnpm",
     "prepare": "lefthook install || true",
     "dev": "pnpm --filter web dev",
     "build": "pnpm -r build",

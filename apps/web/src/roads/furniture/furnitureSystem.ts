@@ -318,6 +318,31 @@ export class StreetFurnitureMaterialLibrary {
   public getCachedMaterialCount(): number {
     return 11;
   }
+
+  public dispose(): void {
+    const mats: THREE.MeshStandardMaterial[] = [
+      this.steelPoleMat,
+      this.darkFrameMat,
+      this.toeiSignMat,
+      this.tokyuSignMat,
+      this.busTimetableMat,
+      this.postboxRedMat,
+      this.postboxFrontMat,
+      this.infoKioskPanelMat,
+      this.parkingMeterBodyMat,
+      this.parkingMeterFaceMat,
+      this.benchWoodMat,
+    ];
+    for (const mat of mats) {
+      if (mat.map) {
+        mat.map.dispose();
+      }
+      mat.dispose();
+    }
+    for (const geo of Object.values(this.geometries)) {
+      geo.dispose();
+    }
+  }
 }
 
 export interface PlaceStreetFurnitureParams {
@@ -361,6 +386,9 @@ export interface StreetFurnitureAuditReport {
 export class StreetFurnitureSystem {
   public readonly materials: StreetFurnitureMaterialLibrary;
   private readonly placements: StreetFurniturePlacement[] = [];
+  private readonly placedGroups: THREE.Group[] = [];
+  private instancedBatchGroup: THREE.Group | null = null;
+  private instancedBatchStats = { originalMeshCount: 0, instancedDrawCalls: 0 };
   private counter = 0;
 
   constructor(materials?: StreetFurnitureMaterialLibrary) {
@@ -515,8 +543,95 @@ export class StreetFurnitureSystem {
       titleEn: params.titleEn,
     });
     this.placements.push(placement);
+    this.placedGroups.push(group);
 
     return { group, placement, collider };
+  }
+
+  public bakeInstancedBatches(): THREE.Group {
+    if (this.instancedBatchGroup) {
+      return this.instancedBatchGroup;
+    }
+    const batchGroup = new THREE.Group();
+    batchGroup.name = "StreetFurnitureInstancedBatch";
+    batchGroup.userData.isRoadInfrastructure = true;
+
+    const buckets = new Map<
+      string,
+      {
+        geo: THREE.BufferGeometry;
+        mat: THREE.Material;
+        matrices: THREE.Matrix4[];
+        castShadow: boolean;
+        receiveShadow: boolean;
+      }
+    >();
+
+    let originalMeshCount = 0;
+    for (let i = 0; i < this.placedGroups.length; i++) {
+      const grp = this.placedGroups[i];
+      grp.updateMatrixWorld(true);
+      grp.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh || Array.isArray(mesh.material)) {
+          return;
+        }
+        originalMeshCount += 1;
+        const key = `${mesh.geometry.uuid}:${mesh.material.uuid}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = {
+            geo: mesh.geometry,
+            mat: mesh.material,
+            matrices: [],
+            castShadow: mesh.castShadow,
+            receiveShadow: mesh.receiveShadow,
+          };
+          buckets.set(key, bucket);
+        }
+        bucket.matrices.push(mesh.matrixWorld.clone());
+        mesh.visible = false;
+      });
+    }
+
+    let drawCalls = 0;
+    for (const bucket of buckets.values()) {
+      const inst = new THREE.InstancedMesh(bucket.geo, bucket.mat, bucket.matrices.length);
+      inst.name = "StreetFurniturePartInstanced";
+      inst.castShadow = bucket.castShadow;
+      inst.receiveShadow = bucket.receiveShadow;
+      inst.frustumCulled = false;
+      for (let i = 0; i < bucket.matrices.length; i++) {
+        inst.setMatrixAt(i, bucket.matrices[i]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      batchGroup.add(inst);
+      drawCalls += 1;
+    }
+
+    this.instancedBatchGroup = batchGroup;
+    this.instancedBatchStats = { originalMeshCount, instancedDrawCalls: drawCalls };
+    return batchGroup;
+  }
+
+  public getInstancedBatchStats(): { originalMeshCount: number; instancedDrawCalls: number } {
+    return { ...this.instancedBatchStats };
+  }
+
+  public dispose(): void {
+    if (this.instancedBatchGroup) {
+      this.instancedBatchGroup.traverse((node) => {
+        const inst = node as THREE.InstancedMesh;
+        if (inst.isInstancedMesh) {
+          inst.dispose();
+        }
+      });
+      this.instancedBatchGroup.clear();
+      this.instancedBatchGroup = null;
+    }
+    this.placedGroups.length = 0;
+    this.placements.length = 0;
+    this.materials.dispose();
   }
 
   public getAllPlacements(): ReadonlyArray<StreetFurniturePlacement> {

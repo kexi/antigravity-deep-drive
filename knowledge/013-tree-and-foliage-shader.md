@@ -1,5 +1,6 @@
 ---
 title: 行幸通りイチョウ街路樹のBlender CLIモデリングと物理ベース葉っぱシェーダー・木シェーダー
+status: active
 tags:
   - graphics
   - architecture

@@ -13,3 +13,19 @@ tags:
     description: CI/CDパイプライン・自動デプロイ・GitHub Actions
   - name: ui
     description: UI/HUD設計・レスポンシブ表示・マルチタッチ入力制御
+  - name: shibuya
+    description: 渋谷エリア固有の景観・座標系・道路網・ランドマーク
+  - name: plateau-lod
+    description: PLATEAU 3D建築モデリング・距離LOD・ベイクテクスチャ
+  - name: vehicle
+    description: 車両3Dモデル・コックピット・ミラー・車両ダイナミクス
+  - name: streaming
+    description: オープンワールド空間チャンクストリーミング・メモリ管理
+  - name: blender
+    description: Blender MCP / Python プロシージャル3Dモデリング
+  - name: audio
+    description: Web Audio API プロシージャル音響・エンジン音合成
+  - name: input
+    description: ゲームパッド・タッチ・キーボード入力制御
+  - name: testing
+    description: テスト戦略・自動検証・品質保証

@@ -1,5 +1,6 @@
 ---
 title: 日本の道路全8系統インフラ統合アーキテクチャ（照明・防護安全・路面インフラ・沿道ファニチャー・統合監査）
+status: active
 tags:
   - architecture
   - roads

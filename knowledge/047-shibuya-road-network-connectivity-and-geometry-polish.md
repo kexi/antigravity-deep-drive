@@ -1,10 +1,12 @@
 ---
 title: "渋谷広域道路網の全線接続保証・GLB 三角形スライス障害物監査・主要ビル1Fファサード刷新"
+status: active
 tags: [roads, physics, graphics, open-data]
-trust_level: verified
-date: "2026-11-11"
-author: "Antigravity Agent"
 summary: "ヒカリエ連絡路・国道246号・宮益坂・センター街アーチに干渉していた高架橋脚・建築シャフト・旧位置複合ビル・PLATEAU小規模構造物を全14コリドー×高さスライス幾何監査により特定・完全退避させ、Three.jsシーン・Rapier物理コライダー・GLB三角形スライスの障害物干渉ゼロを達成。併せてQFRONT・東映ビックカメラ・PARCO・MAGNET 1Fの無地スラブを実写ファサードへ刷新し、実機走行およびJDMカーナビ表示で異常ゼロを検証。"
+trust_signals:
+  verified_date: "2026-11-11"
+  author: "Antigravity Agent"
+  verification_status: verified
 ---
 
 # 渋谷広域道路網の全線接続保証・GLB 三角形スライス障害物監査・主要ビル1Fファサード刷新

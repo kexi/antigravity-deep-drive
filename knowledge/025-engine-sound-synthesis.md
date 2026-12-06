@@ -1,5 +1,6 @@
 ---
 title: "プロシージャル Web Audio API エンジン音響合成（2.5L 直列4気筒マルチステージハイブリッド再現）"
+status: active
 tags:
   - physics
   - architecture

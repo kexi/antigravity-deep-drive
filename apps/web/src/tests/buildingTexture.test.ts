@@ -1,19 +1,29 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import * as THREE from "three";
-import RAPIER from "@dimforge/rapier3d-compat";
 import { TokyoStationMap } from "../city/tokyoStationMap";
 import {
   shibuyaTextureManager,
   SHIBUYA_TEXTURE_CONFIGS,
   type ShibuyaTextureId,
 } from "../textures/shibuyaTextureManager";
+import { createSharedCityMap, useSilentTestLogger } from "./testHelpers";
 
 describe("建築ファサードテクスチャ & 夜間オフィス照明システム仕様検証", () => {
-  it("TokyoStationMap.attachArchitecture3DVolumeShader が全10モードの建築ファサードテクスチャに正しいモードコード（0〜9）とキャッシュキーを割り当てることを保証する", async () => {
-    await RAPIER.init();
-    const scene = new THREE.Scene();
-    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  useSilentTestLogger();
+
+  let sharedCityMap: TokyoStationMap;
+
+  beforeAll(async () => {
+    const ctx = await createSharedCityMap({ deferGlbLoads: true });
+    sharedCityMap = ctx.cityMap;
+  }, 45_000);
+
+  afterEach(() => {
+    sharedCityMap.setNightMode(false);
+  });
+
+  it("TokyoStationMap.attachArchitecture3DVolumeShader が全10モードの建築ファサードテクスチャに正しいモードコード（0〜9）とキャッシュキーを割り当てることを保証する", () => {
+    const cityMap = sharedCityMap;
 
     const testModes = [
       { mode: "red_brick" as const, expectedCode: 0 },
@@ -75,11 +85,8 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
     }
   }, 45_000);
 
-  it("cityMap.setNightMode(isNight) が uNightModeFactor.value を 0.0 ⇄ 1.0 へ一括同期制御することを保証する", async () => {
-    await RAPIER.init();
-    const scene = new THREE.Scene();
-    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  it("cityMap.setNightMode(isNight) が uNightModeFactor.value を 0.0 ⇄ 1.0 へ一括同期制御することを保証する", () => {
+    const cityMap = sharedCityMap;
 
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x334455 });
     const cityMapInternal = cityMap as unknown as {
@@ -113,11 +120,8 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
     expect(mockShader.uniforms.uNightModeFactor.value).toBe(0.0);
   });
 
-  it("丸の内および渋谷の各建築物（東京海上日動・明治生命館・パレスホテル・セルリアンタワー等）に用途と個性に即したファサードテクスチャモードが割り当てられることを保証する", async () => {
-    await RAPIER.init();
-    const scene = new THREE.Scene();
-    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  it("丸の内および渋谷の各建築物（東京海上日動・明治生命館・パレスホテル・セルリアンタワー等）に用途と個性に即したファサードテクスチャモードが割り当てられることを保証する", () => {
+    const cityMap = sharedCityMap;
 
     // 丸の内: 東京海上日動ビル本館 (13101-bldg-604)
     const tokioMarineGroup = cityMap.group.getObjectByName("13101-bldg-604") as THREE.Group | null;
@@ -305,11 +309,8 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
     await expect(shibuyaTextureManager.preloadAll()).resolves.toBeUndefined();
   });
 
-  it("TokyoStationMap.applyShibuyaStreamGlbMaterial3DTexture が実写テクスチャマテリアル群に適切なシェーダーモードと昼夜emissiveを割り当てることを保証する", async () => {
-    await RAPIER.init();
-    const scene = new THREE.Scene();
-    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  it("TokyoStationMap.applyShibuyaStreamGlbMaterial3DTexture が実写テクスチャマテリアル群に適切なシェーダーモードと昼夜emissiveを割り当てることを保証する", () => {
+    const cityMap = sharedCityMap;
 
     const glbMaterials = [
       {
@@ -495,11 +496,8 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
     expect(plateauProxyMat.emissiveMap).not.toBe(plateauProxyMat.map);
   });
 
-  it("渋谷エリアの路面店舗・袖看板群・交差点ビルボード群が生成され、夜間切り替え時に一括で発光輝度が連動することを保証する", async () => {
-    await RAPIER.init();
-    const scene = new THREE.Scene();
-    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  it("渋谷エリアの路面店舗・袖看板群・交差点ビルボード群が生成され、夜間切り替え時に一括で発光輝度が連動することを保証する", () => {
+    const cityMap = sharedCityMap;
 
     // 渋谷ストリートビュー看板グループの存在
     const signsGroup = cityMap.group.getObjectByName(
@@ -580,11 +578,8 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
     }
   });
 
-  it("渋谷の沿道ビル群において1F路面店舗ファサードがポディウム基底に埋没せず外側に露出していることを保証する", async () => {
-    await RAPIER.init();
-    const scene = new THREE.Scene();
-    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  it("渋谷の沿道ビル群において1F路面店舗ファサードがポディウム基底に埋没せず外側に露出していることを保証する", () => {
+    const cityMap = sharedCityMap;
 
     // 渋谷ビル群（13113-bldg-*）を探索
     const shibuyaBuildingGroups = cityMap.group.children.filter((c) =>
@@ -613,11 +608,8 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
     }
   });
 
-  it("シェーダー置換において USE_MAP / USE_EMISSIVEMAP ガードが機能し、実写看板・ビジョンのテクスチャ色彩と発光が保護されることを保証する", async () => {
-    await RAPIER.init();
-    const scene = new THREE.Scene();
-    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  it("シェーダー置換において USE_MAP / USE_EMISSIVEMAP ガードが機能し、実写看板・ビジョンのテクスチャ色彩と発光が保護されることを保証する", () => {
+    const cityMap = sharedCityMap;
 
     const texMat = new THREE.MeshStandardMaterial({
       map: shibuyaTextureManager.getTexture("qfront"),
@@ -655,11 +647,8 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
     expect(useMapSection).not.toContain("archVolMicro");
   });
 
-  it("渋谷センター街（バスケットボール通り）インフラ（舗装、アーチ看板、沿道商業ビル、バナーフラッグ）が構築され、夜間発光が連動することを保証する", async () => {
-    await RAPIER.init();
-    const scene = new THREE.Scene();
-    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+  it("渋谷センター街（バスケットボール通り）インフラ（舗装、アーチ看板、沿道商業ビル、バナーフラッグ）が構築され、夜間発光が連動することを保証する", () => {
+    const cityMap = sharedCityMap;
 
     const centerGaiGroup = cityMap.group.getObjectByName("ShibuyaCenterGaiInfrastructure");
     expect(centerGaiGroup).toBeDefined();

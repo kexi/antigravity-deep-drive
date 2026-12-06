@@ -4,6 +4,14 @@ import {
   findNearestGreaterTokyoLandmark,
   findNearestGreaterTokyoRoad,
 } from "../city/greaterTokyoExpansion";
+import {
+  localToWgs84 as unifiedLocalToWgs84,
+  wgs84ToLocal as unifiedWgs84ToLocal,
+  type LocalCoordinate,
+  type Wgs84Coordinate,
+} from "./geoCoords";
+
+export type { LocalCoordinate, Wgs84Coordinate };
 
 export type TokyoOpenDataBundle = typeof TOKYO_MARUNOUCHI_OPEN_DATA;
 export type PlateauBuildingRecord = TokyoOpenDataBundle["plateauBuildings"][number];
@@ -17,16 +25,6 @@ export interface GsiRoadSegmentRecord {
   readonly end: { readonly x: number; readonly z: number };
 }
 export type PlateauWaterBodyRecord = TokyoOpenDataBundle["waterBodies"][number];
-
-export interface Wgs84Coordinate {
-  lat: number;
-  lon: number;
-}
-
-export interface LocalCoordinate {
-  x: number;
-  z: number;
-}
 
 export interface NearestGsiRoadResult {
   rID: string;
@@ -83,22 +81,9 @@ export interface PlateauWaterBodyRenderSpec {
   relativeWaterY: number;
 }
 
-// JGD2011 / EPSG:6668 東京駅丸の内駅前広場付近の1度あたりメートル換算係数
-const METERS_PER_DEG_LAT = 110946.0;
-const METERS_PER_DEG_LON = 91188.0;
-
-// 渋谷ストリーム（渋谷三丁目21-3）をアンカーとする非鏡像 1:1 投影定数（+X = 東, -Z = 北）
-const SHIBUYA_ORIGIN_LAT = 35.65722;
-const SHIBUYA_ORIGIN_LON = 139.70319;
-const SHIBUYA_ANCHOR_X = -750.0;
-const SHIBUYA_ANCHOR_Z = 527.6;
+// 渋谷谷地形の標高スケール定数
 const SHIBUYA_VALLEY_BASE_TP = 15.0;
 const SHIBUYA_SLOPE_SCALE = 0.72;
-
-// 行幸通り（都道404号）の東京駅→皇居（和田倉門）軸線角度（東から反時計回り 165.1° = 方位角 284.9° WNW）
-const GYOKO_THETA_RAD = (165.1 * Math.PI) / 180;
-const COS_THETA = Math.cos(GYOKO_THETA_RAD);
-const SIN_THETA = Math.sin(GYOKO_THETA_RAD);
 
 let activeOpenData: TokyoOpenDataBundle = TOKYO_MARUNOUCHI_OPEN_DATA;
 
@@ -155,70 +140,19 @@ export async function loadTokyoOpenData(
 }
 
 /**
- * JGD2011 / WGS84 緯度経度 (lat, lon) を東京駅丸の内 / 渋谷ストリームローカル3D座標 (x, z) に変換する。
- * How:
- * - 渋谷ゾーン (`lon < 139.725`) では渋谷ストリーム (35.65722°N, 139.70319°E -> local: -750, 527.6) をアンカーとし、
- *   Three.js 右手座標系 (+Y=上) で左右反転が生じないよう +X=東, -Z=北 で 1:1 投影する。
- * - 丸の内・皇居ゾーン (`lon >= 139.725`) では行幸通り起点 (35.68158°N, 139.76525°E) を原点とし、行幸通り軸線 (方位角284.9°) を +z 軸へ直交回転投影する。
+ * JGD2011 / WGS84 緯度経度 (lat, lon) を単一右手法線ローカル3D座標 (x, z) に変換する。
+ * `openData/geoCoords.ts` の分岐ゼロ線形投影 (+X=東, -Z=北) へ委譲し、境界ワープを完全に排除する。
  */
 export function wgs84ToLocal(lat: number, lon: number): LocalCoordinate {
-  const isShibuyaZone = lon < 139.725;
-  if (isShibuyaZone) {
-    const eastM = (lon - SHIBUYA_ORIGIN_LON) * METERS_PER_DEG_LON;
-    const northM = (lat - SHIBUYA_ORIGIN_LAT) * METERS_PER_DEG_LAT;
-    const x = SHIBUYA_ANCHOR_X + eastM;
-    const z = SHIBUYA_ANCHOR_Z - northM;
-    return {
-      x: Number(x.toFixed(2)),
-      z: Number(z.toFixed(2)),
-    };
-  }
-
-  const origin = activeOpenData.metadata.origin;
-  const eastM = (lon - origin.lon) * METERS_PER_DEG_LON;
-  const northM = (lat - origin.lat) * METERS_PER_DEG_LAT;
-
-  const z = eastM * COS_THETA + northM * SIN_THETA;
-  const x = eastM * SIN_THETA - northM * COS_THETA;
-
-  return {
-    x: Number(x.toFixed(2)),
-    z: Number(z.toFixed(2)),
-  };
+  return unifiedWgs84ToLocal(lat, lon);
 }
 
 /**
- * 東京駅丸の内 / 渋谷ストリームローカル3D座標 (x, z) を JGD2011 / WGS84 緯度経度 (lat, lon) に逆変換する。
- * How: 直交回転行列の転置（逆変換）により東西・南北メートル変位を復元し、緯度経度へ換算する。
- * 渋谷ゾーン (x < -345) では渋谷ストリーム (35.65722°N, 139.70319°E, local: -750, 527.6) をアンカーとし +X=東, -Z=北 で変換する。
+ * 単一右手法線ローカル3D座標 (x, z) を JGD2011 / WGS84 緯度経度 (lat, lon) に逆変換する。
+ * `openData/geoCoords.ts` へ委譲（`wgs84ToLocal` の厳密な逆関数）。
  */
 export function localToWgs84(x: number, z: number): Wgs84Coordinate {
-  // Why x < -345:
-  // 宮益坂上〜表参道〜青山通り〜外苑東通り (-380) 付近を走行中に丸の内側座標系へ不連続ジャンプしないよう境界を維持しつつ、
-  // openData.test.ts の大手町タワー判定 (-335, 110) は千代田区領域として維持する。
-  const isShibuyaZone = x < -345;
-  if (isShibuyaZone) {
-    const eastM = x - SHIBUYA_ANCHOR_X;
-    const northM = SHIBUYA_ANCHOR_Z - z;
-    const lon = SHIBUYA_ORIGIN_LON + eastM / METERS_PER_DEG_LON;
-    const lat = SHIBUYA_ORIGIN_LAT + northM / METERS_PER_DEG_LAT;
-    return {
-      lat: Number(lat.toFixed(7)),
-      lon: Number(lon.toFixed(7)),
-    };
-  }
-
-  const origin = activeOpenData.metadata.origin;
-  const eastM = z * COS_THETA + x * SIN_THETA;
-  const northM = z * SIN_THETA - x * COS_THETA;
-
-  const lon = origin.lon + eastM / METERS_PER_DEG_LON;
-  const lat = origin.lat + northM / METERS_PER_DEG_LAT;
-
-  return {
-    lat: Number(lat.toFixed(7)),
-    lon: Number(lon.toFixed(7)),
-  };
+  return unifiedLocalToWgs84(x, z);
 }
 
 function getSmoothedShibuyaElevationGrid(dem: ShibuyaDemGrid): number[][] {

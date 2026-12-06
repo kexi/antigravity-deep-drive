@@ -1,5 +1,6 @@
 ---
 title: "/boost オプションによる 3D シーン・ポストプロセスシェーダー一括事前プリビルド設計"
+status: active
 tags:
   - graphics
   - architecture
@@ -34,7 +35,7 @@ Three.js (`WebGLRenderer`) は既定で「視錐台（フラスタム）内に�
 - **URL パス**: `/boost`, `/boost/`, `/antigravity-deep-drive/boost`（GitHub Pages サブパス配信対応）
 - **URL クエリ**: `?boost=1`, `?boost=true`, `?boost=on`, `?boost`（値なしキーのみも有効）。一方で `/boost?boost=0` や `?boost=false` のように明示的無効化クエリが指定された場合はクエリを優先して `false` とする。
 - **URL ハッシュ**: `#boost`, `#/boost`
-- **静的ホスティング対応**: [`apps/web/scripts/minify.ts`](../apps/web/scripts/minify.ts) にてビルド時に `dist/index.html` を `dist/boost/index.html` および `dist/404.html` へ複製し、`vite preview` や GitHub Pages で `/boost` へ直接アクセスしても 404 にならず SPA が起動するようにした。
+- **静的ホスティング対応**: Vite ビルドの静的フォールバック設定にてビルド時に `dist/index.html` を `dist/boost/index.html` および `dist/404.html` へ複製し、`vite preview` や GitHub Pages で `/boost` へ直接アクセスしても 404 にならず SPA が起動するようにした（旧 `minify.ts` は廃止・Vite ビルドへ統合済み）。
 
 ### 2.2 非同期 GLB アセット待機と全シェーダー・ライトバリアント一括プリビルド (`prebuildSceneShaders`)
 

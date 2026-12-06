@@ -18,6 +18,10 @@ export interface EngineTelemetryInput {
   shiftTransient?: number;
   /** シフトアップ(1) / シフトダウン(-1) / 非変速(0) */
   shiftDirection?: -1 | 0 | 1;
+  /** 降雨強度 [0.0 .. 1.0]（雨音・ウェットタイヤロードノイズ算出用） */
+  rainIntensity?: number;
+  /** ワイパー作動中フラグ（フロントガラス払拭音変調用） */
+  wiperActive?: boolean;
 }
 
 export interface EngineAcousticParams {
@@ -417,6 +421,18 @@ export class EngineAudioSystem {
   private intakeBandpassFilter: WebAudioBiquadFilterNodeLike | null = null;
   private intakeGain: WebAudioGainNodeLike | null = null;
 
+  // 環境・走行音響レイヤー（タイヤロードノイズ・風切り音・雨音/ワイパー音）
+  private sharedNoiseBuffer: WebAudioBufferLike | null = null;
+  private tireLowpassFilter: WebAudioBiquadFilterNodeLike | null = null;
+  private tireGain: WebAudioGainNodeLike | null = null;
+
+  private windBandpassFilter: WebAudioBiquadFilterNodeLike | null = null;
+  private windGain: WebAudioGainNodeLike | null = null;
+
+  private rainBandpassFilter: WebAudioBiquadFilterNodeLike | null = null;
+  private rainGain: WebAudioGainNodeLike | null = null;
+  private wiperSweepPhase = 0;
+
   constructor(config?: EngineAudioConfig, contextFactory?: () => WebAudioContextLike | null) {
     const initialSearch =
       typeof window !== "undefined" && window.location ? window.location.search : "";
@@ -476,18 +492,16 @@ export class EngineAudioSystem {
 
     const didChange = wasMuted !== this.muted;
     if (didChange) {
-      logger.withTrace("audio", "engine_audio.mute_trace", () => {
-        logger.info(
-          "audio",
-          "engine_audio.mute_changed",
-          this.muted ? "Engine audio muted" : "Engine audio unmuted",
-          {
-            muted: this.muted,
-            volume: this.volume,
-            unlocked: this.unlocked,
-          },
-        );
-      });
+      logger.info(
+        "audio",
+        "engine_audio.mute_changed",
+        this.muted ? "Engine audio muted" : "Engine audio unmuted",
+        {
+          muted: this.muted,
+          volume: this.volume,
+          unlocked: this.unlocked,
+        },
+      );
     }
 
     return this.muted;
@@ -515,17 +529,15 @@ export class EngineAudioSystem {
     }
     this.applyMasterGain();
 
-    logger.withTrace("audio", "engine_audio.volume_trace", () => {
-      logger.info(
-        "audio",
-        "engine_audio.volume_changed",
-        `Engine audio volume set to ${Math.round(this.volume * 100)}%`,
-        {
-          volume: this.volume,
-          muted: this.muted,
-        },
-      );
-    });
+    logger.info(
+      "audio",
+      "engine_audio.volume_changed",
+      `Engine audio volume set to ${Math.round(this.volume * 100)}%`,
+      {
+        volume: this.volume,
+        muted: this.muted,
+      },
+    );
     return this.volume;
   }
 
@@ -690,6 +702,64 @@ export class EngineAudioSystem {
   }
 
   /**
+   * 車両衝突時の衝撃音（低域ボディ衝撃サンプ＋金属・バンパー広帯域ノイズバースト）を合成する。
+   * @param intensity 衝突強度 [0.0 .. 1.0]
+   */
+  public triggerCollisionSound(intensity: number): boolean {
+    const isMutedOrZero = this.muted || this.volume <= 0;
+    if (isMutedOrZero) {
+      return false;
+    }
+
+    const safeIntensity = clamp(intensity, 0.05, 1.0);
+    const hasGraph = this.ensureAudioGraph();
+    if (!hasGraph || !this.audioContext) {
+      return false;
+    }
+
+    try {
+      const now = this.audioContext.currentTime;
+      const thumpOsc = this.audioContext.createOscillator();
+      const thumpGain = this.audioContext.createGain();
+      thumpOsc.type = "triangle";
+      thumpOsc.frequency.setValueAtTime(115 + safeIntensity * 65, now);
+      thumpOsc.frequency.setTargetAtTime(34, now + 0.015, 0.055);
+
+      const peakThumpGain = (0.18 + safeIntensity * 0.34) * this.volume;
+      thumpGain.gain.setValueAtTime(peakThumpGain, now);
+      thumpGain.gain.setTargetAtTime(0.0001, now + 0.03, 0.08);
+      thumpOsc.connect(thumpGain);
+      thumpGain.connect(this.audioContext.destination);
+      thumpOsc.start(now);
+      thumpOsc.stop(now + 0.32);
+
+      if (this.sharedNoiseBuffer) {
+        const impactNoise = this.audioContext.createBufferSource();
+        const impactFilter = this.audioContext.createBiquadFilter();
+        const impactGain = this.audioContext.createGain();
+        impactNoise.buffer = this.sharedNoiseBuffer;
+        impactNoise.loop = false;
+        impactFilter.type = "bandpass";
+        impactFilter.frequency.setValueAtTime(420 + safeIntensity * 750, now);
+        impactFilter.Q.setValueAtTime(0.9, now);
+
+        impactGain.gain.setValueAtTime((0.12 + safeIntensity * 0.24) * this.volume, now);
+        impactGain.gain.setTargetAtTime(0.0001, now + 0.02, 0.06);
+
+        impactNoise.connect(impactFilter);
+        impactFilter.connect(impactGain);
+        impactGain.connect(this.audioContext.destination);
+        impactNoise.start(now);
+        impactNoise.stop(now + 0.25);
+      }
+
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * 毎フレームの車両物理状態からエンジン音響パラメータを計算し、Web Audio ノードを更新する
    */
   public update(dt: number, telemetry: EngineTelemetryInput): EngineAcousticParams {
@@ -797,6 +867,47 @@ export class EngineAudioSystem {
     );
     this.cabinBassFilter?.gain.setTargetAtTime(params.cabinBassBoostDb, now, timeConstant);
 
+    // 走行環境音（タイヤロードノイズ・高速風切り音・雨音/ワイパー払拭音）のリアルタイム変調
+    const absSpeedKmh = clamp(Math.abs(telemetry.speedKmh), 0, 240);
+    const speedRatio = clamp(absSpeedKmh / 140, 0, 1);
+    const rainIntensity = clamp(telemetry.rainIntensity ?? 0, 0, 1);
+    const cabinAttenuation = telemetry.cameraMode === "cockpit" ? 0.58 : 1.0;
+
+    const tireCutoffHz = lerp(180, 1250, speedRatio) + rainIntensity * 320;
+    const tireGainVal =
+      absSpeedKmh > 1.5
+        ? clamp(
+            (0.015 + Math.pow(speedRatio, 1.15) * 0.14 + rainIntensity * speedRatio * 0.07) *
+              cabinAttenuation,
+            0,
+            0.25,
+          )
+        : 0;
+    this.tireLowpassFilter?.frequency.setTargetAtTime(tireCutoffHz, now, timeConstant);
+    this.tireGain?.gain.setTargetAtTime(tireGainVal, now, timeConstant);
+
+    const windRatio = clamp((absSpeedKmh - 35) / 145, 0, 1);
+    const windCutoffHz = lerp(420, 1950, windRatio);
+    const windGainVal = clamp(Math.pow(windRatio, 1.5) * 0.14 * cabinAttenuation, 0, 0.18);
+    this.windBandpassFilter?.frequency.setTargetAtTime(windCutoffHz, now, timeConstant);
+    this.windGain?.gain.setTargetAtTime(windGainVal, now, timeConstant);
+
+    let wiperModGain = 0;
+    if (telemetry.wiperActive) {
+      this.wiperSweepPhase = (this.wiperSweepPhase + safeDt * 1.45 * Math.PI * 2) % (Math.PI * 2);
+      wiperModGain = 0.028 * Math.pow(Math.abs(Math.sin(this.wiperSweepPhase)), 1.5);
+    } else {
+      this.wiperSweepPhase = 0;
+    }
+    const rainCutoffHz = lerp(950, 2400, rainIntensity);
+    const rainGainVal = clamp(
+      (rainIntensity * 0.11 + wiperModGain) * (telemetry.cameraMode === "cockpit" ? 0.72 : 1.0),
+      0,
+      0.18,
+    );
+    this.rainBandpassFilter?.frequency.setTargetAtTime(rainCutoffHz, now, timeConstant);
+    this.rainGain?.gain.setTargetAtTime(rainGainVal, now, timeConstant);
+
     const effectiveMaster = this.muted ? 0 : params.masterEngineGain * this.volume;
     this.masterGainNode?.gain.setTargetAtTime(effectiveMaster, now, timeConstant);
 
@@ -821,6 +932,7 @@ export class EngineAudioSystem {
     this.initialized = false;
     this.unlocked = false;
     this.audioContext = null;
+    this.sharedNoiseBuffer = null;
   }
 
   private applyMasterGain(): void {
@@ -988,6 +1100,38 @@ export class EngineAudioSystem {
     this.intakeBandpassFilter.connect(this.intakeGain);
     this.intakeGain.connect(this.cabinBassFilter);
     this.intakeNoiseSource.start(now);
+    this.sharedNoiseBuffer = noiseBuffer;
+
+    // 5. タイヤロードノイズ・風切り音・雨音/ワイパー払拭音レイヤー（単一ピンクノイズ音源を各フィルタへ分岐共有しCPU負荷を削減）
+    this.tireLowpassFilter = ctx.createBiquadFilter();
+    this.tireLowpassFilter.type = "lowpass";
+    this.tireLowpassFilter.frequency.setValueAtTime(240, now);
+    this.tireLowpassFilter.Q.setValueAtTime(0.8, now);
+    this.tireGain = ctx.createGain();
+    this.tireGain.gain.setValueAtTime(0, now);
+    this.intakeNoiseSource.connect(this.tireLowpassFilter);
+    this.tireLowpassFilter.connect(this.tireGain);
+    this.tireGain.connect(this.cabinLowpassFilter);
+
+    this.windBandpassFilter = ctx.createBiquadFilter();
+    this.windBandpassFilter.type = "bandpass";
+    this.windBandpassFilter.frequency.setValueAtTime(650, now);
+    this.windBandpassFilter.Q.setValueAtTime(1.1, now);
+    this.windGain = ctx.createGain();
+    this.windGain.gain.setValueAtTime(0, now);
+    this.intakeNoiseSource.connect(this.windBandpassFilter);
+    this.windBandpassFilter.connect(this.windGain);
+    this.windGain.connect(this.cabinLowpassFilter);
+
+    this.rainBandpassFilter = ctx.createBiquadFilter();
+    this.rainBandpassFilter.type = "bandpass";
+    this.rainBandpassFilter.frequency.setValueAtTime(1400, now);
+    this.rainBandpassFilter.Q.setValueAtTime(0.9, now);
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.setValueAtTime(0, now);
+    this.intakeNoiseSource.connect(this.rainBandpassFilter);
+    this.rainBandpassFilter.connect(this.rainGain);
+    this.rainGain.connect(this.cabinLowpassFilter);
 
     this.initialized = true;
     return true;

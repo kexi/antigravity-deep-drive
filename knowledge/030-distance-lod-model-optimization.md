@@ -1,5 +1,8 @@
 ---
 title: 遠方3Dモデルの距離ベース多段階LOD（Level of Detail）軽量化アーキテクチャ
+status: superseded
+superseded_by:
+  - 066-shibuya-plateau-3d-architectural-modeling-and-3tier-lod.md
 tags:
   - architecture
   - graphics

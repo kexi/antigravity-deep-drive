@@ -1,5 +1,6 @@
 ---
 title: 渋谷PLATEAU建築の3D-to-LODテクスチャベイク基盤・整数スパンUV同期・夜間窓専用発光収束
+status: active
 tags:
   - graphics
   - open-data

@@ -1,5 +1,6 @@
 ---
 title: 物理オクルージョン連動 光学シネマティック・レンズフレア（Lens Flare）ポストプロセス
+status: active
 tags:
   - graphics
 trust_signals:

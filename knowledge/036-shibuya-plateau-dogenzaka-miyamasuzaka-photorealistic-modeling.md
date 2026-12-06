@@ -1,5 +1,9 @@
 ---
 title: Project PLATEAU 渋谷区実在都市データ統合とスクランブル交差点・道玄坂・宮益坂の実写フォトリアルモデリング
+status: superseded
+superseded_by:
+  - 065-shibuya-plateau-20-tile-full-density-and-lod-sync.md
+  - 066-shibuya-plateau-3d-architectural-modeling-and-3tier-lod.md
 tags:
   - architecture
   - graphics

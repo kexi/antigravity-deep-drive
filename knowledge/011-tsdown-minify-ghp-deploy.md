@@ -1,5 +1,8 @@
 ---
 title: tsdown によるバンドル Minification 最適化と GitHub Pages デプロイパイプライン
+status: superseded
+superseded_by:
+  - 009-github-pages-deploy.md
 tags:
   - ci-cd
   - architecture

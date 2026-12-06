@@ -1,10 +1,13 @@
 ---
 title: 東京都 Project PLATEAU (千代田区 13101) & 国土地理院 (GSI DEM5A / 道路中心線) オープンデータ統合
+status: active
 tags:
   - open-data
   - roads
   - architecture
 trust_signals:
+  author: - "just fetch-open-data による PLATEAU b3dm バイナリ & 国土地理院タイル (15/29105/12903, 16/58211/25806) 取得・変換検証"
+  verified_date: "2026-11-01"
   verified_by:
     - "just fetch-open-data による PLATEAU b3dm バイナリ & 国土地理院タイル (15/29105/12903, 16/58211/25806) 取得・変換検証"
     - "pnpm --filter web test (openData.test.ts 含む全12テストスイート 51テスト PASS)"

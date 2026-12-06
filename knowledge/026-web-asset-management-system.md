@@ -1,5 +1,6 @@
 ---
 title: Web アセット管理システム (AssetManagerUI) と /boost シェーダー事前プリビルド連携アーキテクチャ
+status: active
 tags:
   - architecture
   - ui
@@ -59,7 +60,7 @@ Antigravity Deep Drive では `apps/web/public/config/assets.yml`（およびフ
   - ヘッダーの「⚡ `/boost` シェーダープレビルド」ボタンから `prebuildSceneShaders()` を直接トリガーし、コンパイル済みマテリアル数・オブジェクト数・所要ミリ秒をサマリーバーとステータスバナーに即座に表示する。
 - **URL ルーティング連携 & 静的ホスティング対応**:
   - `/assets`、`/boost/assets`、`/asset-manager`、`?assets=1`、`?assetManager=1`、`#assets` でアクセスした際、起動と同時にアセット管理ダイアログを自動オープンする (`parseAssetManagerOption`)。
-  - `apps/web/scripts/minify.ts` にて `dist/boost/index.html` に加え `dist/assets/index.html`、`dist/boost/assets/index.html`、`dist/asset-manager/index.html` を出力し、静的ホスティング環境でも直接 URL アクセスが 404 にならないようにした。
+  - Vite ビルド時の SPA フォールバック出力にて `dist/boost/index.html` に加え `dist/asset-manager/index.html`、`dist/boost/assets/index.html` 等を出力し、静的ホスティング環境でも直接 URL アクセスが 404 にならないようにした（旧 `minify.ts` は廃止・統合済み）。
   - キーボードショートカット `<kbd>Y</kbd>`、タイトル画面ボタン、HUD コントロールパネル、モバイルクイックバーの 4 箇所からいつでも開閉できる。
 
 ---

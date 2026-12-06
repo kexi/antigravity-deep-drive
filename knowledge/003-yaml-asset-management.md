@@ -1,5 +1,6 @@
 ---
 title: YAMLアセット管理システムとZodバリデーションアーキテクチャ
+status: active
 tags:
   - architecture
 trust_signals:

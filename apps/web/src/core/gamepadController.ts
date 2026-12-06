@@ -404,9 +404,8 @@ export class GamepadController {
         this.updateConnectionStatus(null);
       }
       this.previousButtons = createEmptyButtonEdgeMap();
-      const currentStatus = this.getStatus();
       this.lastSnapshot = {
-        status: currentStatus,
+        status: this.status,
         connected: false,
         isSwitchProCon1: false,
         throttle: 0,
@@ -419,7 +418,7 @@ export class GamepadController {
         rightStickX: 0,
         rightStickY: 0,
       };
-      return this.getLastSnapshot();
+      return this.lastSnapshot;
     }
 
     const isDifferentPad =
@@ -432,16 +431,15 @@ export class GamepadController {
 
     const isBlocked = (this.isInputBlocked?.() ?? false) || (this.isModalOpen?.() ?? false);
     const currentEdges = this.readButtonEdgeState(activePad);
-    const currentStatus = this.getStatus();
 
     if (isBlocked) {
       // Why not モーダル表示中に previousButtons を放置しないか:
       // モーダル表示中にボタンを押しっぱなしにしてモーダルを閉じた瞬間、前フレームとの差分で意図しない単発ショートカットが暴発するのを防ぐため
       this.previousButtons = currentEdges;
       this.lastSnapshot = {
-        status: currentStatus,
+        status: this.status,
         connected: true,
-        isSwitchProCon1: currentStatus.isSwitchProCon1,
+        isSwitchProCon1: this.status.isSwitchProCon1,
         throttle: 0,
         brake: 0,
         steer: 0,
@@ -452,7 +450,7 @@ export class GamepadController {
         rightStickX: 0,
         rightStickY: 0,
       };
-      return this.getLastSnapshot();
+      return this.lastSnapshot;
     }
 
     this.dispatchRisingEdgeActions(currentEdges);
@@ -494,9 +492,9 @@ export class GamepadController {
     );
 
     this.lastSnapshot = {
-      status: currentStatus,
+      status: this.status,
       connected: true,
-      isSwitchProCon1: currentStatus.isSwitchProCon1,
+      isSwitchProCon1: this.status.isSwitchProCon1,
       throttle,
       brake,
       steer,
@@ -513,7 +511,20 @@ export class GamepadController {
       rightStickY,
     };
 
-    return this.getLastSnapshot();
+    return this.lastSnapshot;
+  }
+
+  /**
+   * 登録した `gamepadconnected` / `gamepaddisconnected` リスナーを解除しリソースを解放する。
+   */
+  public dispose(): void {
+    const hasWindow = typeof window !== "undefined";
+    if (hasWindow) {
+      window.removeEventListener("gamepadconnected", this.boundHandleConnect);
+      window.removeEventListener("gamepaddisconnected", this.boundHandleDisconnect);
+    }
+    this.resetEdgeState();
+    this.callbacks = {};
   }
 
   /**

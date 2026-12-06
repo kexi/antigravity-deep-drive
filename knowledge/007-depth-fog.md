@@ -1,5 +1,6 @@
 ---
 title: 物理ベース高度減衰・大気散乱 深度フォグ（Depth Fog）ポストプロセス
+status: active
 tags:
   - graphics
 trust_signals:

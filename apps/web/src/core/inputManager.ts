@@ -8,6 +8,31 @@ import {
 
 export type VirtualControlKey = "throttle" | "brake" | "handbrake" | "steerLeft" | "steerRight";
 
+export interface InputEventMap {
+  cameraToggle: () => void;
+  areaToggle: () => void;
+  timeToggle: () => void;
+  roadSurfaceToggle: () => void;
+  wiperToggle: () => void;
+  soundToggle: () => void;
+  soundVolumeStep: (delta: number) => void;
+  blurToggle: () => void;
+  graphicsQualityToggle: () => void;
+  localeToggle: () => void;
+  resetVehicle: () => void;
+  signCreatorToggle: () => void;
+  assetManagerToggle: () => void;
+  hudVisibilityToggle: () => void;
+  turnSignalToggle: (target: "left" | "right" | "hazard") => void;
+  gazePreset: (preset: GazePreset) => void;
+  gazeDragDelta: (deltaYawRad: number, deltaPitchRad: number) => void;
+  touchDetected: () => void;
+  userInteraction: () => void;
+  gamepadStatusChange: (status: GamepadConnectionStatus) => void;
+}
+
+export type InputEventName = keyof InputEventMap;
+
 export interface VirtualControlElements {
   throttleBtn?: HTMLElement | null;
   brakeBtn?: HTMLElement | null;
@@ -63,6 +88,8 @@ export class InputManager {
   private boundSteerPad: HTMLElement | null = null;
   private boundSteerThumb: HTMLElement | null = null;
   private onSteerVisualChange?: (steer: number) => void;
+  private readonly cleanupCallbacks: Array<() => void> = [];
+  private readonly eventListeners = new Map<InputEventName, Set<(...args: never[]) => void>>();
 
   public onCameraToggle?: () => void;
   public onAreaToggle?: () => void;
@@ -99,57 +126,63 @@ export class InputManager {
       },
       {
         onCameraToggle: () => {
-          this.onUserInteraction?.();
-          this.onCameraToggle?.();
+          this.emitEvent("userInteraction");
+          this.emitEvent("cameraToggle");
         },
         onAreaToggle: () => {
-          this.onUserInteraction?.();
-          this.onAreaToggle?.();
+          this.emitEvent("userInteraction");
+          this.emitEvent("areaToggle");
         },
         onTimeToggle: () => {
-          this.onUserInteraction?.();
-          this.onTimeToggle?.();
+          this.emitEvent("userInteraction");
+          this.emitEvent("timeToggle");
         },
         onRoadSurfaceToggle: () => {
-          this.onUserInteraction?.();
-          this.onRoadSurfaceToggle?.();
+          this.emitEvent("userInteraction");
+          this.emitEvent("roadSurfaceToggle");
         },
         onWiperToggle: () => {
-          this.onUserInteraction?.();
-          this.onWiperToggle?.();
+          this.emitEvent("userInteraction");
+          this.emitEvent("wiperToggle");
         },
         onGraphicsQualityToggle: () => {
-          this.onUserInteraction?.();
-          this.onGraphicsQualityToggle?.();
+          this.emitEvent("userInteraction");
+          this.emitEvent("graphicsQualityToggle");
         },
         onResetVehicle: () => {
-          this.onUserInteraction?.();
-          this.onResetVehicle?.();
+          this.emitEvent("userInteraction");
+          this.emitEvent("resetVehicle");
         },
         onSignCreatorToggle: () => {
-          this.onUserInteraction?.();
-          this.onSignCreatorToggle?.();
+          this.emitEvent("userInteraction");
+          this.emitEvent("signCreatorToggle");
         },
         onGazePreset: (preset) => {
-          this.onUserInteraction?.();
-          this.onGazePreset?.(preset);
+          this.emitEvent("userInteraction");
+          this.emitEvent("gazePreset", preset);
         },
-        onStatusChange: (status) => this.onGamepadStatusChange?.(status),
+        onStatusChange: (status) => this.emitEvent("gamepadStatusChange", status),
       },
     );
 
     const hasWindow = typeof window !== "undefined";
     if (hasWindow) {
-      window.addEventListener("keydown", (e) => this.handleKeyDown(e));
-      window.addEventListener("keyup", (e) => this.handleKeyUp(e));
-      window.addEventListener("blur", () => this.clearAllInputs());
-      window.addEventListener("resize", () => this.invalidateSteerPadRectCache());
-      window.addEventListener("orientationchange", () => this.invalidateSteerPadRectCache());
-      window.visualViewport?.addEventListener("resize", () => this.invalidateSteerPadRectCache());
+      this.addManagedListener(window, "keydown", (e) => this.handleKeyDown(e as KeyboardEvent));
+      this.addManagedListener(window, "keyup", (e) => this.handleKeyUp(e as KeyboardEvent));
+      this.addManagedListener(window, "blur", () => this.clearAllInputs());
+      this.addManagedListener(window, "resize", () => this.invalidateSteerPadRectCache());
+      this.addManagedListener(window, "orientationchange", () =>
+        this.invalidateSteerPadRectCache(),
+      );
+      if (window.visualViewport) {
+        this.addManagedListener(window.visualViewport, "resize", () =>
+          this.invalidateSteerPadRectCache(),
+        );
+      }
     }
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      document.addEventListener("visibilitychange", () => {
+      this.addManagedListener(document, "visibilitychange", () => {
         const isHidden = document.hidden;
         if (isHidden) {
           this.clearAllInputs();
@@ -163,6 +196,87 @@ export class InputManager {
   }
 
   /**
+   * 複数購読可能な型付き入力イベントリスナーを登録する（解除関数を返す）。
+   */
+  public on<K extends InputEventName>(event: K, handler: InputEventMap[K]): () => void {
+    let set = this.eventListeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.eventListeners.set(event, set);
+    }
+    const stored = handler as unknown as (...args: never[]) => void;
+    set.add(stored);
+    return () => {
+      set?.delete(stored);
+    };
+  }
+
+  private emitEvent<K extends InputEventName>(
+    event: K,
+    ...args: Parameters<InputEventMap[K]>
+  ): void {
+    const legacyPropMap: Record<InputEventName, unknown> = {
+      cameraToggle: this.onCameraToggle,
+      areaToggle: this.onAreaToggle,
+      timeToggle: this.onTimeToggle,
+      roadSurfaceToggle: this.onRoadSurfaceToggle,
+      wiperToggle: this.onWiperToggle,
+      soundToggle: this.onSoundToggle,
+      soundVolumeStep: this.onSoundVolumeStep,
+      blurToggle: this.onBlurToggle,
+      graphicsQualityToggle: this.onGraphicsQualityToggle,
+      localeToggle: this.onLocaleToggle,
+      resetVehicle: this.onResetVehicle,
+      signCreatorToggle: this.onSignCreatorToggle,
+      assetManagerToggle: this.onAssetManagerToggle,
+      hudVisibilityToggle: this.onHudVisibilityToggle,
+      turnSignalToggle: this.onTurnSignalToggle,
+      gazePreset: this.onGazePreset,
+      gazeDragDelta: this.onGazeDragDelta,
+      touchDetected: this.onTouchDetected,
+      userInteraction: this.onUserInteraction,
+      gamepadStatusChange: this.onGamepadStatusChange,
+    };
+    const legacyHandler = legacyPropMap[event] as ((...a: unknown[]) => void) | undefined;
+    legacyHandler?.(...args);
+
+    const listeners = this.eventListeners.get(event);
+    if (listeners) {
+      for (const listener of listeners) {
+        (listener as unknown as (...a: unknown[]) => void)(...args);
+      }
+    }
+  }
+
+  private addManagedListener(
+    target: EventTarget,
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ): void {
+    target.addEventListener(type, listener);
+    this.cleanupCallbacks.push(() => {
+      target.removeEventListener(type, listener);
+    });
+  }
+
+  /**
+   * 登録したすべての DOM / window / document イベントリスナーおよびゲームパッド監視を解除する。
+   */
+  public dispose(): void {
+    for (const cleanup of this.cleanupCallbacks) {
+      cleanup();
+    }
+    this.cleanupCallbacks.length = 0;
+    this.eventListeners.clear();
+    this.clearAllInputs();
+    this.gamepadController.dispose();
+    this.boundLookElement = null;
+    this.boundControlButtons = [];
+    this.boundSteerPad = null;
+    this.boundSteerThumb = null;
+  }
+
+  /**
    * 3Dキャンバス上のポインタ（マウス移動・タッチスワイプ）による自由視線移動およびダブルクリック／ダブルタップ正面リセットを有効化する
    * - How:
    *   1. マウス（`e.pointerType !== "touch"`）ではボタンを押さなくても `#webgl-canvas` 上でマウスを動かすだけで視線（Yaw / Pitch）が変わるようにする。
@@ -172,7 +286,8 @@ export class InputManager {
     this.boundLookElement = element;
     element.style.cursor = this.isFreeMouseLookPaused ? "default" : "crosshair";
 
-    element.addEventListener("pointerenter", (e: PointerEvent) => {
+    this.addManagedListener(element, "pointerenter", (ev) => {
+      const e = ev as PointerEvent;
       const isMousePointer = e.pointerType !== "touch";
       if (isMousePointer) {
         this.lastPointerX = e.clientX;
@@ -181,7 +296,8 @@ export class InputManager {
       }
     });
 
-    element.addEventListener("pointerleave", (e: PointerEvent) => {
+    this.addManagedListener(element, "pointerleave", (ev) => {
+      const e = ev as PointerEvent;
       const isMousePointer = e.pointerType !== "touch";
       const shouldResetMouseBaseline = isMousePointer && !this.isPointerLooking;
       if (shouldResetMouseBaseline) {
@@ -189,12 +305,13 @@ export class InputManager {
       }
     });
 
-    element.addEventListener("pointerdown", (e: PointerEvent) => {
+    this.addManagedListener(element, "pointerdown", (ev) => {
+      const e = ev as PointerEvent;
       const isTouch = e.pointerType === "touch";
       if (isTouch) {
-        this.onTouchDetected?.();
+        this.emitEvent("touchDetected");
       }
-      this.onUserInteraction?.();
+      this.emitEvent("userInteraction");
 
       const isPrimaryOrSecondaryButton = e.button === 0 || e.button === 2 || isTouch;
       const isDialogBlocking = this.isModalDialogOpen() || this.isTitleScreenOverlayOpen();
@@ -230,7 +347,8 @@ export class InputManager {
       }
     });
 
-    element.addEventListener("pointermove", (e: PointerEvent) => {
+    this.addManagedListener(element, "pointermove", (ev) => {
+      const e = ev as PointerEvent;
       const isTouchPointer = e.pointerType === "touch";
       const isDialogOrTitleBlocking = this.isModalDialogOpen() || this.isTitleScreenOverlayOpen();
       if (isDialogOrTitleBlocking) {
@@ -297,10 +415,11 @@ export class InputManager {
       const sensitivityRadPerPx = isTouchPointer ? 0.0048 : 0.0032;
       const deltaYawRad = -dx * sensitivityRadPerPx;
       const deltaPitchRad = -dy * sensitivityRadPerPx;
-      this.onGazeDragDelta?.(deltaYawRad, deltaPitchRad);
+      this.emitEvent("gazeDragDelta", deltaYawRad, deltaPitchRad);
     });
 
-    const stopPointerLook = (e: PointerEvent) => {
+    const stopPointerLook = (ev: Event) => {
+      const e = ev as PointerEvent;
       const isNotMatchingPointer = !(
         this.activePointerId === null || e.pointerId === this.activePointerId
       );
@@ -338,7 +457,7 @@ export class InputManager {
         const isDoubleTap = hasPreviousTap && elapsedMs >= 0 && elapsedMs <= 320 && tapDistPx <= 36;
         if (isDoubleTap) {
           this.lastTouchTapTimeMs = 0;
-          this.onGazePreset?.("forward");
+          this.emitEvent("gazePreset", "forward");
           return;
         }
         this.lastTouchTapTimeMs = eventTimeMs;
@@ -347,16 +466,16 @@ export class InputManager {
       }
     };
 
-    element.addEventListener("pointerup", stopPointerLook);
-    element.addEventListener("pointercancel", stopPointerLook);
-    element.addEventListener("lostpointercapture", stopPointerLook);
+    this.addManagedListener(element, "pointerup", stopPointerLook);
+    this.addManagedListener(element, "pointercancel", stopPointerLook);
+    this.addManagedListener(element, "lostpointercapture", stopPointerLook);
 
-    element.addEventListener("dblclick", () => {
+    this.addManagedListener(element, "dblclick", () => {
       const isModalOpen = this.isModalDialogOpen();
       if (isModalOpen) {
         return;
       }
-      this.onGazePreset?.("forward");
+      this.emitEvent("gazePreset", "forward");
     });
   }
 
@@ -375,11 +494,12 @@ export class InputManager {
       }
       this.boundControlButtons.push({ el: btn, key });
 
-      const handleDown = (e: PointerEvent) => {
+      const handleDown = (ev: Event) => {
+        const e = ev as PointerEvent;
         e.preventDefault();
         e.stopPropagation();
-        this.onTouchDetected?.();
-        this.onUserInteraction?.();
+        this.emitEvent("touchDetected");
+        this.emitEvent("userInteraction");
         this.setVirtualControlState(key, true, e.pointerId);
         const canCapture = typeof btn.setPointerCapture === "function";
         if (canCapture) {
@@ -391,17 +511,18 @@ export class InputManager {
         }
       };
 
-      const handleUp = (e: PointerEvent) => {
+      const handleUp = (ev: Event) => {
+        const e = ev as PointerEvent;
         e.preventDefault();
         e.stopPropagation();
         this.setVirtualControlState(key, false, e.pointerId);
       };
 
-      btn.addEventListener("pointerdown", handleDown);
-      btn.addEventListener("pointerup", handleUp);
-      btn.addEventListener("pointercancel", handleUp);
-      btn.addEventListener("lostpointercapture", handleUp);
-      btn.addEventListener("contextmenu", (e) => e.preventDefault());
+      this.addManagedListener(btn, "pointerdown", handleDown);
+      this.addManagedListener(btn, "pointerup", handleUp);
+      this.addManagedListener(btn, "pointercancel", handleUp);
+      this.addManagedListener(btn, "lostpointercapture", handleUp);
+      this.addManagedListener(btn, "contextmenu", (e) => e.preventDefault());
     };
 
     bindHoldButton(elements.throttleBtn, "throttle");
@@ -437,11 +558,12 @@ export class InputManager {
       this.setAnalogSteer(effectiveSteer);
     };
 
-    steerPad.addEventListener("pointerdown", (e: PointerEvent) => {
+    this.addManagedListener(steerPad, "pointerdown", (ev) => {
+      const e = ev as PointerEvent;
       e.preventDefault();
       e.stopPropagation();
-      this.onTouchDetected?.();
-      this.onUserInteraction?.();
+      this.emitEvent("touchDetected");
+      this.emitEvent("userInteraction");
       const isAnotherFingerAlreadySteering =
         this.analogSteerPointerId !== null && this.analogSteerPointerId !== e.pointerId;
       if (isAnotherFingerAlreadySteering) {
@@ -461,7 +583,8 @@ export class InputManager {
       }
     });
 
-    steerPad.addEventListener("pointermove", (e: PointerEvent) => {
+    this.addManagedListener(steerPad, "pointermove", (ev) => {
+      const e = ev as PointerEvent;
       const isNotActiveSteerPointer = !(
         this.analogSteerPointerId !== null && e.pointerId === this.analogSteerPointerId
       );
@@ -473,7 +596,8 @@ export class InputManager {
       updateSteerFromPointer(e.clientX);
     });
 
-    const stopAnalogSteer = (e: PointerEvent) => {
+    const stopAnalogSteer = (ev: Event) => {
+      const e = ev as PointerEvent;
       const isNotMatchingSteerPointer = !(
         this.analogSteerPointerId === null || e.pointerId === this.analogSteerPointerId
       );
@@ -486,10 +610,10 @@ export class InputManager {
       this.setAnalogSteer(0);
     };
 
-    steerPad.addEventListener("pointerup", stopAnalogSteer);
-    steerPad.addEventListener("pointercancel", stopAnalogSteer);
-    steerPad.addEventListener("lostpointercapture", stopAnalogSteer);
-    steerPad.addEventListener("contextmenu", (e) => e.preventDefault());
+    this.addManagedListener(steerPad, "pointerup", stopAnalogSteer);
+    this.addManagedListener(steerPad, "pointercancel", stopAnalogSteer);
+    this.addManagedListener(steerPad, "lostpointercapture", stopAnalogSteer);
+    this.addManagedListener(steerPad, "contextmenu", (e) => e.preventDefault());
   }
 
   /**
@@ -556,7 +680,7 @@ export class InputManager {
       snapshot.handbrake ||
       Math.abs(snapshot.steer) > 0.01;
     if (hasActiveGamepadDrivingInput) {
-      this.onUserInteraction?.();
+      this.emitEvent("userInteraction");
     }
     return snapshot;
   }
@@ -655,18 +779,18 @@ export class InputManager {
       return;
     }
 
-    this.onUserInteraction?.();
+    this.emitEvent("userInteraction");
 
     const key = e.key.toLowerCase();
     const isSignCreatorKey = key === "m";
     if (isSignCreatorKey) {
-      this.onSignCreatorToggle?.();
+      this.emitEvent("signCreatorToggle");
       return;
     }
 
     const isAssetManagerKey = key === "y";
     if (isAssetManagerKey) {
-      this.onAssetManagerToggle?.();
+      this.emitEvent("assetManagerToggle");
       return;
     }
 
@@ -702,7 +826,7 @@ export class InputManager {
       // Tab を HUD 表示/非表示のワンキー切替に割り当てて没入ドライブモードへ即座に遷移できるようにする。
       e.preventDefault();
       if (!e.repeat) {
-        this.onHudVisibilityToggle?.();
+        this.emitEvent("hudVisibilityToggle");
       }
       return;
     }
@@ -715,73 +839,73 @@ export class InputManager {
 
     const isAreaKey = key === "p";
     if (isAreaKey) {
-      this.onAreaToggle?.();
+      this.emitEvent("areaToggle");
       return;
     }
 
     const isCameraKey = key === "c";
     if (isCameraKey) {
-      this.onCameraToggle?.();
+      this.emitEvent("cameraToggle");
       return;
     }
 
     const isTimeKey = key === "t";
     if (isTimeKey) {
-      this.onTimeToggle?.();
+      this.emitEvent("timeToggle");
       return;
     }
 
     const isRoadSurfaceKey = key === "g";
     if (isRoadSurfaceKey) {
-      this.onRoadSurfaceToggle?.();
+      this.emitEvent("roadSurfaceToggle");
       return;
     }
 
     const isWiperKey = key === "x";
     if (isWiperKey) {
-      this.onWiperToggle?.();
+      this.emitEvent("wiperToggle");
       return;
     }
 
     const isSoundKey = key === "h";
     if (isSoundKey) {
-      this.onSoundToggle?.();
+      this.emitEvent("soundToggle");
       return;
     }
 
     const isVolumeDownKey = key === "[";
     if (isVolumeDownKey) {
-      this.onSoundVolumeStep?.(-0.1);
+      this.emitEvent("soundVolumeStep", -0.1);
       return;
     }
 
     const isVolumeUpKey = key === "]";
     if (isVolumeUpKey) {
-      this.onSoundVolumeStep?.(0.1);
+      this.emitEvent("soundVolumeStep", 0.1);
       return;
     }
 
     const isBlurKey = key === "b";
     if (isBlurKey) {
-      this.onBlurToggle?.();
+      this.emitEvent("blurToggle");
       return;
     }
 
     const isGraphicsQualityKey = key === "f";
     if (isGraphicsQualityKey) {
-      this.onGraphicsQualityToggle?.();
+      this.emitEvent("graphicsQualityToggle");
       return;
     }
 
     const isLocaleKey = key === "n";
     if (isLocaleKey) {
-      this.onLocaleToggle?.();
+      this.emitEvent("localeToggle");
       return;
     }
 
     const isResetKey = key === "r";
     if (isResetKey) {
-      this.onResetVehicle?.();
+      this.emitEvent("resetVehicle");
       return;
     }
 
@@ -791,7 +915,7 @@ export class InputManager {
     // Shift 同時押しで左右ドアミラー確認プリセットへもキーボードから素早くアクセスできるようにするため。
     const isGazeForwardKey = key === "v" || key === "0";
     if (isGazeForwardKey) {
-      this.onGazePreset?.("forward");
+      this.emitEvent("gazePreset", "forward");
       return;
     }
 
@@ -799,10 +923,10 @@ export class InputManager {
     if (isLeftTurnOrMirrorKey) {
       const isLeftMirrorGaze = e.shiftKey;
       if (isLeftMirrorGaze) {
-        this.onGazePreset?.("left_mirror");
+        this.emitEvent("gazePreset", "left_mirror");
         return;
       }
-      this.onTurnSignalToggle?.("left");
+      this.emitEvent("turnSignalToggle", "left");
       return;
     }
 
@@ -810,40 +934,40 @@ export class InputManager {
     if (isRightTurnOrMirrorKey) {
       const isRightMirrorGaze = e.shiftKey;
       if (isRightMirrorGaze) {
-        this.onGazePreset?.("right_mirror");
+        this.emitEvent("gazePreset", "right_mirror");
         return;
       }
-      this.onTurnSignalToggle?.("right");
+      this.emitEvent("turnSignalToggle", "right");
       return;
     }
 
     const isHazardKey = key === "z";
     if (isHazardKey) {
-      this.onTurnSignalToggle?.("hazard");
+      this.emitEvent("turnSignalToggle", "hazard");
       return;
     }
 
     const isRearviewMirrorKey = key === "i";
     if (isRearviewMirrorKey) {
-      this.onGazePreset?.("rearview_mirror");
+      this.emitEvent("gazePreset", "rearview_mirror");
       return;
     }
 
     const isDashboardGazeKey = key === "k";
     if (isDashboardGazeKey) {
-      this.onGazePreset?.("dashboard");
+      this.emitEvent("gazePreset", "dashboard");
       return;
     }
 
     const isLeftShoulderKey = key === "u";
     if (isLeftShoulderKey) {
-      this.onGazePreset?.("left_shoulder");
+      this.emitEvent("gazePreset", "left_shoulder");
       return;
     }
 
     const isRightShoulderKey = key === "o";
     if (isRightShoulderKey) {
-      this.onGazePreset?.("right_shoulder");
+      this.emitEvent("gazePreset", "right_shoulder");
     }
   }
 

@@ -322,6 +322,7 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
     this.uFoliageBarkVolumeTex = {
       value: Procedural3DTextureGenerator.getSharedFoliageBark3DTexture(),
     };
+    this.customProgramCacheKey = () => "ginkgo-foliage-shader-v2";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
@@ -361,8 +362,12 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
           vFoliageUv = position.xz * 0.5 + 0.5;
         #endif
 
-        // 地面からの高さ係数と樹冠中心からの半径係数
-        vec4 worldInstancePos = modelMatrix * vec4(position, 1.0);
+        // 地面からの高さ係数と樹冠中心からの半径係数（InstancedMesh 対応）
+        #ifdef USE_INSTANCING
+          vec4 worldInstancePos = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        #else
+          vec4 worldInstancePos = modelMatrix * vec4(position, 1.0);
+        #endif
         float heightFactor = smoothstep(1.8, 8.2, position.y);
         float radialFactor = smoothstep(0.2, 2.2, length(position.xz));
         float treePhase = worldInstancePos.x * 0.17 + worldInstancePos.z * 0.11;
@@ -395,7 +400,11 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
         "#include <worldpos_vertex>",
         /* glsl */ `
         #include <worldpos_vertex>
-        vFoliageWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        #ifdef USE_INSTANCING
+          vFoliageWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+        #else
+          vFoliageWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        #endif
         `,
       );
 
@@ -528,15 +537,14 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
         `,
       );
 
-      // 葉脈に沿った微細バンプ法線摂動を注入し、1枚1枚の扇形葉の平行脈レリーフを浮かび上がらせる
+      // 葉脈に沿った微細バンプ法線摂動を注入（color_fragment で算出済みの venation を dFdx/dFdy で微分し 3D テクスチャ重複フェッチを 3 回削減）
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <normal_fragment_maps>",
         /* glsl */ `
         #include <normal_fragment_maps>
-        float veinCenter = sampleGinkgoVenation(vFoliageUv, vFoliageLocalPos);
-        float veinDu = sampleGinkgoVenation(vFoliageUv + vec2(0.015, 0.0), vFoliageLocalPos) - veinCenter;
-        float veinDv = sampleGinkgoVenation(vFoliageUv + vec2(0.0, 0.015), vFoliageLocalPos) - veinCenter;
-        vec3 leafVeinBump = normalize(vec3(-veinDu * 1.6, 1.0, -veinDv * 1.6));
+        float veinDu = dFdx(venation);
+        float veinDv = dFdy(venation);
+        vec3 leafVeinBump = normalize(vec3(-veinDu * 2.2, 1.0, -veinDv * 2.2));
         vec3 viewLeafBump = normalize(mat3(viewMatrix) * leafVeinBump);
         normal = normalize(mix(normal, viewLeafBump, 0.18));
         `,
@@ -621,6 +629,7 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
     this.uFoliageBarkVolumeTex = {
       value: Procedural3DTextureGenerator.getSharedFoliageBark3DTexture(),
     };
+    this.customProgramCacheKey = () => "ginkgo-bark-shader-v2";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
@@ -651,7 +660,11 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
         /* glsl */ `
         #include <begin_vertex>
         vBarkLocalPos = position;
-        vec4 barkWorldInst = modelMatrix * vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          vec4 barkWorldInst = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        #else
+          vec4 barkWorldInst = modelMatrix * vec4(position, 1.0);
+        #endif
         float heightFactor = smoothstep(1.8, 8.2, position.y);
         float treePhase = barkWorldInst.x * 0.17 + barkWorldInst.z * 0.11;
         float windT = uTime * uWindSpeed;
@@ -669,7 +682,11 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
         "#include <worldpos_vertex>",
         /* glsl */ `
         #include <worldpos_vertex>
-        vBarkWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        #ifdef USE_INSTANCING
+          vBarkWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+        #else
+          vBarkWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        #endif
         `,
       );
 
@@ -742,13 +759,13 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
 
       // Why not: normal は #include <normal_fragment_begin> で宣言されるため、
       // normal を摂動する処理は #include <normal_fragment_maps> の直後に配置する
+      // How: color_fragment で算出済みの furrow を再利用し、sampleBarkFurrows の重複 3D テクスチャフェッチを 5 回 → 1 回へ削減
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <metalnessmap_fragment>",
         /* glsl */ `
         #include <metalnessmap_fragment>
         // 雨天時の縦溝水筋によるスペキュラ光沢
-        float furrowGlossSample = sampleBarkFurrows(vBarkLocalPos);
-        float streakGloss = smoothstep(0.45, 0.85, furrowGlossSample) * uRainWetness;
+        float streakGloss = smoothstep(0.45, 0.85, furrow) * uRainWetness;
         roughnessFactor = mix(roughnessFactor, 0.18, streakGloss * 0.82);
         metalnessFactor = mix(metalnessFactor, 0.10, streakGloss * 0.45);
         `,
@@ -758,10 +775,9 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
         "#include <normal_fragment_maps>",
         /* glsl */ `
         #include <normal_fragment_maps>
-        float furrowBump = sampleBarkFurrows(vBarkLocalPos);
-        float furrowDx = sampleBarkFurrows(vBarkLocalPos + vec3(0.02, 0.0, 0.0)) - furrowBump;
-        float furrowDz = sampleBarkFurrows(vBarkLocalPos + vec3(0.0, 0.0, 0.02)) - furrowBump;
-        vec3 barkWorldBump = normalize(vec3(-furrowDx * 2.5, 0.15, -furrowDz * 2.5));
+        float furrowDx = dFdx(furrow);
+        float furrowDz = dFdy(furrow);
+        vec3 barkWorldBump = normalize(vec3(-furrowDx * 3.2, 0.15, -furrowDz * 3.2));
         vec3 viewBump = normalize(mat3(viewMatrix) * barkWorldBump);
         normal = normalize(mix(normal, viewBump, 0.24));
         `,

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { createGltfLoader } from "../assets/gltfLoaderFactory";
 import { assetManager } from "../assets/assetManager";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
 import { JapaneseRoadSigns } from "./roadSigns";
@@ -963,7 +963,7 @@ export class RoadProps {
     const guardrailConfig = assetManager.getModelConfig("guardrail");
     const rawPath = guardrailConfig?.path ?? "/models/guardrail.glb";
     const resolvedUrl = assetManager.resolveAssetUrl(rawPath);
-    const loader = new GLTFLoader();
+    const loader = createGltfLoader();
 
     loader.load(
       resolvedUrl,

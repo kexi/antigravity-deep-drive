@@ -42,6 +42,8 @@ GuardrailRoot (Empty)
 
 import math
 import os
+import sys
+from pathlib import Path
 
 import bpy
 
@@ -51,15 +53,12 @@ import bpy
 import bmesh
 from mathutils import Vector
 
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
 
-def clean_scene() -> None:
-    """既存のシーン内オブジェクト・メッシュ・マテリアルを全消去して初期化する"""
-    for obj in list(bpy.data.objects):
-        bpy.data.objects.remove(obj, do_unlink=True)
-    for mesh in list(bpy.data.meshes):
-        bpy.data.meshes.remove(mesh, do_unlink=True)
-    for mat in list(bpy.data.materials):
-        bpy.data.materials.remove(mat, do_unlink=True)
+from common.export_utils import export_glb  # noqa: E402
+from common.scene_utils import clean_scene, resolve_repo_root  # noqa: E402
 
 
 def create_pbr_material(
@@ -1099,25 +1098,9 @@ def generate_guardrail() -> dict[str, object]:
     # シーンのワールド行列更新
     bpy.context.view_layer.update()
 
-    script_file = globals().get("__file__")
-    repo_root = (
-        os.path.abspath(os.path.join(os.path.dirname(script_file), "../.."))
-        if script_file
-        else "/Users/kei/ghq/github.com/kexi/antigravity-deep-drive"
-    )
-    out_dir = os.path.join(repo_root, "apps/web/public/models")
-    os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, "guardrail.glb")
-
-    bpy.ops.export_scene.gltf(
-        filepath=out_path,
-        export_format="GLB",
-        export_yup=True,
-        export_apply=True,
-        export_texcoords=True,
-        export_normals=True,
-        export_extras=True,
-    )
+    repo_root = resolve_repo_root(globals().get("__file__"))
+    out_path = repo_root / "apps" / "web" / "public" / "models" / "guardrail.glb"
+    export_glb(out_path, draco=True)
 
     summary = {}
     total_verts = 0

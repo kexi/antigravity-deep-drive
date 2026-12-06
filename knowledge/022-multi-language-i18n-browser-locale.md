@@ -1,5 +1,6 @@
 ---
 title: 多言語対応（日本語・英語・中国語）とブラウザ言語自動検出アーキテクチャ
+status: active
 tags:
   - ui
   - architecture

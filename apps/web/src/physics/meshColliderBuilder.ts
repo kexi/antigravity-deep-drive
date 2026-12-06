@@ -75,37 +75,178 @@ export function getShibuyaRoadClearanceCorridors(): ReadonlyArray<RoadClearanceC
   return cachedShibuyaRoadClearanceCorridors;
 }
 
-function computeMinRoadGapXZ(
-  px: number,
-  pz: number,
+interface RoadSegmentEntry {
+  readonly ax: number;
+  readonly az: number;
+  readonly dx: number;
+  readonly dz: number;
+  readonly lenSq: number;
+  readonly halfDriveableWidth: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+interface RoadCorridorSpatialIndex {
+  readonly cellSize: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+  readonly segments: ReadonlyArray<RoadSegmentEntry>;
+  readonly cells: ReadonlyMap<number, ReadonlyArray<number>>;
+}
+
+const SPATIAL_GRID_CELL_SIZE = 24.0;
+const SPATIAL_GRID_PADDING_M = 2.0;
+const VERTEX_WELD_INV_EPS = 1000.0; // 1mm 精度で近接頂点を共有化
+
+const corridorSpatialIndexCache = new WeakMap<
+  ReadonlyArray<RoadClearanceCorridor>,
+  RoadCorridorSpatialIndex
+>();
+
+function encodeGridCellKey(cx: number, cz: number): number {
+  // ±32,768 セル (±786 km) を衝突なく32bit安全整数へパック
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
+
+/**
+ * 道路コリドー線分群を 2D 空間グリッドへ事前登録する。
+ * Why not 三角形ごとに全コリドー全線分を O(C * S) で線形走査しないか:
+ * 57本の曲線道路×40+セグメントに対して 10万+ 三角形を総当たりするとメインスレッドが数百ms〜数秒停止するため。
+ */
+function getOrBuildRoadSpatialIndex(
   corridors: ReadonlyArray<RoadClearanceCorridor>,
-): number {
-  let minGap = Infinity;
+): RoadCorridorSpatialIndex {
+  const cached = corridorSpatialIndexCache.get(corridors);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const segments: RoadSegmentEntry[] = [];
+  const mutableCells = new Map<number, number[]>();
+  let globalMinX = Infinity;
+  let globalMaxX = -Infinity;
+  let globalMinZ = Infinity;
+  let globalMaxZ = -Infinity;
+
   for (let ci = 0; ci < corridors.length; ci += 1) {
     const corr = corridors[ci];
     const pts = corr.points;
-    let minDistSq = Infinity;
+    const inflate = corr.halfDriveableWidth + SPATIAL_GRID_PADDING_M;
+
     for (let i = 0; i < pts.length - 1; i += 1) {
       const a = pts[i];
       const b = pts[i + 1];
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const lenSq = dx * dx + dz * dz;
-      const t =
-        lenSq > 1e-8 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (pz - a.z) * dz) / lenSq)) : 0;
-      const cx = a.x + dx * t;
-      const cz = a.z + dz * t;
-      const dSq = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
-      if (dSq < minDistSq) {
-        minDistSq = dSq;
+      const minX = Math.min(a.x, b.x) - inflate;
+      const maxX = Math.max(a.x, b.x) + inflate;
+      const minZ = Math.min(a.z, b.z) - inflate;
+      const maxZ = Math.max(a.z, b.z) + inflate;
+
+      if (minX < globalMinX) globalMinX = minX;
+      if (maxX > globalMaxX) globalMaxX = maxX;
+      if (minZ < globalMinZ) globalMinZ = minZ;
+      if (maxZ > globalMaxZ) globalMaxZ = maxZ;
+
+      const segIdx = segments.length;
+      segments.push({
+        ax: a.x,
+        az: a.z,
+        dx,
+        dz,
+        lenSq,
+        halfDriveableWidth: corr.halfDriveableWidth,
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+      });
+
+      const cellMinX = Math.floor(minX / SPATIAL_GRID_CELL_SIZE);
+      const cellMaxX = Math.floor(maxX / SPATIAL_GRID_CELL_SIZE);
+      const cellMinZ = Math.floor(minZ / SPATIAL_GRID_CELL_SIZE);
+      const cellMaxZ = Math.floor(maxZ / SPATIAL_GRID_CELL_SIZE);
+
+      for (let gx = cellMinX; gx <= cellMaxX; gx += 1) {
+        for (let gz = cellMinZ; gz <= cellMaxZ; gz += 1) {
+          const key = encodeGridCellKey(gx, gz);
+          let bucket = mutableCells.get(key);
+          if (bucket === undefined) {
+            bucket = [];
+            mutableCells.set(key, bucket);
+          }
+          bucket.push(segIdx);
+        }
       }
     }
-    const gap = Math.sqrt(minDistSq) - corr.halfDriveableWidth;
-    if (gap < minGap) {
-      minGap = gap;
+  }
+
+  const index: RoadCorridorSpatialIndex = {
+    cellSize: SPATIAL_GRID_CELL_SIZE,
+    minX: globalMinX,
+    maxX: globalMaxX,
+    minZ: globalMinZ,
+    maxZ: globalMaxZ,
+    segments,
+    cells: mutableCells,
+  };
+  corridorSpatialIndexCache.set(corridors, index);
+  return index;
+}
+
+function isInsideRoadClearanceXZ(
+  px: number,
+  pz: number,
+  spatialIndex: RoadCorridorSpatialIndex,
+  minRoadGapM: number,
+): boolean {
+  const isOutsideGlobalBounds =
+    px < spatialIndex.minX ||
+    px > spatialIndex.maxX ||
+    pz < spatialIndex.minZ ||
+    pz > spatialIndex.maxZ;
+  if (isOutsideGlobalBounds) {
+    return false;
+  }
+
+  const gx = Math.floor(px / spatialIndex.cellSize);
+  const gz = Math.floor(pz / spatialIndex.cellSize);
+  const bucket = spatialIndex.cells.get(encodeGridCellKey(gx, gz));
+  if (bucket === undefined) {
+    return false;
+  }
+
+  const segments = spatialIndex.segments;
+  for (let i = 0; i < bucket.length; i += 1) {
+    const seg = segments[bucket[i]];
+    const isOutsideSegBox = px < seg.minX || px > seg.maxX || pz < seg.minZ || pz > seg.maxZ;
+    if (isOutsideSegBox) {
+      continue;
+    }
+
+    const threshold = seg.halfDriveableWidth + minRoadGapM;
+    if (threshold <= 0) {
+      continue;
+    }
+
+    const t =
+      seg.lenSq > 1e-8
+        ? Math.max(0, Math.min(1, ((px - seg.ax) * seg.dx + (pz - seg.az) * seg.dz) / seg.lenSq))
+        : 0;
+    const cx = seg.ax + seg.dx * t;
+    const cz = seg.az + seg.dz * t;
+    const dSq = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+    const isIntruding = dSq < threshold * threshold;
+    if (isIntruding) {
+      return true;
     }
   }
-  return minGap;
+  return false;
 }
 
 /**
@@ -128,13 +269,31 @@ export function extractGroundLevelCollisionTriangles(
   const maxRelY = options.maxRelY ?? 3.2;
   const minRoadGapM = options.minRoadGapM ?? -0.25;
   const roadCorridors = options.roadCorridors ?? getShibuyaRoadClearanceCorridors();
+  const roadSpatialIndex =
+    roadCorridors.length > 0 ? getOrBuildRoadSpatialIndex(roadCorridors) : null;
   const shouldSkipMesh = options.shouldSkipMesh;
 
   root.updateMatrixWorld(true);
 
   const outPositions: number[] = [];
   const outIndices: number[] = [];
+  const weldedVertexMap = new Map<string, number>();
   let filteredRoadTriangles = 0;
+
+  const getOrAddWeldedVertex = (x: number, y: number, z: number): number => {
+    const qx = Math.round(x * VERTEX_WELD_INV_EPS);
+    const qy = Math.round(y * VERTEX_WELD_INV_EPS);
+    const qz = Math.round(z * VERTEX_WELD_INV_EPS);
+    const key = `${qx},${qy},${qz}`;
+    const existing = weldedVertexMap.get(key);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const nextIdx = outPositions.length / 3;
+    outPositions.push(x, y, z);
+    weldedVertexMap.set(key, nextIdx);
+    return nextIdx;
+  };
 
   const v0 = new THREE.Vector3();
   const v1 = new THREE.Vector3();
@@ -226,14 +385,22 @@ export function extractGroundLevelCollisionTriangles(
         continue;
       }
 
-      if (roadCorridors.length > 0 && computeMinRoadGapXZ(cx, cz, roadCorridors) < minRoadGapM) {
+      if (
+        roadSpatialIndex !== null &&
+        isInsideRoadClearanceXZ(cx, cz, roadSpatialIndex, minRoadGapM)
+      ) {
         filteredRoadTriangles += 1;
         continue;
       }
 
-      const baseVertIdx = outPositions.length / 3;
-      outPositions.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z);
-      outIndices.push(baseVertIdx, baseVertIdx + 1, baseVertIdx + 2);
+      const w0 = getOrAddWeldedVertex(v0.x, v0.y, v0.z);
+      const w1 = getOrAddWeldedVertex(v1.x, v1.y, v1.z);
+      const w2 = getOrAddWeldedVertex(v2.x, v2.y, v2.z);
+      const isWeldedDegenerate = w0 === w1 || w1 === w2 || w2 === w0;
+      if (isWeldedDegenerate) {
+        continue;
+      }
+      outIndices.push(w0, w1, w2);
     }
   });
 

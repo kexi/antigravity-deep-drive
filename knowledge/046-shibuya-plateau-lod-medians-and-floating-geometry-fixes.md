@@ -1,10 +1,14 @@
 ---
 title: "道玄坂・国道246号周辺の実画面レビューに基づく PLATEAU LOD・中央分離帯ガイドポスト・宙浮きビル屋根スラブの根本解消"
+status: superseded
+superseded_by:
+  - 065-shibuya-plateau-20-tile-full-density-and-lod-sync.md
 tags: [graphics, open-data, roads, physics]
-trust_level: verified
-date: "2026-11-11"
-author: "Antigravity Agent"
 summary: "実画面スクリーンショットおよび Blender 360度レビューで確認された道玄坂上空の宙浮き巨大スラブ、片面ゼブラ板の視認性・裏抜け、道玄坂上 PLATEAU 建物群へのプロシージャルビルめり込みを根本解消。exp-bldg-* の medium LOD における下部メッシュ非表示＋塔屋のみ残存バグを修正し、重複ビルを山手通り西側（PLATEAU 外）へ退避、PLATEAU GLB の曲線道路クリップ軸反転・浮遊スラブ除去および両面視線誘導標（ガイドポスト）化を実施。"
+trust_signals:
+  verified_date: "2026-11-11"
+  author: "Antigravity Agent"
+  verification_status: verified
 ---
 
 # 道玄坂・国道246号周辺の実画面レビューに基づく PLATEAU LOD・中央分離帯ガイドポスト・宙浮きビル屋根スラブの根本解消

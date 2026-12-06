@@ -1,5 +1,6 @@
 ---
 title: 渋谷PLATEAU公式20リーフタイル全面展開・斜面誤削除解消・歩道外縁セットバック・LOD2スカイライン刷新
+status: active
 tags:
   - open-data
   - graphics

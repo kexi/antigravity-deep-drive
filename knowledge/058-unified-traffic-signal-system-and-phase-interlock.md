@@ -1,5 +1,6 @@
 ---
 title: 統一交通信号作成システム・交差点トポロジー連動配置・排他フェーズ制御
+status: active
 tags:
   - architecture
   - roads

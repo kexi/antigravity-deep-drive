@@ -1,5 +1,8 @@
 ---
 title: 渋谷エリア実写・ストリートビュー乖離の包括的監査と IBL・DEM5A・R246/PLATEAU・3Dランドマーク再統合
+status: superseded
+superseded_by:
+  - 056-shibuya-true-1to1-gis-non-mirrored-sloped-overhaul.md
 tags:
   - architecture
   - graphics

@@ -1,5 +1,6 @@
 ---
 title: 渋谷スクランブル交差点（五差路・対角線X字型横断歩道・ハチ公前広場）の完全カバーと都市オープンデータ・3Dインフラ統合
+status: active
 tags:
   - architecture
   - roads

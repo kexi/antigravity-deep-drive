@@ -13,12 +13,12 @@ import { CameraController } from "./core/cameraController";
 import { InputManager } from "./core/inputManager";
 import { MobileHudController } from "./core/mobileHudController";
 import { EngineAudioSystem } from "./audio/engineAudioSystem";
+import { AppStore, DRIVE_AREA_IDS, parseAppUrlQuery } from "./core/appStore";
+import { installDebugBridge, uninstallDebugBridge } from "./core/debugBridge";
 import {
-  computeScaledRenderDimensions,
   getGraphicsQualityPreset,
   getNextGraphicsQuality,
   isGraphicsQuality,
-  parseGraphicsQualityQuery,
 } from "./core/graphicsQuality";
 import {
   applyDocumentTranslations,
@@ -31,7 +31,6 @@ import {
   localizeGamepadStatusText,
   localizeGraphicsQualityTexts,
   resolveInitialLocale,
-  type SupportedLocale,
 } from "./core/i18n";
 import { logger } from "./core/logger";
 import {
@@ -40,27 +39,34 @@ import {
   prebuildSceneShaders,
   type ShaderPrebuildReport,
 } from "./core/shaderPrebuilder";
+import {
+  computeStreetReaderContext,
+  getObserverRelativePosition,
+  sampleStreetReaderTelemetry,
+  type StreetReaderRelativePoiItem,
+  type StreetReaderRelativePosition,
+  type StreetReaderSpatialContext,
+} from "./core/streetReader";
 import { RoadSignCreatorUI } from "./roads/roadSignCreatorUI";
 import { RoadProps } from "./roads/roadProps";
 import { buildLaneDebugOverlayGroup } from "./roads/lanes";
-import { MotionBlurPass } from "./shaders/motionBlur";
-import { DepthFogPass } from "./shaders/depthFog";
-import { LensFlarePass } from "./shaders/lensFlare";
+import { RenderPipeline } from "./shaders/renderPipeline";
 import { assetManager } from "./assets/assetManager";
-import { AssetManagerUI, parseAssetManagerOption } from "./assets/assetManagerUI";
+import type { AssetManagerUI } from "./assets/assetManagerUI";
 import { shibuyaTextureManager } from "./textures/shibuyaTextureManager";
+import { Procedural3DTextureGenerator } from "./textures/procedural3DTexture";
 import {
-  findNearestGsiRoad,
-  findNearestPlateauBuilding,
-  getNavigationIntersections,
-  getPlateauBuildingsForMap,
-  getShibuyaPlateauBuildingsForMap,
-  loadTokyoOpenData,
+  detectDriveArea,
+  DRIVE_AREA_DEFINITIONS,
   localToWgs84,
+  wgs84ToLocal,
+} from "./openData/geoCoords";
+import {
+  loadTokyoOpenData,
   sampleGsiDemElevation,
   sampleShibuyaTerrainY,
-  wgs84ToLocal,
 } from "./openData/gsiPlateauLoader";
+import { mountReactHudBridge, type ReactHudBridgeHandle } from "./ui/AppHudBridge";
 import type {
   CameraMode,
   GazePreset,
@@ -72,31 +78,13 @@ import type {
   WiperMode,
 } from "./types";
 
-export type StreetReaderRelativePosition =
-  | "FRONT LEFT"
-  | "FRONT RIGHT"
-  | "BEHIND LEFT"
-  | "BEHIND RIGHT";
-
-export interface StreetReaderRelativePoiItem {
-  id: string;
-  name: string;
-  usage: string;
-  distanceMeters: number;
-  relativePosition: StreetReaderRelativePosition;
-  localizedRelativeLabel: string;
-}
-
-export interface StreetReaderSpatialContext {
-  currentStreetName: string;
-  intersectionAnnouncement: string;
-  nearestIntersectionName: string;
-  nearestIntersectionDistanceMeters: number;
-  nearestBuildingRelativePosition: StreetReaderRelativePosition;
-  nearestBuildingLocalizedRelativeLabel: string;
-  nearbyPois: StreetReaderRelativePoiItem[];
-  sceneSummary: string;
-}
+export {
+  computeStreetReaderContext,
+  getObserverRelativePosition,
+  type StreetReaderRelativePoiItem,
+  type StreetReaderRelativePosition,
+  type StreetReaderSpatialContext,
+};
 
 export interface ParsedUrlLocationQuery {
   area: DriveAreaId;
@@ -111,10 +99,22 @@ export interface ParsedUrlLocationQuery {
   yawRadians: number;
 }
 
+interface GpsTelemetrySnapshot {
+  lat: number;
+  lon: number;
+  x: number;
+  z: number;
+  elevationTpM: number;
+  headingDeg: number;
+  roadName: string;
+  streetscapeContext?: StreetReaderSpatialContext;
+}
+
+const COMPASS_LABELS_JA = ["北", "北東", "東", "南東", "南", "南西", "西", "北西"] as const;
+const COMPASS_LABELS_EN = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+
 /**
- * コンパス方位角（0°=北, 90°=東, 180°=南, 270°=西）を指定緯度経度におけるローカル3D空間のヨー角（rad）へ変換する。
- * How: 現在地 (lat, lon) とコンパス方位へ10m進んだ地点の WGS84 座標をそれぞれ `wgs84ToLocal` でローカル座標へ投影し、
- * 渋谷ゾーン（-Z=北, +X=東）と丸の内ゾーン（+Z=行幸通り軸線 284.9°）の双方で正確なローカル進行方向角を算出する。
+ * コンパス方位角（0°=北, 90°=東, 180°=南, 270°=西）を指定緯度経度における単一右手法線座標系のヨー角（rad）へ変換する。
  */
 export function compassHeadingDegToLocalYawRad(
   lat: number,
@@ -131,78 +131,46 @@ export function compassHeadingDegToLocalYawRad(
 
 /**
  * ブラウザ URL クエリ文字列 (`?lat=...&lon=...&area=...&heading=...` または `?x=...&z=...`) を解析し、
- * 初期スポーンまたはワープ用のローカル3D座標 `(x, z)`・エリア・方位角を返す。
+ * 初期スポーンまたはワープ用のローカル3D座標 `(x, z)`・6エリア・方位角を返す。
  */
 export function parseUrlLocationQuery(
   search: string,
   defaultArea: DriveAreaId = "shibuya",
 ): ParsedUrlLocationQuery {
-  const urlParams = new URLSearchParams(search);
-  const rawQueryArea = urlParams.get("area");
+  const parsed = parseAppUrlQuery(search);
+  const urlParams = new URLSearchParams(search.startsWith("?") ? search : `?${search}`);
+  const rawHeading = urlParams.get("heading");
 
-  const rawLat = urlParams.get("lat");
-  const rawLon = urlParams.get("lon") ?? urlParams.get("lng");
-  const parsedLat = rawLat !== null && rawLat.trim() !== "" ? Number(rawLat) : Number.NaN;
-  const parsedLon = rawLon !== null && rawLon.trim() !== "" ? Number(rawLon) : Number.NaN;
-  const hasLatLonQuery =
-    Number.isFinite(parsedLat) &&
-    Number.isFinite(parsedLon) &&
-    Math.abs(parsedLat) <= 90 &&
-    Math.abs(parsedLon) <= 180;
-
-  const rawX = urlParams.get("x");
-  const rawZ = urlParams.get("z");
-  const parsedX = rawX !== null && rawX.trim() !== "" ? Number(rawX) : Number.NaN;
-  const parsedZ = rawZ !== null && rawZ.trim() !== "" ? Number(rawZ) : Number.NaN;
-  const hasValidX = Number.isFinite(parsedX);
-  const hasValidZ = Number.isFinite(parsedZ);
+  const hasLatLonQuery = parsed.lat !== undefined && parsed.lon !== undefined;
+  const hasValidX = parsed.x !== undefined;
+  const hasValidZ = parsed.z !== undefined;
   const hasXzQuery = hasValidX || hasValidZ;
+  const localFromLatLon = hasLatLonQuery ? wgs84ToLocal(parsed.lat!, parsed.lon!) : null;
 
-  const localFromLatLon = hasLatLonQuery ? wgs84ToLocal(parsedLat, parsedLon) : null;
-
-  const validAreas: readonly DriveAreaId[] = [
-    "shibuya",
-    "tokyo",
-    "shinjuku",
-    "odaiba",
-    "skytree",
-    "sangenjaya",
-  ];
-  const isValidQueryArea = (value: string | null): value is DriveAreaId =>
-    value !== null && (validAreas as readonly string[]).includes(value);
-
-  let resolvedArea: DriveAreaId = isValidQueryArea(rawQueryArea) ? rawQueryArea : defaultArea;
+  let resolvedArea: DriveAreaId = parsed.area ?? defaultArea;
   if (hasLatLonQuery && localFromLatLon) {
-    const isShibuyaByLonOrX = parsedLon < 139.735 || localFromLatLon.x < -345;
-    resolvedArea = isShibuyaByLonOrX ? "shibuya" : "tokyo";
-  } else if (hasValidX) {
-    const isShibuyaByX = parsedX < -345;
-    if (isShibuyaByX) {
-      resolvedArea = "shibuya";
-    } else if (rawQueryArea === "tokyo" || parsedX > -200) {
-      resolvedArea = "tokyo";
-    }
+    resolvedArea = parsed.area ?? detectDriveArea(localFromLatLon.x, localFromLatLon.z);
+  } else if (hasValidX || hasValidZ) {
+    const fallbackSpawn = DRIVE_AREA_DEFINITIONS[resolvedArea].spawnLocal;
+    resolvedArea =
+      parsed.area ?? detectDriveArea(parsed.x ?? fallbackSpawn.x, parsed.z ?? fallbackSpawn.z);
   }
 
   const areaSpawn = TokyoStationMap.getAreaSpawnTransform(resolvedArea);
-  const x = hasValidX ? parsedX : localFromLatLon ? localFromLatLon.x : areaSpawn.position.x;
-  const z = hasValidZ ? parsedZ : localFromLatLon ? localFromLatLon.z : areaSpawn.position.z;
+  const x = hasValidX ? parsed.x! : localFromLatLon ? localFromLatLon.x : areaSpawn.position.x;
+  const z = hasValidZ ? parsed.z! : localFromLatLon ? localFromLatLon.z : areaSpawn.position.z;
 
-  const rawHeading = urlParams.get("heading");
-  const parsedHeading =
-    rawHeading !== null && rawHeading.trim() !== "" ? Number(rawHeading) : Number.NaN;
-  const hasHeadingQuery = Number.isFinite(parsedHeading);
-
+  const hasHeadingQuery = parsed.heading !== undefined;
   let yawRadians = areaSpawn.yawRadians;
   if (hasHeadingQuery) {
     const isDegreeInput =
-      Math.abs(parsedHeading) > Math.PI * 2 ||
+      Math.abs(parsed.heading!) > Math.PI * 2 ||
       (hasLatLonQuery && !hasXzQuery && !(rawHeading ?? "").includes("."));
     if (isDegreeInput) {
-      const refWgs = hasLatLonQuery ? { lat: parsedLat, lon: parsedLon } : localToWgs84(x, z);
-      yawRadians = compassHeadingDegToLocalYawRad(refWgs.lat, refWgs.lon, parsedHeading);
+      const refWgs = hasLatLonQuery ? { lat: parsed.lat!, lon: parsed.lon! } : localToWgs84(x, z);
+      yawRadians = compassHeadingDegToLocalYawRad(refWgs.lat, refWgs.lon, parsed.heading!);
     } else {
-      yawRadians = parsedHeading;
+      yawRadians = parsed.heading!;
     }
   }
 
@@ -212,8 +180,8 @@ export function parseUrlLocationQuery(
     hasLatLonQuery,
     hasXzQuery,
     hasHeadingQuery,
-    lat: hasLatLonQuery ? parsedLat : null,
-    lon: hasLatLonQuery ? parsedLon : null,
+    lat: hasLatLonQuery ? parsed.lat! : null,
+    lon: hasLatLonQuery ? parsed.lon! : null,
     x,
     z,
     yawRadians,
@@ -243,166 +211,59 @@ export function buildUrlWithGpsCoordinates(
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-/**
- * StreetReaderAI (`LocationProviderService.getRelativePosition`) 準拠の自車進行方向基準・4象限相対位置判定。
- * How: Three.js 右手座標系（+Y=上）における車両進行方向ベクトル `(sin(headingRad), cos(headingRad))` と
- * 右方向ベクトル `up × fwd = (-cos(headingRad), sin(headingRad))` への内積から
- * `FRONT LEFT` / `FRONT RIGHT` / `BEHIND LEFT` / `BEHIND RIGHT` を算出する。
- */
-export function getObserverRelativePosition(
-  observerX: number,
-  observerZ: number,
-  headingAngleRad: number,
-  targetX: number,
-  targetZ: number,
-): StreetReaderRelativePosition {
-  const dx = targetX - observerX;
-  const dz = targetZ - observerZ;
-  const fwdX = Math.sin(headingAngleRad);
-  const fwdZ = Math.cos(headingAngleRad);
-  const rightX = -Math.cos(headingAngleRad);
-  const rightZ = Math.sin(headingAngleRad);
-  const forwardProj = dx * fwdX + dz * fwdZ;
-  const rightProj = dx * rightX + dz * rightZ;
-  const depth = forwardProj >= 0 ? "FRONT" : "BEHIND";
-  const side = rightProj >= 0 ? "RIGHT" : "LEFT";
-  return `${depth} ${side}`;
+function shouldAutoOpenAssetManager(loc: Location): boolean {
+  const segments = loc.pathname
+    .toLowerCase()
+    .split("/")
+    .filter((s) => s.length > 0);
+  if (segments.includes("assets") || segments.includes("asset-manager")) {
+    return true;
+  }
+  const params = new URLSearchParams(loc.search);
+  const raw = (
+    params.get("assets") ??
+    params.get("assetManager") ??
+    params.get("asset_manager") ??
+    ""
+  )
+    .trim()
+    .toLowerCase();
+  if (raw === "1" || raw === "true" || raw === "on" || raw === "open") {
+    return true;
+  }
+  const cleanHash = loc.hash.replace(/^#\/?/, "").trim().toLowerCase();
+  return cleanHash === "assets" || cleanHash === "asset-manager";
 }
 
-function localizeStreetReaderRelativePosition(
-  rel: StreetReaderRelativePosition,
-  locale: SupportedLocale,
-): string {
-  if (locale === "en") {
-    return rel;
-  }
-  if (locale === "zh") {
-    const zhMap: Record<StreetReaderRelativePosition, string> = {
-      "FRONT LEFT": "左前方",
-      "FRONT RIGHT": "右前方",
-      "BEHIND LEFT": "左后方",
-      "BEHIND RIGHT": "右后方",
-    };
-    return zhMap[rel];
-  }
-  const jaMap: Record<StreetReaderRelativePosition, string> = {
-    "FRONT LEFT": "左前方",
-    "FRONT RIGHT": "右前方",
-    "BEHIND LEFT": "左後方",
-    "BEHIND RIGHT": "右後方",
-  };
-  return jaMap[rel];
+function isShibuyaElevationZone(x: number, z: number): boolean {
+  return x >= -1680 && x <= -380 && z >= -240 && z <= 920;
 }
 
-/**
- * StreetReaderAI (`StreetViewLinksService.analyzeIntersection` / `LocationProviderService.getNearbyPlaces` / `DESCRIPTION_PROMPT`) の
- * 空間オリエンテーション・周辺ランドマーク相対方位記述ロジックを統合し、現在地のリアルタイム街路空間コンテキストを生成する。
- */
-export function computeStreetReaderContext(
-  x: number,
-  z: number,
-  headingAngleRad: number,
-  locale: SupportedLocale = "ja",
-  maxPoiItems = 3,
-): StreetReaderSpatialContext {
-  const nearestRoad = findNearestGsiRoad(x, z);
-  const nearestBldg = findNearestPlateauBuilding(x, z);
-  const isShibuyaZone = x < -345;
-  const candidateBuildings = isShibuyaZone
-    ? getShibuyaPlateauBuildingsForMap()
-    : getPlateauBuildingsForMap();
-
-  const scoredPois = candidateBuildings
-    .map((b) => {
-      const dist = Math.hypot(x - b.x, z - b.z);
-      const rel = getObserverRelativePosition(x, z, headingAngleRad, b.x, b.z);
-      return {
-        id: b.buildingId,
-        name: locale === "en" ? b.nameEn : b.name,
-        usage: b.usage,
-        distanceMeters: Number(dist.toFixed(1)),
-        relativePosition: rel,
-        localizedRelativeLabel: localizeStreetReaderRelativePosition(rel, locale),
-      };
-    })
-    .sort((a, b) => a.distanceMeters - b.distanceMeters);
-
-  const nearbyPois = scoredPois.slice(0, Math.max(1, maxPoiItems));
-  const primaryBuildingPoi = scoredPois.find((p) => p.id === nearestBldg.buildingId) ??
-    nearbyPois[0] ?? {
-      id: nearestBldg.buildingId,
-      name: locale === "en" ? nearestBldg.nameEn : nearestBldg.name,
-      usage: nearestBldg.usage,
-      distanceMeters: nearestBldg.centerDistanceMeters,
-      relativePosition: "FRONT RIGHT" as StreetReaderRelativePosition,
-      localizedRelativeLabel: localizeStreetReaderRelativePosition("FRONT RIGHT", locale),
-    };
-
-  const intersections = getNavigationIntersections();
-  const fwdX = Math.sin(headingAngleRad);
-  const fwdZ = Math.cos(headingAngleRad);
-  let bestAheadInt: { name: string; dist: number; isAhead: boolean } | null = null;
-  let closestInt: { name: string; dist: number; isAhead: boolean } | null = null;
-
-  for (const intSpec of intersections) {
-    const dx = intSpec.x - x;
-    const dz = intSpec.z - z;
-    const dist = Math.hypot(dx, dz);
-    const forwardProj = dx * fwdX + dz * fwdZ;
-    const isAhead = forwardProj > -8 && (dist < 18 || forwardProj / Math.max(dist, 1) > 0.35);
-    if (!closestInt || dist < closestInt.dist) {
-      closestInt = { name: intSpec.name, dist, isAhead };
-    }
-    if (isAhead && (!bestAheadInt || dist < bestAheadInt.dist)) {
-      bestAheadInt = { name: intSpec.name, dist, isAhead: true };
-    }
-  }
-
-  const targetInt = bestAheadInt ?? closestInt;
-  const intName = targetInt?.name ?? "";
-  const intDistM = Number((targetInt?.dist ?? 0).toFixed(0));
-  const directionPrefix = targetInt?.isAhead
-    ? locale === "en"
-      ? "Ahead"
-      : "前方"
-    : locale === "en"
-      ? "Nearby"
-      : "近傍";
-  const intersectionAnnouncement = intName
-    ? `${directionPrefix}: ${intName} (${intDistM}m)`
-    : nearestRoad.displayName;
-
-  const poiSummary = nearbyPois
-    .map((p) => `${p.name} [${p.localizedRelativeLabel} ${Math.round(p.distanceMeters)}m]`)
-    .join(" / ");
-  const sceneSummary = `${nearestRoad.displayName} · ${intersectionAnnouncement}${poiSummary ? ` · POI: ${poiSummary}` : ""}`;
-
-  return {
-    currentStreetName: nearestRoad.displayName,
-    intersectionAnnouncement,
-    nearestIntersectionName: intName,
-    nearestIntersectionDistanceMeters: intDistM,
-    nearestBuildingRelativePosition: primaryBuildingPoi.relativePosition,
-    nearestBuildingLocalizedRelativeLabel: primaryBuildingPoi.localizedRelativeLabel,
-    nearbyPois,
-    sceneSummary,
-  };
-}
-
-async function bootstrap() {
-  const hasDocument = typeof document !== "undefined";
-  if (!hasDocument) {
+async function bootstrap(): Promise<void> {
+  if (typeof document === "undefined") {
     return;
   }
-  const canvas = document.getElementById("webgl-canvas") as HTMLCanvasElement;
-  const hasNoCanvas = !canvas;
-  if (hasNoCanvas) {
+  const canvas = document.getElementById("webgl-canvas") as HTMLCanvasElement | null;
+  if (!canvas) {
     return;
   }
 
   const bootTrace = logger.startTrace("app.bootstrap");
+  const urlQuery = parseAppUrlQuery(window.location.search);
+  const initialLocale = resolveInitialLocale({ search: window.location.search });
+  const initialLocationQuery = parseUrlLocationQuery(window.location.search, "shibuya");
+  const initialQuality: GraphicsQuality = urlQuery.quality ?? "high";
+  const initialGraphicsPreset = getGraphicsQualityPreset(initialQuality);
 
-  // タイトル画面・ローディングプログレス要素の取得
+  const store = new AppStore({
+    area: initialLocationQuery.area,
+    graphicsQuality: initialQuality,
+    motionBlurEnabled: initialGraphicsPreset.postProcessMotionBlur,
+    boostEnabled: parseBoostOption(window.location),
+    locale: initialLocale,
+  });
+
+  // --- DOM 要素参照（起動時に1回だけ取得） ---
   const titleScreenOverlay = document.getElementById("title-screen-overlay");
   const loadingProgressBar = document.getElementById("loading-progress-bar");
   const loadingProgressFill = document.getElementById("loading-progress-fill");
@@ -412,7 +273,6 @@ async function bootstrap() {
   const loadingRetryBtn = document.getElementById("loading-retry-btn") as HTMLButtonElement | null;
   const startDriveBtn = document.getElementById("start-drive-btn") as HTMLButtonElement | null;
 
-  // オープンワールド・ストリーミングバナー要素
   const worldStreamingBanner = document.getElementById("world-streaming-banner");
   const streamingBannerTitle = document.getElementById("streaming-banner-title");
   const streamingBannerPercent = document.getElementById("streaming-banner-percent");
@@ -422,322 +282,10 @@ async function bootstrap() {
     "streaming-banner-retry-btn",
   ) as HTMLButtonElement | null;
 
-  type LoadingStageKey =
-    | "loadingStageInit"
-    | "loadingStageOpenData"
-    | "loadingStageTextures"
-    | "loadingStagePhysics"
-    | "loadingStageCity"
-    | "loadingStagePriorityChunks"
-    | "loadingStageShaderPrebuild"
-    | "loadingStageReady";
-
-  let currentLoadingStageKey: LoadingStageKey = "loadingStageInit";
-  let currentLoadingPercent = 10;
-
-  const updateLoadingProgress = (percent: number, stageKey: LoadingStageKey) => {
-    currentLoadingPercent = Math.max(0, Math.min(100, Math.round(percent)));
-    currentLoadingStageKey = stageKey;
-    const dict = i18n.t();
-    const hasFill = loadingProgressFill !== null;
-    if (hasFill) {
-      loadingProgressFill.style.width = `${currentLoadingPercent}%`;
-    }
-    const hasBar = loadingProgressBar !== null;
-    if (hasBar) {
-      loadingProgressBar.setAttribute("aria-valuenow", String(currentLoadingPercent));
-    }
-    const hasPercent = loadingPercentText !== null;
-    if (hasPercent) {
-      loadingPercentText.textContent = `${currentLoadingPercent}%`;
-    }
-    const hasStatus = loadingStatusText !== null;
-    if (hasStatus) {
-      loadingStatusText.textContent = dict[stageKey];
-    }
-  };
-
-  // 0.0 ブラウザ言語設定（navigator.languages / navigator.language）および URL クエリ (?lang=ja|en|zh) から初期表示言語を決定
-  const initialLocale = resolveInitialLocale({ search: window.location.search });
-  i18n.setLocale(initialLocale);
-  applyDocumentTranslations(initialLocale);
-  updateLoadingProgress(15, "loadingStageOpenData");
-
-  // 0. YAML アセットマニフェスト & 東京都PLATEAU・国土地理院オープンデータの読み込み
-  await logger.withAsyncTrace(
-    "bootstrap",
-    "loadAssetsAndOpenData",
-    async () => {
-      await Promise.all([assetManager.loadFromUrl(), loadTokyoOpenData()]);
-    },
-    { target: "assets.yml + plateau_13101_13113 + gsi_dem5a" },
-  );
-  updateLoadingProgress(40, "loadingStageTextures");
-
-  // 1. レンダラー初期化
-  let currentGraphicsQuality: GraphicsQuality = parseGraphicsQualityQuery(
-    window.location.search,
-    "high",
-  );
-  const initialGraphicsPreset = getGraphicsQualityPreset(currentGraphicsQuality);
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    powerPreference: "high-performance",
-  });
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, initialGraphicsPreset.maxPixelRatio));
-  renderer.shadowMap.enabled = initialGraphicsPreset.shadowsEnabled;
-  renderer.shadowMap.type = initialGraphicsPreset.shadowMapType;
-  // Why 毎フレームの全シャドウマップ再計算 (autoUpdate = true) を無効化し間引き更新にするか:
-  // 広域都市シーンの 2048px シャドウマップを毎フレーム再描画すると GPU 頂点負荷が増大するため、
-  // 数フレームおきおよび環境変更時に needsUpdate = true で更新することで 30fps 以上を安定維持する。
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
-
-  const scene = new THREE.Scene();
-  // 屋外昼間の都市空間で金属車両（Crown）・ガード下鋼材・看板・建築陰影面が黒潰れしないよう
-  // 青空ゼニス・明色ホライゾン・舗装地面バウンスの軽量プロシージャル IBL を生成する
-  try {
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    pmremGenerator.compileEquirectangularShader();
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0xa5d8ff);
-    const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(20, 24, 16),
-      new THREE.MeshBasicMaterial({ color: 0x9ecfff, side: THREE.BackSide }),
-    );
-    const horizonRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(18, 18, 10, 24, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xe6eef8, side: THREE.BackSide }),
-    );
-    const groundCap = new THREE.Mesh(
-      new THREE.CircleGeometry(20, 24),
-      new THREE.MeshBasicMaterial({ color: 0x64748b, side: THREE.DoubleSide }),
-    );
-    groundCap.rotation.x = -Math.PI / 2;
-    groundCap.position.y = -2;
-    const sunHighlight = new THREE.Mesh(
-      new THREE.SphereGeometry(2.5, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0xfff8e7 }),
-    );
-    sunHighlight.position.set(4, 14, 6);
-    envScene.add(skyDome, horizonRing, groundCap, sunHighlight);
-    const envRT = pmremGenerator.fromScene(envScene, 0.04);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.78;
-    skyDome.geometry.dispose();
-    (skyDome.material as THREE.Material).dispose();
-    horizonRing.geometry.dispose();
-    (horizonRing.material as THREE.Material).dispose();
-    groundCap.geometry.dispose();
-    (groundCap.material as THREE.Material).dispose();
-    sunHighlight.geometry.dispose();
-    (sunHighlight.material as THREE.Material).dispose();
-    pmremGenerator.dispose();
-  } catch {
-    // ヘッドレステスト等 WebGL 環境非対応時は IBL を省略
-  }
-
-  // 2. 物理エンジン初期化 (Rapier 3D)
-  updateLoadingProgress(58, "loadingStagePhysics");
-  const physics = await logger.withAsyncTrace("physics", "initRapierWorld", async () =>
-    PhysicsWorld.getInstance(),
-  );
-  const world = physics.world;
-  const rapier = physics.rapier;
-
-  // 3. 渋谷ストリーム周辺 & 東京駅・丸の内 都市マップ構築（ランドマークGLB・遠方チャンクは遅延優先ロード）
-  updateLoadingProgress(75, "loadingStageCity");
-  const cityMap = logger.withTrace("city", "buildTokyoStationMap", () => {
-    return new TokyoStationMap(scene, world, rapier, { deferGlbLoads: true });
-  });
-
-  // 3.1 オープンワールド型チャンクストリーミング＆メモリ管理システム初期化
-  const streamingSystem = new OpenWorldStreamingSystem({
-    quality: currentGraphicsQuality,
-    callbacks: {
-      onActivateChunk: async (chunkId) => {
-        await cityMap.activateWorldChunk(chunkId);
-        renderer.shadowMap.needsUpdate = true;
-      },
-      onEvictChunk: (chunkId) => {
-        cityMap.evictWorldChunk(chunkId);
-        renderer.shadowMap.needsUpdate = true;
-      },
-      onUpdateChunkTransition: (chunkId, alpha) => {
-        cityMap.setWorldChunkTransition(chunkId, alpha);
-      },
-      getGpuMemoryStats: () => ({
-        geometries: renderer.info.memory.geometries,
-        textures: renderer.info.memory.textures,
-      }),
-    },
-  });
-  const chunkObjectCounts = cityMap.getChunkObjectCounts();
-  for (const [chunkId, count] of Object.entries(chunkObjectCounts)) {
-    streamingSystem.setChunkBoundObjectCount(chunkId as WorldChunkId, count);
-  }
-
-  // 4. 車両物理 & 3Dモデル構築（デフォルト: 渋谷ストリーム前・明治通りからスタート）
-  const urlParams = new URLSearchParams(window.location.search);
-  const laneGraph = cityMap.getLaneGraph();
-  (window as unknown as { __DEEP_DRIVE_LANE_GRAPH__?: unknown }).__DEEP_DRIVE_LANE_GRAPH__ =
-    laneGraph;
-  let laneDebugOverlayGroup: THREE.Group | null = null;
-  const setDebugLanesVisible = (enabled: boolean): boolean => {
-    if (enabled && !laneDebugOverlayGroup) {
-      laneDebugOverlayGroup = buildLaneDebugOverlayGroup(laneGraph, {
-        elevationSampler: (x, z) => (x < -395 ? sampleShibuyaTerrainY(x, z) : 0),
-      });
-      scene.add(laneDebugOverlayGroup);
-    }
-    if (laneDebugOverlayGroup) {
-      laneDebugOverlayGroup.visible = enabled;
-    }
-    return enabled;
-  };
-  const isDebugLanesQuery =
-    urlParams.get("debugLanes") === "1" || urlParams.get("debugLanes") === "true";
-  if (isDebugLanesQuery) {
-    setDebugLanesVisible(true);
-    logger.info(
-      "roads",
-      "lane_debug.enabled",
-      "URLクエリ ?debugLanes=1 により車線デバッグ可視化オーバーレイを有効化",
-      {
-        edgeCount: laneGraph.edges.length,
-        junctionCount: laneGraph.junctions.length,
-        junctionArcCount: laneGraph.junctionArcs.length,
-      },
-      { trace: bootTrace },
-    );
-  }
-  const initialLocationQuery = parseUrlLocationQuery(window.location.search, "shibuya");
-  let currentDriveArea: DriveAreaId = initialLocationQuery.area;
-  const hasValidQueryLatLon = initialLocationQuery.hasLatLonQuery;
-  const hasValidQueryX = initialLocationQuery.hasXzQuery && urlParams.get("x") !== null;
-  const hasValidQueryZ = initialLocationQuery.hasXzQuery && urlParams.get("z") !== null;
-  const hasValidQueryHeading = initialLocationQuery.hasHeadingQuery;
-
-  const initialAreaSpawn = TokyoStationMap.getAreaSpawnTransform(currentDriveArea);
-  const startX = initialLocationQuery.x;
-  const startZ = initialLocationQuery.z;
-  const startYaw = initialLocationQuery.yawRadians;
-  const startGroundY = startX < -395 ? sampleShibuyaTerrainY(startX, startZ) : 0;
-  const startY = initialLocationQuery.hasCustomCoordinates
-    ? startGroundY + 0.62
-    : initialAreaSpawn.position.y;
-  const startPosition = new THREE.Vector3(startX, startY, startZ);
-  let activeSpawnTransform = {
-    position: startPosition.clone(),
-    yawRadians: startYaw,
-  };
-  const vehiclePhysics = new VehiclePhysics(world, rapier, startPosition);
-  const hasCustomInitialHeading = startYaw !== 0;
-  if (hasCustomInitialHeading) {
-    vehiclePhysics.resetPosition(startPosition, startYaw);
-  }
-  vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
-  vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
-  // 非同期ロードされる GLB ランドマーク・PLATEAU 建物群の物理コライダー追加/解放を車両レイキャスト除外リストへ自動同期する
-  cityMap.onObstacleCollidersChanged = (handles) => {
-    vehiclePhysics.setObstacleColliderHandles(handles);
-  };
-  const carModel = new CarModel();
-  carModel.setLocale(i18n.getLocale());
-  scene.add(carModel.group);
-
-  // 5. 時間帯 × 天候システム・レンズフレア初期化（YAMLデフォルト設定適用）
-  const weatherSystem = new WeatherSystem(scene);
-  const defaultWeatherPreset = assetManager.getDefaultWeather();
-  weatherSystem.applyPreset(defaultWeatherPreset);
-  cityMap.updateRainWetness(weatherSystem.wetness, 0, weatherSystem.getPuddleEnvironmentParams());
-
-  // 6. カメラコントローラー
-  const cameraController = new CameraController(window.innerWidth / window.innerHeight);
-
-  // 7. ポストプロセス（深度フォグ & 光学レンズフレア & モーションブラー）
-  const initialRenderSize = computeScaledRenderDimensions(
-    window.innerWidth,
-    window.innerHeight,
-    initialGraphicsPreset.renderScale,
-  );
-  const depthFogPass = new DepthFogPass(
-    initialRenderSize.width,
-    initialRenderSize.height,
-    cameraController.camera,
-  );
-  const lensFlarePass = new LensFlarePass(initialRenderSize.width, initialRenderSize.height);
-  const motionBlurPass = new MotionBlurPass(initialRenderSize.width, initialRenderSize.height);
-  let motionBlurEnabled = initialGraphicsPreset.postProcessMotionBlur;
-
-  // 時間帯 × 天候パラメータに応じた深度フォグ & レンズフレア設定更新ヘルパー
-  const updatePostProcessesForEnvironment = () => {
-    const flareCfg = weatherSystem.getLensFlareConfig();
-    const sunHex = weatherSystem.getSunColor().getHex();
-    const isRain = weatherSystem.currentWeatherCondition === "rain";
-    const isCloudy = weatherSystem.currentWeatherCondition === "cloudy";
-    const isSunset = weatherSystem.currentTimeOfDay === "sunset";
-    const isNight = weatherSystem.currentTimeOfDay === "night";
-    const activeGraphicsPreset = getGraphicsQualityPreset(currentGraphicsQuality);
-
-    lensFlarePass.setParams({
-      enabled: flareCfg.enabled && activeGraphicsPreset.postProcessLensFlare,
-      intensity: flareCfg.intensity,
-      flareColor: flareCfg.color,
-      sunColor: sunHex,
-    });
-    lensFlarePass.setSunWorldPosition(weatherSystem.getSunWorldPosition());
-
-    // Why 夜間・雨天時に前方ミー散乱 (inscatteringIntensity) を減衰させるか:
-    // 夜間や雨雲遮蔽時に inscatteringIntensity = 1.2 のままだと遠景ビルだけが月光色 (0x38bdf8) に明るく発光し、
-    // 無限遠の夜空 (depth >= 0.9999, 0x020617) との境界が黒抜きの矩形シルエットのように見えてしまうため。
-    const baseInscatter = isNight ? 0.08 : isSunset ? 1.2 : 0.72;
-    const weatherInscatterMult = isRain ? 0.12 : isCloudy ? 0.35 : 1.0;
-
-    depthFogPass.setFogParams({
-      fogColor: weatherSystem.fogColorHex,
-      sunColor: sunHex,
-      sunDirection: weatherSystem.getSunDirection(),
-      density: weatherSystem.fogDensity * 1.5,
-      heightFalloff: isRain ? 0.08 : isCloudy ? 0.06 : isSunset ? 0.05 : 0.035,
-      inscatteringIntensity: baseInscatter * weatherInscatterMult,
-    });
-  };
-
-  // 8. 入力管理（キャンバス上のポインタドラッグ・ダブルクリックによる視線変更も有効化）
-  const inputManager = new InputManager(canvas);
-
-  // 8.1 エンジン音響合成システム（Web Audio API による 2.5L 直列4気筒 A25A-FXS マルチステージハイブリッド音響）
-  const engineAudio = new EngineAudioSystem();
-
-  // 状態管理（初期天候が雨天のときのみワイパーを slow で起動、晴天・曇天時は off でカウルに収納）
-  const isInitialRain = weatherSystem.currentWeatherCondition === "rain";
-  let currentWiperMode: WiperMode = isInitialRain ? "slow" : "off";
-
-  // ワイパー切り替え
-  const setWiperMode = (mode: WiperMode) => {
-    currentWiperMode = mode;
-    carModel.setWiperMode(mode);
-    const wiperBtns = document.querySelectorAll<HTMLButtonElement>("#wiper-buttons button");
-    wiperBtns.forEach((b) => {
-      b.classList.toggle("active", b.dataset.wiper === mode);
-    });
-    logger.info("vehicle", "wiper.change", "Wiper mode updated", { wiperMode: mode });
-  };
-  setWiperMode(currentWiperMode);
-
-  // --- UI連携 ---
   const speedDisplay = document.getElementById("speed-display");
   const gearIndicator = document.getElementById("gear-indicator");
   const turnSignalStatus = document.getElementById("turn-signal-status");
   const hudTurnSignalBadge = document.getElementById("hud-turn-signal-badge");
-  const turnSignalBtns = document.querySelectorAll<HTMLButtonElement>(
-    "#turn-signal-buttons button",
-  );
   const soundStatus = document.getElementById("sound-status");
   const blurStatus = document.getElementById("blur-status");
   const graphicsStatus = document.getElementById("graphics-status");
@@ -765,64 +313,230 @@ async function bootstrap() {
   const hudCoordStatus = document.getElementById("hud-coord-status");
   const streamingStatus = document.getElementById("streaming-status");
 
-  interface GpsTelemetrySnapshot {
-    lat: number;
-    lon: number;
-    x: number;
-    z: number;
-    elevationTpM: number;
-    headingDeg: number;
-    roadName: string;
-    streetscapeContext?: StreetReaderSpatialContext;
+  const langBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#lang-buttons button, #title-lang-buttons button",
+  );
+  const areaBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#area-buttons button, #title-area-buttons button",
+  );
+  const timeBtns = document.querySelectorAll<HTMLButtonElement>("#time-buttons button");
+  const weatherBtns = document.querySelectorAll<HTMLButtonElement>("#weather-buttons button");
+  const roadSurfaceBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#road-surface-buttons button",
+  );
+  const cameraBtns = document.querySelectorAll<HTMLButtonElement>("#camera-buttons button");
+  const gazeBtns = document.querySelectorAll<HTMLButtonElement>("#gaze-buttons button");
+  const wiperBtns = document.querySelectorAll<HTMLButtonElement>("#wiper-buttons button");
+  const turnSignalBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#turn-signal-buttons button",
+  );
+  const blurBtns = document.querySelectorAll<HTMLButtonElement>("#blur-buttons button");
+  const soundBtns = document.querySelectorAll<HTMLButtonElement>("#sound-buttons button");
+  const graphicsBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#graphics-buttons button, #title-graphics-buttons button",
+  );
+  const boostBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#boost-buttons button, #title-boost-buttons button",
+  );
+
+  type LoadingStageKey =
+    | "loadingStageInit"
+    | "loadingStageOpenData"
+    | "loadingStageTextures"
+    | "loadingStagePhysics"
+    | "loadingStageCity"
+    | "loadingStagePriorityChunks"
+    | "loadingStageShaderPrebuild"
+    | "loadingStageReady";
+
+  let currentLoadingStageKey: LoadingStageKey = "loadingStageInit";
+  let currentLoadingPercent = 10;
+
+  const updateLoadingProgress = (percent: number, stageKey: LoadingStageKey): void => {
+    currentLoadingPercent = Math.max(0, Math.min(100, Math.round(percent)));
+    currentLoadingStageKey = stageKey;
+    const dict = i18n.t();
+    if (loadingProgressFill) {
+      loadingProgressFill.style.width = `${currentLoadingPercent}%`;
+    }
+    loadingProgressBar?.setAttribute("aria-valuenow", String(currentLoadingPercent));
+    if (loadingPercentText) {
+      loadingPercentText.textContent = `${currentLoadingPercent}%`;
+    }
+    if (loadingStatusText) {
+      loadingStatusText.textContent = dict[stageKey];
+    }
+  };
+
+  // 0. 言語初期化 & アセット・オープンデータ読込
+  i18n.setLocale(initialLocale);
+  applyDocumentTranslations(initialLocale);
+  updateLoadingProgress(15, "loadingStageOpenData");
+
+  await logger.withAsyncTrace(
+    "bootstrap",
+    "loadAssetsAndOpenData",
+    async () => {
+      await Promise.all([assetManager.loadFromUrl(), loadTokyoOpenData()]);
+    },
+    { target: "assets.yml + plateau_13101_13113 + gsi_dem5a" },
+  );
+  updateLoadingProgress(40, "loadingStageTextures");
+
+  // 1. レンダラー・シーン・カメラ・統合描画パイプライン初期化
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: "high-performance",
+  });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, initialGraphicsPreset.maxPixelRatio));
+  renderer.shadowMap.enabled = initialGraphicsPreset.shadowsEnabled;
+  renderer.shadowMap.type = initialGraphicsPreset.shadowMapType;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
+
+  const scene = new THREE.Scene();
+  const cameraController = new CameraController(window.innerWidth / window.innerHeight);
+  const renderPipeline = new RenderPipeline(
+    renderer,
+    cameraController.camera,
+    window.innerWidth,
+    window.innerHeight,
+    initialQuality,
+  );
+
+  // 2. 物理エンジン・都市マップ・チャンクストリーミング構築
+  updateLoadingProgress(58, "loadingStagePhysics");
+  const physics = await logger.withAsyncTrace("physics", "initRapierWorld", async () =>
+    PhysicsWorld.getInstance(),
+  );
+  updateLoadingProgress(75, "loadingStageCity");
+  const cityMap = logger.withTrace("city", "buildTokyoStationMap", () => {
+    return new TokyoStationMap(scene, physics.world, physics.rapier, { deferGlbLoads: true });
+  });
+
+  const streamingSystem = new OpenWorldStreamingSystem({
+    quality: initialQuality,
+    callbacks: {
+      onActivateChunk: async (chunkId) => {
+        await cityMap.activateWorldChunk(chunkId);
+        renderer.shadowMap.needsUpdate = true;
+      },
+      onEvictChunk: (chunkId) => {
+        cityMap.evictWorldChunk(chunkId);
+        renderer.shadowMap.needsUpdate = true;
+      },
+      onUpdateChunkTransition: (chunkId, alpha) => {
+        cityMap.setWorldChunkTransition(chunkId, alpha);
+      },
+      getGpuMemoryStats: () => ({
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+      }),
+    },
+  });
+  for (const [chunkId, count] of Object.entries(cityMap.getChunkObjectCounts())) {
+    streamingSystem.setChunkBoundObjectCount(chunkId as WorldChunkId, count);
   }
 
+  // 車線デバッグ可視化
+  const laneGraph = cityMap.getLaneGraph();
+  let laneDebugOverlayGroup: THREE.Group | null = null;
+  const setDebugLanesVisible = (enabled: boolean): boolean => {
+    if (enabled && !laneDebugOverlayGroup) {
+      laneDebugOverlayGroup = buildLaneDebugOverlayGroup(laneGraph, {
+        elevationSampler: (x, z) =>
+          isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0,
+      });
+      scene.add(laneDebugOverlayGroup);
+    }
+    if (laneDebugOverlayGroup) {
+      laneDebugOverlayGroup.visible = enabled;
+    }
+    return enabled;
+  };
+  if (urlQuery.debugLanes) {
+    setDebugLanesVisible(true);
+  }
+
+  // 3. 車両物理・3Dモデル・天候・入力・音響初期化
+  const initialAreaSpawn = TokyoStationMap.getAreaSpawnTransform(initialLocationQuery.area);
+  const startGroundY = isShibuyaElevationZone(initialLocationQuery.x, initialLocationQuery.z)
+    ? sampleShibuyaTerrainY(initialLocationQuery.x, initialLocationQuery.z)
+    : 0;
+  const startY = initialLocationQuery.hasCustomCoordinates
+    ? startGroundY + 0.62
+    : initialAreaSpawn.position.y;
+  const startPosition = new THREE.Vector3(initialLocationQuery.x, startY, initialLocationQuery.z);
+  let activeSpawnTransform = {
+    position: startPosition.clone(),
+    yawRadians: initialLocationQuery.yawRadians,
+  };
+
+  const vehiclePhysics = new VehiclePhysics(physics.world, physics.rapier, startPosition);
+  if (initialLocationQuery.yawRadians !== 0) {
+    vehiclePhysics.resetPosition(startPosition, initialLocationQuery.yawRadians);
+  }
+  vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
+  vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
+  cityMap.onObstacleCollidersChanged = (handles) => {
+    vehiclePhysics.setObstacleColliderHandles(handles);
+  };
+
+  const carModel = new CarModel();
+  carModel.setLocale(initialLocale);
+  scene.add(carModel.group);
+
+  const weatherSystem = new WeatherSystem(scene);
+  weatherSystem.applyPreset(assetManager.getDefaultWeather());
+  cityMap.updateRainWetness(weatherSystem.wetness, 0, weatherSystem.getPuddleEnvironmentParams());
+
+  const inputManager = new InputManager(canvas);
+  const engineAudio = new EngineAudioSystem();
+
+  // --- GPS & URL 同期 ---
   let latestGpsTelemetry: GpsTelemetrySnapshot = {
-    lat: 35.65674,
-    lon: 139.70264,
+    lat: DRIVE_AREA_DEFINITIONS[initialLocationQuery.area].wgs84.lat,
+    lon: DRIVE_AREA_DEFINITIONS[initialLocationQuery.area].wgs84.lon,
     x: startPosition.x,
     z: startPosition.z,
     elevationTpM: 15.2,
-    headingDeg: 1,
+    headingDeg: 0,
     roadName: "",
   };
-
   let lastUrlSyncTimeMs = -1000;
   let lastUrlSyncX = Number.NaN;
   let lastUrlSyncZ = Number.NaN;
   let lastUrlSyncHeadingDeg = Number.NaN;
   let lastSyncedUrlString = "";
+  let reactHudHandle: ReactHudBridgeHandle | null = null;
 
   const syncBrowserUrlWithGps = (
     snapshot: { x: number; z: number; lat: number; lon: number; headingDeg: number },
     force = false,
-  ) => {
-    const hasHistoryReplaceState =
-      typeof window !== "undefined" && typeof window.history?.replaceState === "function";
-    if (!hasHistoryReplaceState) {
+  ): void => {
+    if (typeof window.history?.replaceState !== "function") {
       return;
     }
-
     const nowMs = performance.now();
     const movedDistM = Math.hypot(snapshot.x - lastUrlSyncX, snapshot.z - lastUrlSyncZ);
     const headingDeltaDeg = Math.abs(snapshot.headingDeg - lastUrlSyncHeadingDeg);
     const hasMovedEnough =
       !Number.isFinite(movedDistM) || movedDistM >= 0.5 || headingDeltaDeg >= 3;
-    const isThrottleReady = nowMs - lastUrlSyncTimeMs >= 400;
-    const shouldSyncUrl = force || (isThrottleReady && hasMovedEnough);
-    if (!shouldSyncUrl) {
+    if (!force && !(nowMs - lastUrlSyncTimeMs >= 400 && hasMovedEnough)) {
       return;
     }
-
-    const resolvedArea: DriveAreaId =
-      snapshot.lon < 139.735 || snapshot.x < -345 ? "shibuya" : "tokyo";
+    const resolvedArea = detectDriveArea(snapshot.x, snapshot.z);
     const nextUrl = buildUrlWithGpsCoordinates(window.location.href, {
       area: resolvedArea,
       lat: snapshot.lat,
       lon: snapshot.lon,
       headingDeg: snapshot.headingDeg,
     });
-    const isUrlChanged = nextUrl !== lastSyncedUrlString;
-    if (isUrlChanged) {
+    if (nextUrl !== lastSyncedUrlString) {
       window.history.replaceState(null, "", nextUrl);
       lastSyncedUrlString = nextUrl;
     }
@@ -832,15 +546,15 @@ async function bootstrap() {
     lastUrlSyncHeadingDeg = snapshot.headingDeg;
   };
 
-  const COMPASS_LABELS_JA = ["北", "北東", "東", "南東", "南", "南西", "西", "北西"] as const;
-  const COMPASS_LABELS_EN = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
-
   const updateGpsDisplays = (
     pos: { x: number; z: number },
     headingAngleRad: number,
-    roadName?: string,
     forceUrlSync = false,
-  ): GpsTelemetrySnapshot => {
+  ): {
+    snapshot: GpsTelemetrySnapshot;
+    telemetry: ReturnType<typeof sampleStreetReaderTelemetry>;
+    compassLabel: string;
+  } => {
     const wgs = localToWgs84(pos.x, pos.z);
     const demTp = sampleGsiDemElevation(pos.x, pos.z);
     const fwdX = Math.sin(headingAngleRad);
@@ -854,8 +568,7 @@ async function bootstrap() {
     const locale = i18n.getLocale();
     const compassLabel =
       locale === "en" ? COMPASS_LABELS_EN[compassIdx] : COMPASS_LABELS_JA[compassIdx];
-    const streetscapeContext = computeStreetReaderContext(pos.x, pos.z, headingAngleRad, locale);
-    const resolvedRoadName = roadName ?? streetscapeContext.currentStreetName;
+    const telemetry = sampleStreetReaderTelemetry(pos.x, pos.z, headingAngleRad, locale);
 
     latestGpsTelemetry = {
       lat: wgs.lat,
@@ -864,8 +577,8 @@ async function bootstrap() {
       z: Number(pos.z.toFixed(2)),
       elevationTpM: demTp,
       headingDeg,
-      roadName: resolvedRoadName,
-      streetscapeContext,
+      roadName: telemetry.nearestRoad.displayName,
+      streetscapeContext: telemetry.context,
     };
 
     syncBrowserUrlWithGps(latestGpsTelemetry, forceUrlSync);
@@ -879,31 +592,33 @@ async function bootstrap() {
     }
     if (gpsLiveXyz) {
       gpsLiveXyz.textContent = `X: ${pos.x.toFixed(1)} · Z: ${pos.z.toFixed(1)} · TP +${demTp.toFixed(1)}m · ${compassLabel} ${headingDeg}°`;
-      gpsLiveXyz.title = streetscapeContext.sceneSummary;
+      gpsLiveXyz.title = telemetry.context.sceneSummary;
     }
     if (hudCoordStatus) {
       hudCoordStatus.textContent = `${latLonText} (X:${Math.round(pos.x)} Z:${Math.round(pos.z)})`;
     }
-    return latestGpsTelemetry;
+    return { snapshot: latestGpsTelemetry, telemetry, compassLabel };
   };
 
-  updateGpsDisplays(startPosition, startYaw, undefined, true);
+  const initialGpsResult = updateGpsDisplays(startPosition, initialLocationQuery.yawRadians, true);
 
-  gpsCopyBtn?.addEventListener("click", async () => {
+  const handleCopyGps = async (): Promise<void> => {
     const loc = latestGpsTelemetry;
     syncBrowserUrlWithGps(loc, true);
     const copyText = `${loc.lat.toFixed(6)}°N, ${loc.lon.toFixed(6)}°E (X:${loc.x.toFixed(1)}, Z:${loc.z.toFixed(1)}, Yaw:${loc.headingDeg}°, Road:${loc.roadName})`;
     try {
       await navigator.clipboard.writeText(copyText);
-      const prevLabel = gpsCopyBtn.textContent ?? "座標コピー";
-      gpsCopyBtn.textContent = "✓ コピー完了!";
-      window.setTimeout(() => {
-        if (gpsCopyBtn.textContent === "✓ コピー完了!") {
-          gpsCopyBtn.textContent = prevLabel;
-        }
-      }, 1600);
+      if (gpsCopyBtn) {
+        const prevLabel = gpsCopyBtn.textContent ?? "座標コピー";
+        gpsCopyBtn.textContent = "✓ コピー完了!";
+        window.setTimeout(() => {
+          if (gpsCopyBtn.textContent === "✓ コピー完了!") {
+            gpsCopyBtn.textContent = prevLabel;
+          }
+        }, 1600);
+      }
     } catch {
-      // クリップボード権限が無い環境でも構造化ログに正確な座標を出力する
+      // クリップボード権限非対応時はログのみ記録
     }
     logger.info("gis", "coord.copied", "現在地の緯度経度・3D座標をクリップボードへコピー", {
       lat: loc.lat,
@@ -912,14 +627,45 @@ async function bootstrap() {
       z: loc.z,
       headingDeg: loc.headingDeg,
       road: loc.roadName,
-      url: window.location.href,
     });
-    gpsCopyBtn.blur();
+    gpsCopyBtn?.blur();
+  };
+  gpsCopyBtn?.addEventListener("click", () => {
+    void handleCopyGps();
   });
 
-  let warpBannerHideTimerId: number | null = null;
-  let isWarpStreamingInProgress = false;
+  // オプション React HUD マウント（`#react-hud-mount` が存在する場合にリアクティブ層を起動）
+  const reactHudContainer = document.getElementById("react-hud-mount");
+  if (reactHudContainer) {
+    reactHudHandle = mountReactHudBridge(reactHudContainer, {
+      store,
+      initialTelemetry: {
+        speedKmh: 0,
+        gear: "D 1",
+        gps: {
+          ...initialGpsResult.snapshot,
+          compassLabel: initialGpsResult.compassLabel,
+          sceneSummary: initialGpsResult.telemetry.context.sceneSummary,
+        },
+      },
+      onCopyGps: () => {
+        void handleCopyGps();
+      },
+    });
+  }
 
+  // --- 各種サブシステム状態制御ヘルパー ---
+  const setWiperMode = (mode: WiperMode): void => {
+    store.setState({ wiperMode: mode });
+    carModel.setWiperMode(mode);
+    wiperBtns.forEach((b) => {
+      b.classList.toggle("active", b.dataset.wiper === mode);
+    });
+    logger.info("vehicle", "wiper.change", "Wiper mode updated", { wiperMode: mode });
+  };
+  setWiperMode(weatherSystem.currentWeatherCondition === "rain" ? "slow" : "off");
+
+  let warpBannerHideTimerId: number | null = null;
   const getLocalizedChunkName = (status: OpenWorldStreamingStatus): string => {
     const locale = i18n.getLocale();
     if (locale === "en") {
@@ -931,26 +677,22 @@ async function bootstrap() {
     return status.currentChunkNameJa;
   };
 
-  const syncStreamingHudAndBanner = (status: OpenWorldStreamingStatus) => {
+  const syncStreamingHudAndBanner = (status: OpenWorldStreamingStatus): void => {
     const dict = i18n.t();
     const chunkLabel = getLocalizedChunkName(status);
     const detailSummary = `${chunkLabel} · ${status.activeChunkCount}/${status.totalChunkCount} Chunks (${status.estimatedMemoryUsedMb.toFixed(0)}/${status.memoryBudgetMb} MB)`;
+    const isWarping = store.get("isWarpStreamingInProgress");
 
-    const hasLoadingDetail = loadingChunkDetail !== null;
-    if (hasLoadingDetail) {
+    if (loadingChunkDetail) {
       loadingChunkDetail.textContent = status.canRetry
         ? `⚠️ ${status.lastErrorMessage ?? "Chunk Load Error"}`
         : `STREAMING: ${detailSummary}`;
       loadingChunkDetail.style.color = status.canRetry ? "#fda4af" : "#7dd3fc";
     }
-
-    const hasLoadingRetry = loadingRetryBtn !== null;
-    if (hasLoadingRetry) {
+    if (loadingRetryBtn) {
       loadingRetryBtn.style.display = status.canRetry ? "inline-block" : "none";
     }
-
-    const hasGisStreaming = gisStreamingDisplay !== null;
-    if (hasGisStreaming) {
+    if (gisStreamingDisplay) {
       const prefetchSuffix =
         status.prefetchTargetIds.length > 0
           ? ` · +${status.prefetchTargetIds.length} Prefetch`
@@ -960,9 +702,7 @@ async function bootstrap() {
       gisStreamingDisplay.textContent = `${chunkLabel} (${status.activeChunkCount}/${status.totalChunkCount} Chunks · ${status.estimatedMemoryUsedMb.toFixed(0)}/${status.memoryBudgetMb}MB${prefetchSuffix}${evictedSuffix})`;
       gisStreamingDisplay.style.color = status.canRetry ? "#fda4af" : "#38bdf8";
     }
-
-    const hasStreamingStatus = streamingStatus !== null;
-    if (hasStreamingStatus) {
+    if (streamingStatus) {
       const stateBadge = status.canRetry
         ? "RETRY"
         : status.phase === "streaming" || status.phase === "warping"
@@ -975,11 +715,8 @@ async function bootstrap() {
           ? "#facc15"
           : "#38bdf8";
     }
-
-    const hasBanner = worldStreamingBanner !== null;
-    if (hasBanner) {
-      const shouldShowBanner =
-        isWarpStreamingInProgress || status.phase === "warping" || status.canRetry;
+    if (worldStreamingBanner) {
+      const shouldShowBanner = isWarping || status.phase === "warping" || status.canRetry;
       if (shouldShowBanner) {
         worldStreamingBanner.classList.add("is-visible");
         worldStreamingBanner.classList.toggle("has-error", status.canRetry);
@@ -988,44 +725,28 @@ async function bootstrap() {
         worldStreamingBanner.classList.remove("is-visible", "has-error");
         worldStreamingBanner.setAttribute("aria-hidden", "true");
       }
-
-      const hasBannerTitle = streamingBannerTitle !== null;
-      if (hasBannerTitle) {
+      if (streamingBannerTitle) {
         streamingBannerTitle.textContent = status.canRetry
           ? `⚠️ ${status.lastErrorMessage ?? dict.streamingBannerAreaTitle}`
-          : isWarpStreamingInProgress
+          : isWarping
             ? dict.streamingBannerAreaTitle
             : dict.streamingBannerPrefetchTitle;
       }
-
-      const hasBannerPercent = streamingBannerPercent !== null;
-      if (hasBannerPercent) {
+      if (streamingBannerPercent) {
         streamingBannerPercent.textContent = `${status.priorityLoadProgressPercent}%`;
       }
-
-      const hasBannerFill = streamingBannerFill !== null;
-      if (hasBannerFill) {
+      if (streamingBannerFill) {
         streamingBannerFill.style.width = `${status.priorityLoadProgressPercent}%`;
       }
-
-      const hasBannerDetail = streamingBannerDetail !== null;
-      if (hasBannerDetail) {
+      if (streamingBannerDetail) {
         streamingBannerDetail.textContent = detailSummary;
       }
-
-      const hasBannerRetry = streamingBannerRetryBtn !== null;
-      if (hasBannerRetry) {
-        streamingBannerRetryBtn.classList.toggle("is-visible", status.canRetry);
-      }
+      streamingBannerRetryBtn?.classList.toggle("is-visible", status.canRetry);
     }
   };
+  streamingSystem.onStatusChange(syncStreamingHudAndBanner);
 
-  streamingSystem.onStatusChange((status) => {
-    syncStreamingHudAndBanner(status);
-  });
-
-  const handleManualStreamingRetry = () => {
-    // シミュレート失敗フラグがあればクリアして再試行を成功させる
+  const handleManualStreamingRetry = (): void => {
     for (const chunkState of streamingSystem.getAllChunkStates()) {
       if (chunkState.state === "failed") {
         streamingSystem.setSimulatedChunkFailure(chunkState.definition.id, false);
@@ -1033,135 +754,85 @@ async function bootstrap() {
     }
     void streamingSystem.retryFailedChunks().then((status) => {
       syncStreamingHudAndBanner(status);
-      const isAllReady = !status.canRetry;
-      if (isAllReady && startDriveBtn) {
+      if (!status.canRetry && startDriveBtn) {
         startDriveBtn.disabled = false;
       }
     });
   };
-
   loadingRetryBtn?.addEventListener("click", handleManualStreamingRetry);
   streamingBannerRetryBtn?.addEventListener("click", handleManualStreamingRetry);
 
-  const syncGamepadHudStatus = () => {
+  const syncGamepadHudStatus = (): void => {
     const status = inputManager.getGamepadStatus();
     const localizedText = localizeGamepadStatusText(status, i18n.getLocale());
-    const hasBadge = gamepadStatusBadge !== null;
-    if (hasBadge) {
+    if (gamepadStatusBadge) {
       gamepadStatusBadge.textContent = localizedText;
       gamepadStatusBadge.classList.toggle("active", status.connected);
     }
-    const hasHudStatus = gamepadHudStatus !== null;
-    if (hasHudStatus) {
+    if (gamepadHudStatus) {
       gamepadHudStatus.textContent = localizedText;
       gamepadHudStatus.style.color = status.connected ? "#4ade80" : "#64748b";
     }
   };
-  inputManager.onGamepadStatusChange = () => {
-    syncGamepadHudStatus();
-  };
+  inputManager.onGamepadStatusChange = syncGamepadHudStatus;
   syncGamepadHudStatus();
 
-  const langBtns = document.querySelectorAll<HTMLButtonElement>(
-    "#lang-buttons button, #title-lang-buttons button",
-  );
-  const areaBtns = document.querySelectorAll<HTMLButtonElement>(
-    "#area-buttons button, #title-area-buttons button",
-  );
-  const timeBtns = document.querySelectorAll<HTMLButtonElement>("#time-buttons button");
-  const weatherBtns = document.querySelectorAll<HTMLButtonElement>("#weather-buttons button");
-  const roadSurfaceBtns = document.querySelectorAll<HTMLButtonElement>(
-    "#road-surface-buttons button",
-  );
-  const soundBtns = document.querySelectorAll<HTMLButtonElement>("#sound-buttons button");
-  const graphicsBtns = document.querySelectorAll<HTMLButtonElement>(
-    "#graphics-buttons button, #title-graphics-buttons button",
-  );
-  const boostBtns = document.querySelectorAll<HTMLButtonElement>(
-    "#boost-buttons button, #title-boost-buttons button",
-  );
-
-  const syncSoundHudTexts = () => {
+  const syncSoundHudTexts = (): void => {
     const isMuted = engineAudio.isMuted();
     const volumePct = Math.round(engineAudio.getVolume() * 100);
     const effectiveVolumePct = isMuted ? 0 : volumePct;
     const dict = i18n.t();
     soundBtns.forEach((btn) => {
-      const isTarget = btn.dataset.sound === (isMuted ? "off" : "on");
-      btn.classList.toggle("active", isTarget);
+      btn.classList.toggle("active", btn.dataset.sound === (isMuted ? "off" : "on"));
     });
-    const hasVolumeSlider = soundVolumeSlider !== null;
-    if (hasVolumeSlider) {
+    if (soundVolumeSlider) {
       soundVolumeSlider.value = String(effectiveVolumePct);
     }
-    const hasVolumeValue = soundVolumeValue !== null;
-    if (hasVolumeValue) {
+    if (soundVolumeValue) {
       soundVolumeValue.textContent = `${effectiveVolumePct}%`;
     }
-    const hasHudSoundBadge = hudSoundBadge !== null;
-    if (hasHudSoundBadge) {
+    if (hudSoundBadge) {
       hudSoundBadge.textContent = isMuted
         ? dict.soundBadgeMuted
         : `${dict.soundBadgeActive} · ${volumePct}%`;
     }
-    const hasSoundStatus = soundStatus !== null;
-    if (hasSoundStatus) {
+    if (soundStatus) {
       soundStatus.textContent = isMuted
         ? dict.soundStatusMuted
         : `${dict.soundStatusActive} (${volumePct}%)`;
       soundStatus.style.color = isMuted ? "#64748b" : "#34d399";
     }
-    const hasQuickSoundBtn = quickSoundBtn !== null;
-    if (hasQuickSoundBtn) {
+    if (quickSoundBtn) {
       quickSoundBtn.textContent = isMuted ? dict.quickSoundOff : dict.quickSoundOn;
       quickSoundBtn.classList.toggle("active", !isMuted);
     }
   };
 
-  const setSoundMuted = (muted: boolean) => {
-    const shouldUnlockAudio = !muted && engineAudio.needsUnlockRetry();
-    if (shouldUnlockAudio) {
+  const setSoundMuted = (muted: boolean): void => {
+    if (!muted && engineAudio.needsUnlockRetry()) {
       engineAudio.unlockAudio(true);
     }
-    const shouldRestoreDefaultVolume = !muted && engineAudio.getVolume() <= 0;
-    if (shouldRestoreDefaultVolume) {
+    if (!muted && engineAudio.getVolume() <= 0) {
       engineAudio.setVolume(0.75);
     }
     engineAudio.setMuted(muted);
     syncSoundHudTexts();
   };
 
-  const setSoundVolume = (nextVolume: number) => {
-    const isAudibleTarget = nextVolume > 0;
-    const shouldUnlockAudio = isAudibleTarget && engineAudio.needsUnlockRetry();
-    if (shouldUnlockAudio) {
+  soundBtns.forEach((btn) => {
+    btn.addEventListener("click", () => setSoundMuted(btn.dataset.sound === "off"));
+  });
+  soundVolumeSlider?.addEventListener("input", () => {
+    const nextRatio = Number(soundVolumeSlider.value) / 100;
+    if (nextRatio > 0 && engineAudio.needsUnlockRetry()) {
       engineAudio.unlockAudio(true);
     }
-    engineAudio.setVolume(nextVolume);
+    engineAudio.setVolume(nextRatio);
     syncSoundHudTexts();
-  };
-
-  soundBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      setSoundMuted(btn.dataset.sound === "off");
-    });
   });
-
-  const hasSoundVolumeSlider = soundVolumeSlider !== null;
-  if (hasSoundVolumeSlider) {
-    soundVolumeSlider.addEventListener("input", () => {
-      const nextRatio = Number(soundVolumeSlider.value) / 100;
-      setSoundVolume(nextRatio);
-    });
-  }
-
-  inputManager.onSoundToggle = () => {
-    setSoundMuted(!engineAudio.isMuted());
-  };
+  inputManager.onSoundToggle = () => setSoundMuted(!engineAudio.isMuted());
   inputManager.onSoundVolumeStep = (delta) => {
-    const isIncreasing = delta > 0;
-    const shouldUnlockAudio = isIncreasing && engineAudio.needsUnlockRetry();
-    if (shouldUnlockAudio) {
+    if (delta > 0 && engineAudio.needsUnlockRetry()) {
       engineAudio.unlockAudio(true);
     }
     engineAudio.adjustVolume(delta);
@@ -1169,7 +840,7 @@ async function bootstrap() {
   };
   syncSoundHudTexts();
 
-  const syncLanguageButtons = () => {
+  const syncLanguageButtons = (): void => {
     const activeLocale = i18n.getLocale();
     langBtns.forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.lang === activeLocale);
@@ -1177,12 +848,12 @@ async function bootstrap() {
   };
   syncLanguageButtons();
 
-  // 時間帯 × 天候 × 路面状態の統合反映ヘルパー
+  // 時間帯 × 天候 × 路面状態の統合反映（IBL & ポストプロセス含む）
   const applyEnvironmentState = (
     timeOfDay: TimeOfDay,
     weather: WeatherCondition,
     roadSurface?: RoadSurfaceCondition,
-  ) => {
+  ): void => {
     logger.withTrace(
       "environment",
       "environment.change",
@@ -1191,12 +862,11 @@ async function bootstrap() {
           roadSurface ?? (weather === "rain" ? "puddle" : weatherSystem.currentRoadSurface);
 
         weatherSystem.setEnvironment(timeOfDay, weather, nextRoadSurface);
+        store.setState({ timeOfDay, weather, roadSurface: weatherSystem.currentRoadSurface });
+
         cityMap.setNightMode(weatherSystem.shouldEnableHeadlights());
         carModel.setHeadlights(weatherSystem.shouldEnableHeadlights());
-        carModel.setInteriorLighting(
-          weatherSystem.currentTimeOfDay,
-          weatherSystem.currentWeatherCondition,
-        );
+        carModel.setInteriorLighting(timeOfDay, weather);
         vehiclePhysics.setRoadSurfaceCondition(weatherSystem.currentRoadSurface);
         cityMap.updateRainWetness(
           weatherSystem.wetness,
@@ -1205,21 +875,18 @@ async function bootstrap() {
         );
         renderer.shadowMap.needsUpdate = true;
 
-        const isRainWeather = weather === "rain";
-        const shouldAutoStartWiper = isRainWeather && currentWiperMode === "off";
-        const shouldAutoStopWiper = !isRainWeather && currentWiperMode !== "off";
-        if (shouldAutoStartWiper) {
+        const currentWiper = store.get("wiperMode");
+        if (weather === "rain" && currentWiper === "off") {
           setWiperMode("slow");
-        } else if (shouldAutoStopWiper) {
+        } else if (weather !== "rain" && currentWiper !== "off") {
           setWiperMode("off");
         }
 
-        updatePostProcessesForEnvironment();
+        renderPipeline.syncEnvironment(scene, weatherSystem, store.get("graphicsQuality"));
 
         const activeLocale = i18n.getLocale();
         const summary = weatherSystem.getEnvironmentSummary(activeLocale);
-        const hasClockBadge = hudClockBadge !== null;
-        if (hasClockBadge) {
+        if (hudClockBadge) {
           hudClockBadge.textContent = `${summary.clockText} (${summary.timeLabel})`;
         }
         carModel.setEnvironmentDisplay(
@@ -1228,26 +895,18 @@ async function bootstrap() {
           formatLabelPair(summary.weatherLabel, summary.roadSurfaceLabel, activeLocale),
         );
 
-        timeBtns.forEach((btn) => {
-          btn.classList.toggle("active", btn.dataset.time === timeOfDay);
-        });
-        weatherBtns.forEach((btn) => {
-          btn.classList.toggle("active", btn.dataset.weather === weather);
-        });
-        roadSurfaceBtns.forEach((btn) => {
-          btn.classList.toggle("active", btn.dataset.surface === weatherSystem.currentRoadSurface);
-        });
+        timeBtns.forEach((btn) => btn.classList.toggle("active", btn.dataset.time === timeOfDay));
+        weatherBtns.forEach((btn) =>
+          btn.classList.toggle("active", btn.dataset.weather === weather),
+        );
+        roadSurfaceBtns.forEach((btn) =>
+          btn.classList.toggle("active", btn.dataset.surface === weatherSystem.currentRoadSurface),
+        );
       },
-      {
-        timeOfDay,
-        weather,
-        roadSurface: roadSurface ?? weatherSystem.currentRoadSurface,
-        clockText: weatherSystem.getClockText(),
-      },
+      { timeOfDay, weather, roadSurface: roadSurface ?? weatherSystem.currentRoadSurface },
     );
   };
 
-  // 初期時間帯・天候・路面状態のUI＆ポストプロセス同期
   applyEnvironmentState(
     weatherSystem.currentTimeOfDay,
     weatherSystem.currentWeatherCondition,
@@ -1255,68 +914,47 @@ async function bootstrap() {
   );
   cityMap.updateDistanceCulling(activeSpawnTransform.position, 380);
 
-  // モバイル・タブレット向け HUD（クイックアクションバー・折りたたみドロワー・マルチタッチ操作パッド）初期化
+  // モバイル HUD コントローラー
   const mobileHud = new MobileHudController({
     inputManager,
-    onToggleCamera: () => {
-      const nextMode = cameraController.mode === "cockpit" ? "chase" : "cockpit";
-      setCameraMode(nextMode);
-    },
+    onToggleCamera: () => setCameraMode(cameraController.mode === "cockpit" ? "chase" : "cockpit"),
     onSelectGazePreset: (preset) => {
       const currentPreset = cameraController.getGazeState(i18n.getLocale()).preset;
-      const shouldToggleBackToForward = preset !== "forward" && currentPreset === preset;
-      applyGazePreset(shouldToggleBackToForward ? "forward" : preset);
+      applyGazePreset(preset !== "forward" && currentPreset === preset ? "forward" : preset);
     },
     onToggleArea: () => {
-      const areaCycle: readonly DriveAreaId[] = [
-        "shibuya",
-        "tokyo",
-        "shinjuku",
-        "odaiba",
-        "skytree",
-        "sangenjaya",
-      ];
-      const nextIdx = (areaCycle.indexOf(currentDriveArea) + 1) % areaCycle.length;
-      setDriveArea(areaCycle[nextIdx]);
+      const currentArea = store.get("area");
+      const nextIdx = (DRIVE_AREA_IDS.indexOf(currentArea) + 1) % DRIVE_AREA_IDS.length;
+      setDriveArea(DRIVE_AREA_IDS[nextIdx]!);
     },
-    onToggleGraphicsQuality: () => {
-      applyGraphicsQuality(getNextGraphicsQuality(currentGraphicsQuality), "quickbar");
-    },
-    onToggleSound: () => {
-      setSoundMuted(!engineAudio.isMuted());
-    },
-    onToggleLocale: () => {
-      i18n.cycleLocale();
-    },
-    onResetVehicle: () => {
-      inputManager.onResetVehicle?.();
-    },
+    onToggleGraphicsQuality: () =>
+      applyGraphicsQuality(getNextGraphicsQuality(store.get("graphicsQuality")), "quickbar"),
+    onToggleSound: () => setSoundMuted(!engineAudio.isMuted()),
+    onToggleLocale: () => i18n.cycleLocale(),
+    onResetVehicle: () => inputManager.onResetVehicle?.(),
   });
 
-  const syncMobileQuickBar = () => {
+  const syncMobileQuickBar = (): void => {
     mobileHud.syncQuickBarState({
       cameraMode: cameraController.mode,
       gazePreset: cameraController.getGazeState().preset,
-      area: currentDriveArea,
-      graphicsQuality: currentGraphicsQuality,
+      area: store.get("area"),
+      graphicsQuality: store.get("graphicsQuality"),
     });
   };
 
-  // 走行エリア切替（渋谷 <-> 東京駅・丸の内）
-  const syncAreaButtons = (area: DriveAreaId) => {
-    areaBtns.forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.area === area);
-    });
+  const syncAreaButtons = (area: DriveAreaId): void => {
+    areaBtns.forEach((btn) => btn.classList.toggle("active", btn.dataset.area === area));
     syncMobileQuickBar();
   };
-  syncAreaButtons(currentDriveArea);
+  syncAreaButtons(store.get("area"));
 
-  const setDriveArea = (area: DriveAreaId) => {
+  const setDriveArea = (area: DriveAreaId): void => {
     logger.withTrace(
       "city",
       "area.change",
       () => {
-        currentDriveArea = area;
+        store.setState({ area, isWarpStreamingInProgress: true });
         const spawn = TokyoStationMap.getAreaSpawnTransform(area);
         activeSpawnTransform = {
           position: spawn.position.clone(),
@@ -1324,9 +962,8 @@ async function bootstrap() {
         };
         vehiclePhysics.resetPosition(spawn.position, spawn.yawRadians);
         syncAreaButtons(area);
-        updateGpsDisplays(spawn.position, spawn.yawRadians, undefined, true);
+        updateGpsDisplays(spawn.position, spawn.yawRadians, true);
 
-        isWarpStreamingInProgress = true;
         if (warpBannerHideTimerId !== null) {
           window.clearTimeout(warpBannerHideTimerId);
           warpBannerHideTimerId = null;
@@ -1339,24 +976,21 @@ async function bootstrap() {
             headingAngleRad: spawn.yawRadians,
             onProgress: (pct, status) => {
               syncStreamingHudAndBanner(status);
-              const isTitleStillShowing = !isTitleScreenDismissed;
-              if (isTitleStillShowing) {
+              if (!store.get("isTitleScreenDismissed")) {
                 updateLoadingProgress(80 + Math.round(pct * 0.2), "loadingStagePriorityChunks");
               }
             },
           })
           .then((status) => {
-            isWarpStreamingInProgress = false;
+            store.setState({ isWarpStreamingInProgress: false });
             const maxDrawDist = streamingSystem.getBudgetProfile().activeRadiusM;
             cityMap.updateDistanceCulling(spawn.position, maxDrawDist, true);
             renderer.shadowMap.needsUpdate = true;
             syncStreamingHudAndBanner(status);
 
-            const isTitleStillShowing = !isTitleScreenDismissed && !status.canRetry;
-            if (isTitleStillShowing) {
+            if (!store.get("isTitleScreenDismissed") && !status.canRetry) {
               updateLoadingProgress(100, "loadingStageReady");
             }
-
             if (!status.canRetry) {
               warpBannerHideTimerId = window.setTimeout(() => {
                 warpBannerHideTimerId = null;
@@ -1365,143 +999,118 @@ async function bootstrap() {
             }
           });
       },
-      {
-        area,
-        spawnX: TokyoStationMap.getAreaSpawnTransform(area).position.x,
-        spawnZ: TokyoStationMap.getAreaSpawnTransform(area).position.z,
-      },
+      { area },
     );
   };
 
   areaBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       const rawArea = btn.dataset.area;
-      const validAreaSet = new Set<DriveAreaId>([
-        "shibuya",
-        "tokyo",
-        "shinjuku",
-        "odaiba",
-        "skytree",
-        "sangenjaya",
-      ]);
-      const nextArea: DriveAreaId =
-        rawArea && validAreaSet.has(rawArea as DriveAreaId) ? (rawArea as DriveAreaId) : "shibuya";
-      setDriveArea(nextArea);
+      const isKnownArea = (DRIVE_AREA_IDS as readonly string[]).includes(rawArea ?? "");
+      setDriveArea(isKnownArea ? (rawArea as DriveAreaId) : "shibuya");
     });
   });
-
   inputManager.onAreaToggle = () => {
-    const areaCycle: readonly DriveAreaId[] = [
-      "shibuya",
-      "tokyo",
-      "shinjuku",
-      "odaiba",
-      "skytree",
-      "sangenjaya",
-    ];
-    const nextIdx = (areaCycle.indexOf(currentDriveArea) + 1) % areaCycle.length;
-    setDriveArea(areaCycle[nextIdx]);
+    const currentArea = store.get("area");
+    const nextIdx = (DRIVE_AREA_IDS.indexOf(currentArea) + 1) % DRIVE_AREA_IDS.length;
+    setDriveArea(DRIVE_AREA_IDS[nextIdx]!);
   };
 
-  // 時間帯ボタンイベント
   timeBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const nextTime = btn.dataset.time as TimeOfDay;
-      applyEnvironmentState(
-        nextTime,
-        weatherSystem.currentWeatherCondition,
-        weatherSystem.currentRoadSurface,
-      );
+      const nextTime = btn.dataset.time;
+      if (
+        nextTime === "morning" ||
+        nextTime === "day" ||
+        nextTime === "sunset" ||
+        nextTime === "night"
+      ) {
+        applyEnvironmentState(
+          nextTime,
+          weatherSystem.currentWeatherCondition,
+          weatherSystem.currentRoadSurface,
+        );
+      }
     });
   });
-
-  // キーボード [T] での時間帯サイクル切替
   inputManager.onTimeToggle = () => {
-    const order: TimeOfDay[] = ["morning", "day", "sunset", "night"];
+    const order: readonly TimeOfDay[] = ["morning", "day", "sunset", "night"];
     const nextIdx = (order.indexOf(weatherSystem.currentTimeOfDay) + 1) % order.length;
     applyEnvironmentState(
-      order[nextIdx],
+      order[nextIdx]!,
       weatherSystem.currentWeatherCondition,
       weatherSystem.currentRoadSurface,
     );
   };
 
-  // 天候ボタンイベント（晴天 / 曇天 / 雨天）
   weatherBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const nextWeather = btn.dataset.weather as WeatherCondition;
-      const autoSurface: RoadSurfaceCondition =
-        nextWeather === "rain" ? "puddle" : weatherSystem.currentRoadSurface;
-      applyEnvironmentState(weatherSystem.currentTimeOfDay, nextWeather, autoSurface);
+      const nextWeather = btn.dataset.weather;
+      if (nextWeather === "clear" || nextWeather === "cloudy" || nextWeather === "rain") {
+        const autoSurface: RoadSurfaceCondition =
+          nextWeather === "rain" ? "puddle" : weatherSystem.currentRoadSurface;
+        applyEnvironmentState(weatherSystem.currentTimeOfDay, nextWeather, autoSurface);
+      }
     });
   });
 
-  // 路面状態ボタンイベント（乾燥 / 雨上がり / 水たまり）
   roadSurfaceBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const nextSurface = btn.dataset.surface as RoadSurfaceCondition;
-      applyEnvironmentState(
-        weatherSystem.currentTimeOfDay,
-        weatherSystem.currentWeatherCondition,
-        nextSurface,
-      );
+      const nextSurface = btn.dataset.surface;
+      if (nextSurface === "dry" || nextSurface === "wet" || nextSurface === "puddle") {
+        applyEnvironmentState(
+          weatherSystem.currentTimeOfDay,
+          weatherSystem.currentWeatherCondition,
+          nextSurface,
+        );
+      }
     });
   });
-
-  // キーボード [G] での路面状態サイクル切替
   inputManager.onRoadSurfaceToggle = () => {
-    const order: RoadSurfaceCondition[] = ["dry", "wet", "puddle"];
+    const order: readonly RoadSurfaceCondition[] = ["dry", "wet", "puddle"];
     const nextIdx = (order.indexOf(weatherSystem.currentRoadSurface) + 1) % order.length;
     applyEnvironmentState(
       weatherSystem.currentTimeOfDay,
       weatherSystem.currentWeatherCondition,
-      order[nextIdx],
+      order[nextIdx]!,
     );
   };
 
-  // カメラ視点切り替え
-  const setCameraMode = (mode: CameraMode) => {
+  // カメラ & 視線
+  const setCameraMode = (mode: CameraMode): void => {
+    store.setState({ cameraMode: mode });
     cameraController.setMode(mode);
-    const cameraBtns = document.querySelectorAll<HTMLButtonElement>("#camera-buttons button");
-    cameraBtns.forEach((b) => {
-      b.classList.toggle("active", b.dataset.camera === mode);
-    });
+    cameraBtns.forEach((b) => b.classList.toggle("active", b.dataset.camera === mode));
     syncMobileQuickBar();
     logger.info("camera", "camera.change", "Camera view mode changed", { cameraMode: mode });
   };
-
-  const cameraBtns = document.querySelectorAll<HTMLButtonElement>("#camera-buttons button");
   cameraBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const mode = btn.dataset.camera as CameraMode;
-      setCameraMode(mode);
+      const mode = btn.dataset.camera;
+      if (mode === "cockpit" || mode === "chase") {
+        setCameraMode(mode);
+      }
     });
   });
-  inputManager.onCameraToggle = () => {
-    const nextMode = cameraController.mode === "cockpit" ? "chase" : "cockpit";
-    setCameraMode(nextMode);
-  };
+  inputManager.onCameraToggle = () =>
+    setCameraMode(cameraController.mode === "cockpit" ? "chase" : "cockpit");
 
-  // 視線（Gaze）プリセット＆ドラッグ変更連携
-  const gazeBtns = document.querySelectorAll<HTMLButtonElement>("#gaze-buttons button");
   let lastSyncedGazeKey = "";
-  const syncGazeHud = () => {
+  const syncGazeHud = (): void => {
     const currentLocale = i18n.getLocale();
     const gazeState = cameraController.getGazeState(currentLocale);
     const yawDeg = Math.round(THREE.MathUtils.radToDeg(gazeState.yawRad));
     const pitchDeg = Math.round(THREE.MathUtils.radToDeg(gazeState.pitchRad));
     const nextGazeKey = `${gazeState.preset}|${yawDeg}|${pitchDeg}|${cameraController.mode}|${currentLocale}`;
-    const isUnchanged = nextGazeKey === lastSyncedGazeKey;
-    if (isUnchanged) {
+    if (nextGazeKey === lastSyncedGazeKey) {
       return;
     }
     lastSyncedGazeKey = nextGazeKey;
-
-    gazeBtns.forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.gaze === gazeState.preset);
-    });
-    const hasGazeBadge = hudGazeBadge !== null;
-    if (hasGazeBadge) {
+    store.setState({ gazePreset: gazeState.preset });
+    gazeBtns.forEach((btn) =>
+      btn.classList.toggle("active", btn.dataset.gaze === gazeState.preset),
+    );
+    if (hudGazeBadge) {
       const yawText = yawDeg > 0 ? `+${yawDeg}°` : `${yawDeg}°`;
       const pitchText = pitchDeg > 0 ? `+${pitchDeg}°` : `${pitchDeg}°`;
       hudGazeBadge.textContent = `${gazeState.label} (${yawText}, ${pitchText})`;
@@ -1509,7 +1118,7 @@ async function bootstrap() {
     syncMobileQuickBar();
   };
 
-  const applyGazePreset = (preset: GazePreset, isImmediate = false) => {
+  const applyGazePreset = (preset: GazePreset, isImmediate = false): void => {
     logger.withTrace(
       "camera",
       "gaze.change",
@@ -1520,111 +1129,87 @@ async function bootstrap() {
       { preset, cameraMode: cameraController.mode },
     );
   };
-
   gazeBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const preset = btn.dataset.gaze as GazePreset;
-      applyGazePreset(preset);
+      const preset = btn.dataset.gaze as GazePreset | undefined;
+      if (preset) {
+        applyGazePreset(preset);
+      }
     });
   });
-
   inputManager.onGazePreset = (preset) => {
     const currentPreset = cameraController.getGazeState(i18n.getLocale()).preset;
-    // 同じ非正面プリセットキーを再度押した場合は素早く正面視線へ戻すトグル動作にする
-    const shouldToggleBackToForward = preset !== "forward" && currentPreset === preset;
-    applyGazePreset(shouldToggleBackToForward ? "forward" : preset);
+    applyGazePreset(preset !== "forward" && currentPreset === preset ? "forward" : preset);
   };
-
   inputManager.onGazeDragDelta = (deltaYawRad, deltaPitchRad) => {
     cameraController.addGazeDelta(deltaYawRad, deltaPitchRad, true);
     syncGazeHud();
   };
 
-  // URLクエリパラメータ（?time=...&weather=...&surface=...&camera=...&gaze=...&yaw=...&pitch=...）による初期状態オーバーライド
-  const queryTime = urlParams.get("time") as TimeOfDay | null;
-  const queryWeather = urlParams.get("weather") as WeatherCondition | null;
-  const querySurface = urlParams.get("surface") as RoadSurfaceCondition | null;
-  const queryCamera = urlParams.get("camera") as CameraMode | null;
-  const queryGaze = urlParams.get("gaze") as GazePreset | null;
-  const rawQueryYaw = urlParams.get("yaw");
-  const rawQueryPitch = urlParams.get("pitch");
-  const hasEnvQuery = queryTime !== null || queryWeather !== null || querySurface !== null;
-  if (hasEnvQuery) {
+  // URL クエリによる初期環境・カメラ・視線オーバーライド
+  if (urlQuery.time || urlQuery.weather || urlQuery.roadSurface) {
     applyEnvironmentState(
-      queryTime ?? weatherSystem.currentTimeOfDay,
-      queryWeather ?? weatherSystem.currentWeatherCondition,
-      querySurface ?? weatherSystem.currentRoadSurface,
+      urlQuery.time ?? weatherSystem.currentTimeOfDay,
+      urlQuery.weather ?? weatherSystem.currentWeatherCondition,
+      urlQuery.roadSurface ?? weatherSystem.currentRoadSurface,
     );
   }
-  const hasCameraQuery = queryCamera === "cockpit" || queryCamera === "chase";
-  if (hasCameraQuery) {
-    setCameraMode(queryCamera);
+  if (urlQuery.camera) {
+    setCameraMode(urlQuery.camera);
   }
-  const validGazePresets: GazePreset[] = [
-    "forward",
-    "right_mirror",
-    "left_mirror",
-    "rearview_mirror",
-    "dashboard",
-    "right_shoulder",
-    "left_shoulder",
-  ];
-  const hasValidGazePresetQuery = queryGaze !== null && validGazePresets.includes(queryGaze);
-  const hasExplicitYawOrPitch = rawQueryYaw !== null || rawQueryPitch !== null;
-  if (hasValidGazePresetQuery) {
-    applyGazePreset(queryGaze, true);
-  } else if (hasExplicitYawOrPitch) {
-    const parsedYawDeg = rawQueryYaw !== null ? Number(rawQueryYaw) : 0;
-    const parsedPitchDeg = rawQueryPitch !== null ? Number(rawQueryPitch) : 0;
-    const yawRad = THREE.MathUtils.degToRad(Number.isFinite(parsedYawDeg) ? parsedYawDeg : 0);
-    const pitchRad = THREE.MathUtils.degToRad(Number.isFinite(parsedPitchDeg) ? parsedPitchDeg : 0);
-    cameraController.setGazeAngles(yawRad, pitchRad, true);
+  if (urlQuery.gaze && urlQuery.gaze !== "free") {
+    applyGazePreset(urlQuery.gaze, true);
+  } else if (urlQuery.yawDeg !== undefined || urlQuery.pitchDeg !== undefined) {
+    cameraController.setGazeAngles(
+      THREE.MathUtils.degToRad(urlQuery.yawDeg ?? 0),
+      THREE.MathUtils.degToRad(urlQuery.pitchDeg ?? 0),
+      true,
+    );
     syncGazeHud();
   }
 
-  const wiperBtns = document.querySelectorAll<HTMLButtonElement>("#wiper-buttons button");
   wiperBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const mode = btn.dataset.wiper as WiperMode;
-      setWiperMode(mode);
+      const mode = btn.dataset.wiper;
+      if (mode === "off" || mode === "slow" || mode === "fast") {
+        setWiperMode(mode);
+      }
     });
   });
   inputManager.onWiperToggle = () => {
-    const modes: WiperMode[] = ["off", "slow", "fast"];
-    const nextIndex = (modes.indexOf(currentWiperMode) + 1) % modes.length;
-    setWiperMode(modes[nextIndex]);
+    const modes: readonly WiperMode[] = ["off", "slow", "fast"];
+    const nextIdx = (modes.indexOf(store.get("wiperMode")) + 1) % modes.length;
+    setWiperMode(modes[nextIdx]!);
   };
 
-  // ウインカー（方向指示器: Q=左 / E=右 / Z=ハザード）制御 & ステアリング戻り自動キャンセル & フラッシャーリレー音連携
-  let currentTurnSignalState: TurnSignalState = "off";
+  // ウインカー制御
   let hasTurnSignalReachedSteerThreshold = false;
-
-  const syncTurnSignalHud = () => {
+  const syncTurnSignalHud = (): void => {
     const dict = i18n.t();
+    const state = store.get("turnSignal");
     const blinkOn = carModel.isTurnSignalBlinkOn();
-    turnSignalBtns.forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.turnSignal === currentTurnSignalState);
-    });
+    turnSignalBtns.forEach((btn) =>
+      btn.classList.toggle("active", btn.dataset.turnSignal === state),
+    );
     const statusText =
-      currentTurnSignalState === "left"
+      state === "left"
         ? dict.turnSignalStatusLeft
-        : currentTurnSignalState === "right"
+        : state === "right"
           ? dict.turnSignalStatusRight
-          : currentTurnSignalState === "hazard"
+          : state === "hazard"
             ? dict.turnSignalStatusHazard
             : dict.turnSignalStatusOff;
     const badgeText =
-      currentTurnSignalState === "left"
+      state === "left"
         ? "◀ LEFT"
-        : currentTurnSignalState === "right"
+        : state === "right"
           ? "RIGHT ▶"
-          : currentTurnSignalState === "hazard"
+          : state === "hazard"
             ? "◀▶ HAZARD"
             : "OFF";
-    const isTurnActive = currentTurnSignalState !== "off";
-    const isHazard = currentTurnSignalState === "hazard";
-    const hasHudBadge = hudTurnSignalBadge !== null;
-    if (hasHudBadge) {
+    const isTurnActive = state !== "off";
+    const isHazard = state === "hazard";
+    if (hudTurnSignalBadge) {
       hudTurnSignalBadge.textContent = badgeText;
       hudTurnSignalBadge.style.color = !isTurnActive
         ? "#64748b"
@@ -1636,8 +1221,7 @@ async function bootstrap() {
             ? "#4ade80"
             : "#14532d";
     }
-    const hasStatus = turnSignalStatus !== null;
-    if (hasStatus) {
+    if (turnSignalStatus) {
       turnSignalStatus.textContent = statusText;
       turnSignalStatus.classList.toggle("is-active-turn", isTurnActive && !isHazard && blinkOn);
       turnSignalStatus.classList.toggle("is-active-hazard", isHazard && blinkOn);
@@ -1648,194 +1232,139 @@ async function bootstrap() {
   const setTurnSignalState = (
     nextState: TurnSignalState,
     source: "keyboard" | "ui" | "auto_cancel" | "reset" | "init" = "keyboard",
-  ) => {
-    const isUnchanged = currentTurnSignalState === nextState && source !== "init";
-    if (isUnchanged) {
+  ): void => {
+    if (store.get("turnSignal") === nextState && source !== "init") {
       return;
     }
     logger.withTrace(
       "vehicle",
       "turnSignal.change",
       () => {
-        currentTurnSignalState = nextState;
+        store.setState({ turnSignal: nextState });
         hasTurnSignalReachedSteerThreshold = false;
         carModel.setTurnSignal(nextState);
         syncTurnSignalHud();
       },
-      {
-        turnSignal: nextState,
-        source,
-      },
+      { turnSignal: nextState, source },
     );
   };
 
   const toggleTurnSignal = (
     target: "left" | "right" | "hazard",
     source: "keyboard" | "ui" = "keyboard",
-  ) => {
-    const shouldUnlockAudio = engineAudio.needsUnlockRetry();
-    if (shouldUnlockAudio) {
+  ): void => {
+    if (engineAudio.needsUnlockRetry()) {
       engineAudio.unlockAudio(true);
     }
-    const nextState: TurnSignalState = currentTurnSignalState === target ? "off" : target;
-    setTurnSignalState(nextState, source);
+    setTurnSignalState(store.get("turnSignal") === target ? "off" : target, source);
   };
 
   carModel.onTurnSignalBlinkPhaseChange = (blinkOn) => {
     engineAudio.triggerTurnSignalClick(blinkOn);
     syncTurnSignalHud();
   };
-
   turnSignalBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const rawTarget = btn.dataset.turnSignal as TurnSignalState | undefined;
-      const isOffTarget = !rawTarget || rawTarget === "off";
-      if (isOffTarget) {
+      const raw = btn.dataset.turnSignal;
+      if (raw === "left" || raw === "right" || raw === "hazard") {
+        toggleTurnSignal(raw, "ui");
+      } else {
         setTurnSignalState("off", "ui");
-        return;
       }
-      toggleTurnSignal(rawTarget, "ui");
     });
   });
+  inputManager.onTurnSignalToggle = (target) => toggleTurnSignal(target, "keyboard");
+  setTurnSignalState(urlQuery.turnSignal ?? "off", "init");
 
-  inputManager.onTurnSignalToggle = (target) => {
-    toggleTurnSignal(target, "keyboard");
-  };
-
-  const rawQueryBlinker = urlParams.get("blinker") ?? urlParams.get("turnSignal");
-  const isInitialBlinkerValid =
-    rawQueryBlinker === "left" ||
-    rawQueryBlinker === "right" ||
-    rawQueryBlinker === "hazard" ||
-    rawQueryBlinker === "off";
-  setTurnSignalState(isInitialBlinkerValid ? rawQueryBlinker : "off", "init");
-
-  // モーションブラー切り替え
-  const setBlurMode = (enabled: boolean) => {
-    motionBlurEnabled = enabled;
-    const blurBtns = document.querySelectorAll<HTMLButtonElement>("#blur-buttons button");
-    blurBtns.forEach((b) => {
-      b.classList.toggle("active", b.dataset.blur === (enabled ? "on" : "off"));
-    });
-    const hasBlurStatus = blurStatus !== null;
-    if (hasBlurStatus) {
+  // モーションブラー & グラフィック品質連動
+  const setBlurMode = (enabled: boolean): void => {
+    store.setState({ motionBlurEnabled: enabled });
+    blurBtns.forEach((b) =>
+      b.classList.toggle("active", b.dataset.blur === (enabled ? "on" : "off")),
+    );
+    if (blurStatus) {
       const dict = i18n.t();
       blurStatus.textContent = enabled ? dict.blurStatusActive : dict.blurStatusOff;
       blurStatus.style.color = enabled ? "#a855f7" : "#64748b";
     }
     logger.info("postprocess", "motionBlur.change", "Motion blur toggled", { enabled });
   };
-
-  const blurBtns = document.querySelectorAll<HTMLButtonElement>("#blur-buttons button");
   blurBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      setBlurMode(btn.dataset.blur === "on");
-    });
+    btn.addEventListener("click", () => setBlurMode(btn.dataset.blur === "on"));
   });
-  inputManager.onBlurToggle = () => {
-    setBlurMode(!motionBlurEnabled);
-  };
+  inputManager.onBlurToggle = () => setBlurMode(!store.get("motionBlurEnabled"));
 
-  // グラフィック品質（高: high / 中: medium / 低: low）三段階切り替え
-  const syncGraphicsHudTexts = () => {
-    const localizedGfx = localizeGraphicsQualityTexts(currentGraphicsQuality, i18n.getLocale());
-    const hasHudGraphicsBadge = hudGraphicsBadge !== null;
-    if (hasHudGraphicsBadge) {
+  const syncGraphicsHudTexts = (): void => {
+    const quality = store.get("graphicsQuality");
+    const localizedGfx = localizeGraphicsQualityTexts(quality, i18n.getLocale());
+    if (hudGraphicsBadge) {
       hudGraphicsBadge.textContent = localizedGfx.badgeText;
     }
-    const hasGraphicsStatus = graphicsStatus !== null;
-    if (hasGraphicsStatus) {
+    if (graphicsStatus) {
       graphicsStatus.textContent = localizedGfx.hudStatusText;
       graphicsStatus.style.color =
-        currentGraphicsQuality === "high"
-          ? "#38bdf8"
-          : currentGraphicsQuality === "medium"
-            ? "#facc15"
-            : "#94a3b8";
+        quality === "high" ? "#38bdf8" : quality === "medium" ? "#facc15" : "#94a3b8";
     }
   };
 
   const applyGraphicsQuality = (
     quality: GraphicsQuality,
     source: "init" | "ui" | "quickbar" | "keyboard" = "ui",
-  ) => {
+  ): void => {
     const preset = getGraphicsQualityPreset(quality);
     logger.withTrace(
       "graphics",
       "graphics.change",
       () => {
-        currentGraphicsQuality = preset.quality;
-
+        store.setState({ graphicsQuality: preset.quality });
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.maxPixelRatio));
         renderer.shadowMap.enabled = preset.shadowsEnabled;
         renderer.shadowMap.type = preset.shadowMapType;
         renderer.shadowMap.needsUpdate = true;
 
-        const scaledSize = computeScaledRenderDimensions(
-          window.innerWidth,
-          window.innerHeight,
-          preset.renderScale,
-        );
-        depthFogPass.setSize(scaledSize.width, scaledSize.height);
-        lensFlarePass.setSize(scaledSize.width, scaledSize.height);
-        motionBlurPass.setSize(scaledSize.width, scaledSize.height);
-
+        renderPipeline.setSize(window.innerWidth, window.innerHeight, preset.quality);
         weatherSystem.setGraphicsQuality(preset.quality);
         carModel.setGraphicsQuality(preset.quality);
         streamingSystem.setQualityProfile(preset.quality);
-        setBlurMode(preset.postProcessMotionBlur);
-        updatePostProcessesForEnvironment();
+        shibuyaTextureManager.setGraphicsQuality(
+          preset.quality,
+          renderer.capabilities.getMaxAnisotropy(),
+        );
+        Procedural3DTextureGenerator.setGraphicsQuality(preset.quality);
 
-        graphicsBtns.forEach((btn) => {
-          btn.classList.toggle("active", btn.dataset.graphics === preset.quality);
-        });
+        setBlurMode(preset.postProcessMotionBlur);
+        renderPipeline.syncEnvironment(scene, weatherSystem, preset.quality);
+
+        graphicsBtns.forEach((btn) =>
+          btn.classList.toggle("active", btn.dataset.graphics === preset.quality),
+        );
         syncGraphicsHudTexts();
         syncMobileQuickBar();
       },
-      {
-        quality: preset.quality,
-        source,
-        renderScale: preset.renderScale,
-        maxPixelRatio: preset.maxPixelRatio,
-        shadowsEnabled: preset.shadowsEnabled,
-        shadowMapSize: preset.shadowMapSize,
-        cloudMarchSteps: preset.cloudMarchSteps,
-        cloudSunSteps: preset.cloudSunSteps,
-        rainParticleCount: preset.rainParticleCount,
-        mirrorRenderInterval: preset.mirrorRenderInterval,
-      },
+      { quality: preset.quality, source },
     );
   };
-
   graphicsBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const rawQuality = btn.dataset.graphics;
-      const nextQuality: GraphicsQuality = isGraphicsQuality(rawQuality) ? rawQuality : "high";
-      applyGraphicsQuality(nextQuality, "ui");
+      const raw = btn.dataset.graphics;
+      applyGraphicsQuality(isGraphicsQuality(raw) ? raw : "high", "ui");
     });
   });
+  inputManager.onGraphicsQualityToggle = () =>
+    applyGraphicsQuality(getNextGraphicsQuality(store.get("graphicsQuality")), "keyboard");
+  applyGraphicsQuality(initialQuality, "init");
 
-  inputManager.onGraphicsQualityToggle = () => {
-    applyGraphicsQuality(getNextGraphicsQuality(currentGraphicsQuality), "keyboard");
-  };
-
-  // 初期グラフィック品質の適用（URLクエリ ?graphics=... または既定 "high"）
-  applyGraphicsQuality(currentGraphicsQuality, "init");
-
-  // /boost オプション（シェーダー全バリアント事前プリビルド）の制御と同期
-  let boostEnabled = parseBoostOption(window.location);
-  let shaderPrebuilt = false;
+  // /boost シェーダー事前プリビルド
   let lastPrebuildDurationMs: number | null = null;
   let lastPrebuildReport: ShaderPrebuildReport | null = null;
-
-  const syncBoostHudTexts = () => {
+  const syncBoostHudTexts = (): void => {
     const dict = getUiTranslations(i18n.getLocale());
-    boostBtns.forEach((btn) => {
-      const isTarget = btn.dataset.boost === (boostEnabled ? "on" : "off");
-      btn.classList.toggle("active", isTarget);
-    });
-    const hasBoostBadge = hudBoostBadge !== null;
-    if (hasBoostBadge) {
+    const boostEnabled = store.get("boostEnabled");
+    const shaderPrebuilt = store.get("shaderPrebuilt");
+    boostBtns.forEach((btn) =>
+      btn.classList.toggle("active", btn.dataset.boost === (boostEnabled ? "on" : "off")),
+    );
+    if (hudBoostBadge) {
       hudBoostBadge.textContent =
         shaderPrebuilt && boostEnabled
           ? dict.boostBadgePrebuilt
@@ -1843,8 +1372,7 @@ async function bootstrap() {
             ? dict.boostBadgeOn
             : dict.boostBadgeOff;
     }
-    const hasBoostStatus = boostStatus !== null;
-    if (hasBoostStatus) {
+    if (boostStatus) {
       boostStatus.textContent = boostEnabled ? dict.boostStatusPrebuilt : dict.boostStatusOff;
       boostStatus.style.color = boostEnabled ? "#34d399" : "#64748b";
     }
@@ -1855,105 +1383,71 @@ async function bootstrap() {
       "graphics",
       "shader.prebuild",
       async (span) => {
-        // 非同期 GLB アセット（車両、東京駅丸の内駅舎、渋谷ストリーム、街路樹）および
-        // ロード完了コールバック内で付与される 3D プロシージャル onBeforeCompile シェーダーの構築完了を待つ
-        // さらに渋谷ストリートビュー実写テクスチャ群の事前プリロードも完了させる
         await Promise.all([
           cityMap.waitForModelsLoaded(),
           carModel.waitForModelsLoaded(),
           shibuyaTextureManager.preloadAll(),
         ]);
-
         const report = await prebuildSceneShaders({
           renderer,
           scene,
           cameras: [cameraController.camera, carModel.rearCamera],
-          postProcessPasses: [depthFogPass, lensFlarePass, motionBlurPass],
+          postProcessPasses: [
+            renderPipeline.depthFogPass,
+            renderPipeline.lensFlarePass,
+            renderPipeline.motionBlurPass,
+          ],
         });
-        // プリビルド完了後、現在の車両位置に基づく距離カリング・多段階LODを再適用する
         cityMap.updateDistanceCulling(activeSpawnTransform.position, 380, true);
-        shaderPrebuilt = true;
+        store.setState({ shaderPrebuilt: true });
         lastPrebuildDurationMs = report.durationMs;
         lastPrebuildReport = report;
         syncBoostHudTexts();
-
         logger.info(
           "graphics",
           "shader.prebuild.completed",
-          `Shader prebuild completed (async=${report.usedAsyncCompile}) in ${report.durationMs}ms`,
-          {
-            trigger,
-            usedAsyncCompile: report.usedAsyncCompile,
-            compiledScenesCount: report.compiledScenesCount,
-            compiledObjectsCount: report.compiledObjectsCount,
-            temporarilyRevealedObjectsCount: report.temporarilyRevealedObjectsCount,
-            compiledMaterialsCount: report.compiledMaterialsCount,
-            compiledCamerasCount: report.compiledCamerasCount,
-            compiledPostProcessCount: report.compiledPostProcessCount,
-            durationMs: report.durationMs,
-          },
+          `Shader prebuild completed in ${report.durationMs}ms`,
+          { trigger, ...report },
           { trace: span },
         );
         return report;
       },
-      { trigger, boostEnabled },
+      { trigger },
     );
-  };
-
-  const setBoostOption = async (enabled: boolean, trigger: "ui") => {
-    boostEnabled = enabled;
-    const nextUrl = buildUrlWithBoostOption(window.location, enabled);
-    window.history.replaceState(null, "", nextUrl);
-    syncBoostHudTexts();
-
-    logger.info("graphics", "boost.toggle", `Shader prebuild boost option set to ${enabled}`, {
-      boostEnabled: enabled,
-      trigger,
-      shaderPrebuilt,
-      nextUrl,
-    });
-
-    if (enabled) {
-      await runShaderPrebuild(trigger);
-    }
   };
 
   boostBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const nextEnabled = btn.dataset.boost === "on";
-      void setBoostOption(nextEnabled, "ui");
-    });
-  });
-
-  syncBoostHudTexts();
-
-  // 表示言語（日本語 / English / 中文）切り替え連携
-  langBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const rawLang = btn.dataset.lang;
-      const isValidLocale = isSupportedLocale(rawLang);
-      if (isValidLocale) {
-        i18n.setLocale(rawLang);
+      const enabled = btn.dataset.boost === "on";
+      store.setState({ boostEnabled: enabled });
+      window.history.replaceState(null, "", buildUrlWithBoostOption(window.location, enabled));
+      syncBoostHudTexts();
+      if (enabled) {
+        void runShaderPrebuild("ui");
       }
     });
   });
+  syncBoostHudTexts();
 
-  inputManager.onLocaleToggle = () => {
-    i18n.cycleLocale();
-  };
+  // 多言語切替
+  langBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (isSupportedLocale(btn.dataset.lang)) {
+        i18n.setLocale(btn.dataset.lang);
+      }
+    });
+  });
+  inputManager.onLocaleToggle = () => i18n.cycleLocale();
 
-  // Why ここで logger.withTrace("i18n", "locale.change") を重ねて呼ばないか:
-  // I18nManager.setLocale() が既に "i18n" / "locale.change" のトレーススパンを開始してリスナーを呼ぶため、
-  // ここで同名の withTrace をネストすると1回の言語切替で重複した完了ログが出力されてしまうため。
-  i18n.onChange((locale) => {
+  const unsubscribeI18n = i18n.onChange((locale) => {
+    store.setState({ locale });
     applyDocumentTranslations(locale);
     updateLoadingProgress(currentLoadingPercent, currentLoadingStageKey);
     carModel.setLocale(locale);
     syncLanguageButtons();
 
     const summary = weatherSystem.getEnvironmentSummary(locale);
-    const hasClockBadge = hudClockBadge !== null;
-    if (hasClockBadge) {
+    if (hudClockBadge) {
       hudClockBadge.textContent = `${summary.clockText} (${summary.timeLabel})`;
     }
     carModel.setEnvironmentDisplay(
@@ -1961,37 +1455,30 @@ async function bootstrap() {
       summary.timeLabel,
       formatLabelPair(summary.weatherLabel, summary.roadSurfaceLabel, locale),
     );
-
     syncGazeHud();
     syncTurnSignalHud();
     syncSoundHudTexts();
-    setBlurMode(motionBlurEnabled);
+    setBlurMode(store.get("motionBlurEnabled"));
     syncGraphicsHudTexts();
     syncBoostHudTexts();
     syncGamepadHudStatus();
     syncStreamingHudAndBanner(streamingSystem.getStatus());
   });
 
-  // 車両リセット（現在選択中の走行エリアの初期スポーン座標へ戻す）
+  // 車両リセット
   inputManager.onResetVehicle = () => {
     setTurnSignalState("off", "reset");
     vehiclePhysics.resetPosition(activeSpawnTransform.position, activeSpawnTransform.yawRadians);
     cityMap.updateDistanceCulling(activeSpawnTransform.position, 380, true);
-    updateGpsDisplays(
-      activeSpawnTransform.position,
-      activeSpawnTransform.yawRadians,
-      undefined,
-      true,
-    );
+    updateGpsDisplays(activeSpawnTransform.position, activeSpawnTransform.yawRadians, true);
     logger.info("vehicle", "vehicle.reset", "Vehicle reset to start position", {
-      area: currentDriveArea,
+      area: store.get("area"),
       x: activeSpawnTransform.position.x,
-      y: activeSpawnTransform.position.y,
       z: activeSpawnTransform.position.z,
     });
   };
 
-  // 道路標識作成・配置システム UI 初期化
+  // 道路標識ビルダー UI
   const signCreatorUI = new RoadSignCreatorUI({
     signSystem: cityMap.signSystem,
     getVehiclePose: () => {
@@ -2019,136 +1506,123 @@ async function bootstrap() {
     },
     getPlacedCustomSigns: () => cityMap.getCustomRoadSigns(),
   });
-  inputManager.onSignCreatorToggle = () => {
-    signCreatorUI.toggle();
+  inputManager.onSignCreatorToggle = () => signCreatorUI.toggle();
+
+  // Web アセット管理システム UI（動的 import による遅延ロードで初期バンドルを削減）
+  let assetManagerUIInstance: AssetManagerUI | null = null;
+  const applyModelTransformToScene = (model: {
+    id: string;
+    scale: [number, number, number];
+    offset: [number, number, number];
+  }): void => {
+    const targetGroup =
+      model.id === "car"
+        ? carModel.glbModelGroup
+        : model.id === "tokyo_station"
+          ? cityMap.glbStationGroup
+          : model.id === "shibuya_stream"
+            ? cityMap.glbShibuyaStreamGroup
+            : null;
+    if (targetGroup) {
+      targetGroup.scale.set(model.scale[0], model.scale[1], model.scale[2]);
+      targetGroup.position.set(model.offset[0], model.offset[1], model.offset[2]);
+    }
   };
 
-  // Web アセット管理システム UI 初期化（モデル・3Dテクスチャ・道路・標識・天候・YAML・/boost 統合管理）
-  const assetManagerUI = new AssetManagerUI({
-    manager: assetManager,
-    bridge: {
-      onApplyModelToScene: (model) => {
-        const isCarModel = model.id === "car" && carModel.glbModelGroup !== null;
-        if (isCarModel && carModel.glbModelGroup) {
-          carModel.glbModelGroup.scale.set(model.scale[0], model.scale[1], model.scale[2]);
-          carModel.glbModelGroup.position.set(model.offset[0], model.offset[1], model.offset[2]);
-        }
-        const isStationModel = model.id === "tokyo_station" && cityMap.glbStationGroup !== null;
-        if (isStationModel && cityMap.glbStationGroup) {
-          cityMap.glbStationGroup.scale.set(model.scale[0], model.scale[1], model.scale[2]);
-          cityMap.glbStationGroup.position.set(model.offset[0], model.offset[1], model.offset[2]);
-        }
-        const isShibuyaStream =
-          model.id === "shibuya_stream" && cityMap.glbShibuyaStreamGroup !== null;
-        if (isShibuyaStream && cityMap.glbShibuyaStreamGroup) {
-          cityMap.glbShibuyaStreamGroup.scale.set(model.scale[0], model.scale[1], model.scale[2]);
-          cityMap.glbShibuyaStreamGroup.position.set(
-            model.offset[0],
-            model.offset[1],
-            model.offset[2],
+  const ensureAssetManagerUI = async (): Promise<AssetManagerUI> => {
+    if (assetManagerUIInstance) {
+      return assetManagerUIInstance;
+    }
+    const { AssetManagerUI: AssetManagerUIClass } = await import("./assets/assetManagerUI");
+    assetManagerUIInstance = new AssetManagerUIClass({
+      manager: assetManager,
+      bridge: {
+        onApplyModelToScene: (model) => {
+          applyModelTransformToScene(model);
+          renderer.shadowMap.needsUpdate = true;
+        },
+        onApplyTexture3DToScene: () => {
+          renderer.shadowMap.needsUpdate = true;
+        },
+        onApplyRoadToScene: (road) => {
+          cityMap.applyRoadDefinitionOverride(road);
+          renderer.shadowMap.needsUpdate = true;
+        },
+        onApplySignToScene: (sign) => {
+          cityMap.removeCustomRoadSign(sign.id);
+          cityMap.addCustomRoadSign(sign);
+          vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
+          vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
+          cityMap.setNightMode(weatherSystem.shouldEnableHeadlights());
+          renderer.shadowMap.needsUpdate = true;
+        },
+        onRemoveSignFromScene: (signId) => {
+          cityMap.removeCustomRoadSign(signId);
+          vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
+          vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
+          renderer.shadowMap.needsUpdate = true;
+        },
+        onApplyWeatherPresetToScene: (preset) => {
+          const mappedWeather: WeatherCondition = preset.rain.enabled
+            ? "rain"
+            : preset.id === "cloudy"
+              ? "cloudy"
+              : "clear";
+          const mappedSurface: RoadSurfaceCondition = preset.rain.enabled ? "puddle" : "wet";
+          const mappedTime: TimeOfDay =
+            preset.id === "sunset" || preset.id === "night" || preset.id === "morning"
+              ? preset.id
+              : weatherSystem.currentTimeOfDay;
+          applyEnvironmentState(mappedTime, mappedWeather, mappedSurface);
+          weatherSystem.applyPreset(preset);
+          cityMap.updateRainWetness(
+            weatherSystem.wetness,
+            performance.now() * 0.001,
+            weatherSystem.getPuddleEnvironmentParams(),
           );
-        }
-        renderer.shadowMap.needsUpdate = true;
-      },
-      onApplyTexture3DToScene: () => {
-        renderer.shadowMap.needsUpdate = true;
-      },
-      onApplyRoadToScene: (road) => {
-        cityMap.applyRoadDefinitionOverride(road);
-        renderer.shadowMap.needsUpdate = true;
-      },
-      onApplySignToScene: (sign) => {
-        cityMap.removeCustomRoadSign(sign.id);
-        cityMap.addCustomRoadSign(sign);
-        vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
-        vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
-        cityMap.setNightMode(weatherSystem.shouldEnableHeadlights());
-        renderer.shadowMap.needsUpdate = true;
-      },
-      onRemoveSignFromScene: (signId) => {
-        cityMap.removeCustomRoadSign(signId);
-        vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
-        vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
-        renderer.shadowMap.needsUpdate = true;
-      },
-      onApplyWeatherPresetToScene: (preset) => {
-        const mappedWeather: WeatherCondition = preset.rain.enabled
-          ? "rain"
-          : preset.id === "cloudy"
-            ? "cloudy"
-            : "clear";
-        const mappedSurface: RoadSurfaceCondition = preset.rain.enabled ? "puddle" : "wet";
-        const mappedTime: TimeOfDay =
-          preset.id === "sunset"
-            ? "sunset"
-            : preset.id === "night"
-              ? "night"
-              : preset.id === "morning"
-                ? "morning"
-                : weatherSystem.currentTimeOfDay;
-        applyEnvironmentState(mappedTime, mappedWeather, mappedSurface);
-        weatherSystem.applyPreset(preset);
-        cityMap.updateRainWetness(
-          weatherSystem.wetness,
-          performance.now() * 0.001,
-          weatherSystem.getPuddleEnvironmentParams(),
-        );
-        updatePostProcessesForEnvironment();
-        renderer.shadowMap.needsUpdate = true;
-      },
-      onManifestReloaded: () => {
-        const currentManifest = assetManager.getManifest();
-        for (const model of currentManifest.models) {
-          const isCarModel = model.id === "car" && carModel.glbModelGroup !== null;
-          if (isCarModel && carModel.glbModelGroup) {
-            carModel.glbModelGroup.scale.set(model.scale[0], model.scale[1], model.scale[2]);
-            carModel.glbModelGroup.position.set(model.offset[0], model.offset[1], model.offset[2]);
+          renderPipeline.syncEnvironment(scene, weatherSystem, store.get("graphicsQuality"));
+          renderer.shadowMap.needsUpdate = true;
+        },
+        onManifestReloaded: () => {
+          for (const model of assetManager.getManifest().models) {
+            applyModelTransformToScene(model);
           }
-          const isStationModel = model.id === "tokyo_station" && cityMap.glbStationGroup !== null;
-          if (isStationModel && cityMap.glbStationGroup) {
-            cityMap.glbStationGroup.scale.set(model.scale[0], model.scale[1], model.scale[2]);
-            cityMap.glbStationGroup.position.set(model.offset[0], model.offset[1], model.offset[2]);
-          }
-          const isShibuyaStream =
-            model.id === "shibuya_stream" && cityMap.glbShibuyaStreamGroup !== null;
-          if (isShibuyaStream && cityMap.glbShibuyaStreamGroup) {
-            cityMap.glbShibuyaStreamGroup.scale.set(model.scale[0], model.scale[1], model.scale[2]);
-            cityMap.glbShibuyaStreamGroup.position.set(
-              model.offset[0],
-              model.offset[1],
-              model.offset[2],
-            );
-          }
-        }
-        const defaultPreset = assetManager.getDefaultWeather();
-        weatherSystem.applyPreset(defaultPreset);
-        updatePostProcessesForEnvironment();
-        renderer.shadowMap.needsUpdate = true;
+          weatherSystem.applyPreset(assetManager.getDefaultWeather());
+          renderPipeline.syncEnvironment(scene, weatherSystem, store.get("graphicsQuality"));
+          renderer.shadowMap.needsUpdate = true;
+        },
+        onTriggerShaderPrebuild: async () => {
+          store.setState({ boostEnabled: true });
+          window.history.replaceState(null, "", buildUrlWithBoostOption(window.location, true));
+          return await runShaderPrebuild("ui");
+        },
+        getShaderBoostState: () => ({
+          enabled: store.get("boostEnabled"),
+          prebuilt: store.get("shaderPrebuilt"),
+          lastReport: lastPrebuildReport,
+        }),
       },
-      onTriggerShaderPrebuild: async () => {
-        boostEnabled = true;
-        const nextUrl = buildUrlWithBoostOption(window.location, true);
-        window.history.replaceState(null, "", nextUrl);
-        return await runShaderPrebuild("ui");
-      },
-      getShaderBoostState: () => ({
-        enabled: boostEnabled,
-        prebuilt: shaderPrebuilt,
-        lastReport: lastPrebuildReport,
-      }),
-    },
-  });
-  inputManager.onAssetManagerToggle = () => {
-    assetManagerUI.toggle();
+    });
+    return assetManagerUIInstance;
   };
 
-  // URL パス (/assets, /boost/assets) またはクエリ (?assets=1) 指定時は起動時にアセット管理システムを開く
-  const shouldOpenAssetManagerOnBoot = parseAssetManagerOption(window.location);
-  if (shouldOpenAssetManagerOnBoot) {
-    assetManagerUI.open();
+  for (const btnId of [
+    "open-asset-manager-btn",
+    "quick-asset-manager-btn",
+    "title-open-asset-manager-btn",
+  ]) {
+    document.getElementById(btnId)?.addEventListener("click", () => {
+      void ensureAssetManagerUI().then((ui) => ui.open());
+    });
+  }
+  inputManager.onAssetManagerToggle = () => {
+    void ensureAssetManagerUI().then((ui) => ui.toggle());
+  };
+  if (shouldAutoOpenAssetManager(window.location)) {
+    void ensureAssetManagerUI().then((ui) => ui.open());
   }
 
-  // 8.2 初期位置周辺の必須チャンクを優先ロード（Playable First オープンワールドストリーミング）
+  // 初期位置周辺チャンク優先ロード & /boost プリビルド
   updateLoadingProgress(82, "loadingStagePriorityChunks");
   const initialStreamingStatus = await streamingSystem.loadPriorityAreaAround(
     activeSpawnTransform.position.x,
@@ -2169,80 +1643,65 @@ async function bootstrap() {
   );
   syncStreamingHudAndBanner(initialStreamingStatus);
 
-  // /boost オプションが有効な場合は、起動時に全3Dシーン＋ポストプロセスシェーダーを事前プリビルドする
-  if (boostEnabled) {
+  if (store.get("boostEnabled")) {
     updateLoadingProgress(95, "loadingStageShaderPrebuild");
     await runShaderPrebuild("bootstrap");
   }
-
-  // ローディング完了（100%）& タイトル画面スタート制御
   if (!initialStreamingStatus.canRetry) {
     updateLoadingProgress(100, "loadingStageReady");
   }
-  let isTitleScreenDismissed = false;
-  const dismissTitleScreen = (trigger: string) => {
-    if (isTitleScreenDismissed) {
+
+  // タイトル画面制御
+  const dismissTitleScreen = (trigger: string): void => {
+    if (store.get("isTitleScreenDismissed")) {
       return;
     }
-    isTitleScreenDismissed = true;
-    const hasOverlay = titleScreenOverlay !== null;
-    if (hasOverlay) {
+    store.setState({ isTitleScreenDismissed: true });
+    if (titleScreenOverlay) {
       titleScreenOverlay.classList.add("is-hidden");
       titleScreenOverlay.setAttribute("aria-hidden", "true");
     }
-    const isUserGestureTrigger = trigger !== "url_query";
-    if (isUserGestureTrigger) {
+    if (trigger !== "url_query") {
       engineAudio.unlockAudio(true);
     }
     logger.info("bootstrap", "titleScreen.dismiss", "Title screen dismissed and drive started", {
       trigger,
-      area: currentDriveArea,
-      graphicsQuality: currentGraphicsQuality,
-      boostEnabled,
-      shaderPrebuilt,
-      locale: i18n.getLocale(),
+      area: store.get("area"),
+      graphicsQuality: store.get("graphicsQuality"),
     });
   };
 
   inputManager.onUserInteraction = () => {
-    const shouldUnlockOnInteraction = isTitleScreenDismissed && engineAudio.needsUnlockRetry();
-    if (shouldUnlockOnInteraction) {
+    if (store.get("isTitleScreenDismissed") && engineAudio.needsUnlockRetry()) {
       engineAudio.unlockAudio(true);
     }
   };
-
-  const hasStartBtn = startDriveBtn !== null;
-  if (hasStartBtn) {
+  if (startDriveBtn) {
     startDriveBtn.disabled = false;
-    startDriveBtn.addEventListener("click", () => {
-      dismissTitleScreen("click");
-    });
+    startDriveBtn.addEventListener("click", () => dismissTitleScreen("click"));
   }
 
-  window.addEventListener("keydown", (event) => {
-    const isLinkElementFocused =
-      event.target instanceof HTMLElement && event.target.closest("a[href]") !== null;
-    if (isLinkElementFocused) {
+  const handleTitleStartKeyDown = (event: KeyboardEvent): void => {
+    if (event.target instanceof HTMLElement && event.target.closest("a[href]") !== null) {
       return;
     }
-    const isStartKey =
-      !isTitleScreenDismissed &&
+    if (
+      !store.get("isTitleScreenDismissed") &&
       (event.code === "Enter" ||
         event.code === "Space" ||
         event.code === "KeyW" ||
-        event.code === "ArrowUp");
-    if (isStartKey) {
+        event.code === "ArrowUp")
+    ) {
       dismissTitleScreen(`key:${event.code}`);
     }
-  });
+  };
+  window.addEventListener("keydown", handleTitleStartKeyDown);
 
-  const shouldAutoStart =
-    urlParams.get("autostart") === "1" ||
-    hasValidQueryLatLon ||
-    hasValidQueryX ||
-    hasValidQueryZ ||
-    hasValidQueryHeading;
-  if (shouldAutoStart) {
+  if (
+    urlQuery.autostart ||
+    initialLocationQuery.hasCustomCoordinates ||
+    initialLocationQuery.hasHeadingQuery
+  ) {
     dismissTitleScreen("url_query");
   }
 
@@ -2253,134 +1712,115 @@ async function bootstrap() {
     speedKmh = 0,
     forceUrlSync = true,
   ) => {
-    const inferredArea: DriveAreaId = x < -345 ? "shibuya" : "tokyo";
-    const hasAreaChanged = inferredArea !== currentDriveArea;
-    if (hasAreaChanged) {
-      currentDriveArea = inferredArea;
-      syncAreaButtons(currentDriveArea);
+    const inferredArea = detectDriveArea(x, z);
+    if (inferredArea !== store.get("area")) {
+      store.setState({ area: inferredArea });
+      syncAreaButtons(inferredArea);
     }
-    // Why y = groundY + 0.62m (wheelRadius 0.34 + equilibriumSuspensionLength 0.262 - wheelConnectionY (-0.02) ≈ 0.622m):
-    // 渋谷エリアの3D起伏標高へ追従させつつ1,980kg車重の静的サスペンション平衡高へ配置し、路面下へのめり込み・反発パルスを防止する
-    const groundY = x < -395 ? sampleShibuyaTerrainY(x, z) : 0;
+    const groundY = isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0;
     const targetPos = new THREE.Vector3(x, groundY + 0.62, z);
-    activeSpawnTransform = {
-      position: targetPos.clone(),
-      yawRadians: headingRad,
-    };
+    activeSpawnTransform = { position: targetPos.clone(), yawRadians: headingRad };
     vehiclePhysics.resetPosition(targetPos, headingRad);
     const speedMs = speedKmh / 3.6;
-    const vx = Math.sin(headingRad) * speedMs;
-    const vz = Math.cos(headingRad) * speedMs;
     const status = streamingSystem.updateFrame({
       vehicleX: x,
       vehicleZ: z,
-      velocityX: vx,
-      velocityZ: vz,
+      velocityX: Math.sin(headingRad) * speedMs,
+      velocityZ: Math.cos(headingRad) * speedMs,
       headingAngleRad: headingRad,
       speedKmh,
       deltaSeconds: 0.05,
     });
     const budgetActiveRadius = streamingSystem.getBudgetProfile().activeRadiusM;
-    const cullingDistanceM = Math.max(280, Math.min(420, budgetActiveRadius));
-    cityMap.updateDistanceCulling(targetPos, cullingDistanceM, true);
-    updateGpsDisplays(targetPos, headingRad, undefined, forceUrlSync);
+    cityMap.updateDistanceCulling(
+      targetPos,
+      Math.max(280, Math.min(420, budgetActiveRadius)),
+      true,
+    );
+    updateGpsDisplays(targetPos, headingRad, forceUrlSync);
     return status;
   };
 
-  window.addEventListener("popstate", () => {
-    const parsed = parseUrlLocationQuery(window.location.search, currentDriveArea);
+  const handlePopState = (): void => {
+    const parsed = parseUrlLocationQuery(window.location.search, store.get("area"));
     if (parsed.hasCustomCoordinates) {
       teleportVehicleToLocal(parsed.x, parsed.z, parsed.yawRadians, 0, false);
-    } else if (parsed.area !== currentDriveArea) {
+    } else if (parsed.area !== store.get("area")) {
       setDriveArea(parsed.area);
     }
-  });
-
-  // デバッグ・E2E検証用にオープンワールドストリーミングAPIを window へ公開
-  (window as unknown as { __DEEP_DRIVE_STREAMING__?: unknown }).__DEEP_DRIVE_STREAMING__ = {
-    getStatus: () => streamingSystem.getStatus(),
-    getAllChunks: () => streamingSystem.getAllChunkStates(),
-    getBudget: () => streamingSystem.getBudgetProfile(),
-    getLodStats: () => cityMap.getLodStats(),
-    setQualityProfile: (quality: GraphicsQuality, isMobileOverride?: boolean) =>
-      streamingSystem.setQualityProfile(quality, isMobileOverride),
-    warpToArea: (area: DriveAreaId) => {
-      setDriveArea(area);
-      return streamingSystem.getStatus();
-    },
-    teleportVehicle: (x: number, z: number, headingRad = 0, speedKmh = 0) =>
-      teleportVehicleToLocal(x, z, headingRad, speedKmh, true),
-    simulateFailureAndTrigger: async (chunkId: WorldChunkId) => {
-      streamingSystem.forceEvictChunk(chunkId);
-      streamingSystem.setSimulatedChunkFailure(chunkId, true);
-      const chunk = streamingSystem.getChunkState(chunkId);
-      if (!chunk) {
-        return streamingSystem.getStatus();
-      }
-      const centerX = (chunk.definition.bounds.minX + chunk.definition.bounds.maxX) * 0.5;
-      const centerZ = (chunk.definition.bounds.minZ + chunk.definition.bounds.maxZ) * 0.5;
-      return streamingSystem.loadPriorityAreaAround(centerX, centerZ, {
-        isWarp: false,
-      });
-    },
-    retryFailedChunks: () => handleManualStreamingRetry(),
-    forceEvictChunk: (chunkId: WorldChunkId) => streamingSystem.forceEvictChunk(chunkId),
   };
+  window.addEventListener("popstate", handlePopState);
 
-  // デバッグ・外部参照用に現在地 GPS / 3D 座標 / StreetReaderAI 空間コンテキスト API を window へ公開
-  (window as unknown as { __DEEP_DRIVE_GPS__?: unknown }).__DEEP_DRIVE_GPS__ = {
-    getCurrentLocation: () => ({ ...latestGpsTelemetry }),
-    getStreetscapeContext: () => latestGpsTelemetry.streetscapeContext ?? null,
-    teleportToLatLon: (lat: number, lon: number, headingDeg = 0) => {
-      const local = wgs84ToLocal(lat, lon);
-      const yawRad = compassHeadingDegToLocalYawRad(lat, lon, headingDeg);
-      return teleportVehicleToLocal(local.x, local.z, yawRad, 0, true);
-    },
-  };
-
+  // デバッグブリッジ（DEV 環境または ?debug=1 時のみ公開）
   const trafficSignalController = cityMap.getTrafficSignalController();
-  (window as unknown as { __DEEP_DRIVE_SIGNALS__?: unknown }).__DEEP_DRIVE_SIGNALS__ = {
-    getIntersections: () => trafficSignalController.getIntersectionSummaries(),
-    getElapsedSeconds: () => trafficSignalController.getElapsedSeconds(),
-    setPaused: (paused: boolean) => trafficSignalController.setPaused(paused),
-    setElapsedSeconds: (sec: number) => trafficSignalController.setElapsedSeconds(sec),
-  };
-
   const sidewalkSystem = cityMap.getSidewalkSystem();
-  (window as unknown as { __DEEP_DRIVE_SIDEWALKS__?: unknown }).__DEEP_DRIVE_SIDEWALKS__ = {
-    getSummary: () => sidewalkSystem.getNetworkSummary(),
-    getNetwork: () => sidewalkSystem.getSidewalkNetwork(),
-    getMaterialStats: () => sidewalkSystem.materials.getCachedMaterialStats(),
-    isPointOnSidewalk: (x: number, z: number) => sidewalkSystem.isPointOnSidewalk(x, z),
-    findNearestSidewalk: (x: number, z: number, maxDist?: number) =>
-      sidewalkSystem.findNearestSidewalk(x, z, maxDist),
-  };
-
   const roadInfrastructure = cityMap.getRoadInfrastructure();
-  (window as unknown as { __DEEP_DRIVE_ROAD_SYSTEMS__?: unknown }).__DEEP_DRIVE_ROAD_SYSTEMS__ = {
-    getFullSummary: () => roadInfrastructure.getFullSummary(),
-    auditAll: () =>
-      roadInfrastructure.auditAll(scene, {
-        elevationSampler: sampleShibuyaTerrainY,
-        elevationRegionFilter: (x) => x < -395,
-      }),
-  };
-
-  // デバッグ・自動検証用に主要コンポーネントを window へ公開
-  (window as unknown as { __DEEP_DRIVE_DEV__?: unknown }).__DEEP_DRIVE_DEV__ = {
-    carModel,
-    cameraController,
-    vehiclePhysics,
-    weatherSystem,
-    scene,
-    renderer,
-    cityMap,
+  installDebugBridge({
     laneGraph,
-    trafficSignalController,
-    sidewalkSystem,
-    roadInfrastructure,
-    setDebugLanesVisible,
-  };
+    streaming: {
+      getStatus: () => streamingSystem.getStatus(),
+      getAllChunks: () => streamingSystem.getAllChunkStates(),
+      getBudget: () => streamingSystem.getBudgetProfile(),
+      getLodStats: () => cityMap.getLodStats(),
+      setQualityProfile: (quality: GraphicsQuality, isMobileOverride?: boolean) =>
+        streamingSystem.setQualityProfile(quality, isMobileOverride),
+      warpToArea: (area: DriveAreaId) => {
+        setDriveArea(area);
+        return streamingSystem.getStatus();
+      },
+      teleportVehicle: (x: number, z: number, headingRad = 0, speedKmh = 0) =>
+        teleportVehicleToLocal(x, z, headingRad, speedKmh, true),
+      retryFailedChunks: handleManualStreamingRetry,
+      forceEvictChunk: (chunkId: WorldChunkId) => streamingSystem.forceEvictChunk(chunkId),
+    },
+    gps: {
+      getCurrentLocation: () => ({ ...latestGpsTelemetry }),
+      getStreetscapeContext: () => latestGpsTelemetry.streetscapeContext ?? null,
+      teleportToLatLon: (lat: number, lon: number, headingDeg = 0) => {
+        const local = wgs84ToLocal(lat, lon);
+        const yawRad = compassHeadingDegToLocalYawRad(lat, lon, headingDeg);
+        return teleportVehicleToLocal(local.x, local.z, yawRad, 0, true);
+      },
+    },
+    signals: {
+      getIntersections: () => trafficSignalController.getIntersectionSummaries(),
+      getElapsedSeconds: () => trafficSignalController.getElapsedSeconds(),
+      setPaused: (paused: boolean) => trafficSignalController.setPaused(paused),
+      setElapsedSeconds: (sec: number) => trafficSignalController.setElapsedSeconds(sec),
+    },
+    sidewalks: {
+      getSummary: () => sidewalkSystem.getNetworkSummary(),
+      getNetwork: () => sidewalkSystem.getSidewalkNetwork(),
+      getMaterialStats: () => sidewalkSystem.materials.getCachedMaterialStats(),
+      isPointOnSidewalk: (x: number, z: number) => sidewalkSystem.isPointOnSidewalk(x, z),
+      findNearestSidewalk: (x: number, z: number, maxDist?: number) =>
+        sidewalkSystem.findNearestSidewalk(x, z, maxDist),
+    },
+    roadSystems: {
+      getFullSummary: () => roadInfrastructure.getFullSummary(),
+      auditAll: () =>
+        roadInfrastructure.auditAll(scene, {
+          elevationSampler: sampleShibuyaTerrainY,
+          elevationRegionFilter: (x) => x < -395,
+        }),
+    },
+    dev: {
+      store,
+      carModel,
+      cameraController,
+      vehiclePhysics,
+      weatherSystem,
+      renderPipeline,
+      scene,
+      renderer,
+      cityMap,
+      laneGraph,
+      trafficSignalController,
+      sidewalkSystem,
+      roadInfrastructure,
+      setDebugLanesVisible,
+    },
+  });
 
   logger.info(
     "bootstrap",
@@ -2388,27 +1828,21 @@ async function bootstrap() {
     "Antigravity Deep Drive initialized",
     {
       locale: i18n.getLocale(),
-      area: currentDriveArea,
-      timeOfDay: weatherSystem.currentTimeOfDay,
-      weather: weatherSystem.currentWeatherCondition,
-      cameraMode: cameraController.mode,
-      graphicsQuality: currentGraphicsQuality,
-      boostEnabled,
-      shaderPrebuilt,
+      area: store.get("area"),
+      graphicsQuality: store.get("graphicsQuality"),
+      boostEnabled: store.get("boostEnabled"),
       shaderPrebuildDurationMs: lastPrebuildDurationMs,
-      initialStreamingStatus: streamingSystem.getStatus(),
     },
     { trace: bootTrace },
   );
 
-  // リサイズハンドラ（モバイル Chrome のアドレスバー伸縮に伴う visualViewport リサイズにも追従）
+  // リサイズハンドラ
   let adaptivePixelRatioScale = 1.0;
-  let lastAppliedRenderWidth = 0;
-  let lastAppliedRenderHeight = 0;
-  const handleResize = () => {
+  const handleResize = (): void => {
     const width = window.innerWidth;
     const height = Math.max(window.innerHeight, 1);
-    const activePreset = getGraphicsQualityPreset(currentGraphicsQuality);
+    const quality = store.get("graphicsQuality");
+    const activePreset = getGraphicsQualityPreset(quality);
     renderer.setSize(width, height);
     renderer.setPixelRatio(
       Math.max(
@@ -2417,25 +1851,18 @@ async function bootstrap() {
       ),
     );
     cameraController.onResize(width / height);
-    const scaledSize = computeScaledRenderDimensions(
-      width,
-      height,
-      activePreset.renderScale * adaptivePixelRatioScale,
+    renderPipeline.setSize(
+      Math.round(width * adaptivePixelRatioScale),
+      Math.round(height * adaptivePixelRatioScale),
+      quality,
     );
-    const hasRenderTargetSizeChanged =
-      scaledSize.width !== lastAppliedRenderWidth || scaledSize.height !== lastAppliedRenderHeight;
-    if (hasRenderTargetSizeChanged) {
-      lastAppliedRenderWidth = scaledSize.width;
-      lastAppliedRenderHeight = scaledSize.height;
-      depthFogPass.setSize(scaledSize.width, scaledSize.height);
-      lensFlarePass.setSize(scaledSize.width, scaledSize.height);
-      motionBlurPass.setSize(scaledSize.width, scaledSize.height);
-    }
   };
   window.addEventListener("resize", handleResize);
   window.visualViewport?.addEventListener("resize", handleResize);
 
   // --- メインループ ---
+  let rafId = 0;
+  let isDisposed = false;
   let lastTime = performance.now();
   const reusableCarPos = new THREE.Vector3();
   const reusableCarVelocity = new THREE.Vector3();
@@ -2450,8 +1877,11 @@ async function bootstrap() {
   let smoothedFrameMs = 16.6;
   let lastGovernorResizeFrame = -180;
 
-  function animate() {
-    requestAnimationFrame(animate);
+  const animate = (): void => {
+    if (isDisposed) {
+      return;
+    }
+    rafId = requestAnimationFrame(animate);
 
     const currentTime = performance.now();
     const rawFrameMs = Math.max(1, currentTime - lastTime);
@@ -2460,77 +1890,52 @@ async function bootstrap() {
     lastTime = currentTime;
     frameCounter += 1;
 
-    // 30fps (33.3ms/frame) 維持のための動的解像度ガバナー
-    // Why 単発フレームスパイクでの即時リサイズや頻繁な RenderTarget 再生成を行わないか:
-    // WebGLRenderTarget.setSize() が高頻度で呼ばれるとオフスクリーンバッファが再確保・クリアされ、
-    // 走行中に画面全体が一瞬チカチカと点滅する原因になるため、十分なクールダウン（180フレーム以上）を設ける。
-    const canRunResolutionGovernor =
-      isTitleScreenDismissed &&
-      frameCounter - lastGovernorResizeFrame >= 180 &&
-      frameCounter % 60 === 0;
-    if (canRunResolutionGovernor) {
-      const isSustainedBelowTargetFps = smoothedFrameMs > 34.0 && adaptivePixelRatioScale > 0.65;
-      const hasSustainedHeadroom = smoothedFrameMs < 16.0 && adaptivePixelRatioScale < 1.0;
-      if (isSustainedBelowTargetFps) {
+    const isDismissed = store.get("isTitleScreenDismissed");
+    if (isDismissed && frameCounter - lastGovernorResizeFrame >= 180 && frameCounter % 60 === 0) {
+      if (smoothedFrameMs > 34.0 && adaptivePixelRatioScale > 0.65) {
         adaptivePixelRatioScale = Math.max(0.65, adaptivePixelRatioScale - 0.15);
         lastGovernorResizeFrame = frameCounter;
         handleResize();
-      } else if (hasSustainedHeadroom) {
+      } else if (smoothedFrameMs < 16.0 && adaptivePixelRatioScale < 1.0) {
         adaptivePixelRatioScale = Math.min(1.0, adaptivePixelRatioScale + 0.1);
         lastGovernorResizeFrame = frameCounter;
         handleResize();
       }
     }
 
-    // 1. 入力取得（タイトル画面表示中はゲームパッドスロットル開始判定のみ行い、アイドルフレームは3D再描画をスキップする）
     const rawInput = inputManager.getInput();
-    const hasGamepadStartThrottle = !isTitleScreenDismissed && rawInput.throttle > 0.25;
-    if (hasGamepadStartThrottle) {
+    if (!isDismissed && rawInput.throttle > 0.25) {
       dismissTitleScreen("gamepad_throttle");
     }
-
-    // Why タイトル画面表示中（#title-screen-overlay が画面を覆っている状態）は初回背景描画後の毎フレーム 3D フル描画を間引くか:
-    // 走行開始前に毎フレーム物理ステップ・Canvas2D ナビ/メーター再描画・3D シーン描画を回すと GPU/CPU を無意味に消費し、
-    // 統合 GPU や SwiftShader 環境で 30fps を大きく割り込むため、初回フレーム描画後は 30 フレームに 1 回のみ背景を更新する。
-    const isTitleOverlayIdleFrame =
-      !isTitleScreenDismissed && frameCounter > 1 && frameCounter % 30 !== 0;
-    if (isTitleOverlayIdleFrame) {
+    if (!store.get("isTitleScreenDismissed") && frameCounter > 1 && frameCounter % 30 !== 0) {
       return;
     }
 
-    const activeInput = isTitleScreenDismissed
+    const activeInput = store.get("isTitleScreenDismissed")
       ? rawInput
       : { throttle: 0, brake: 1, steer: 0, handbrake: true };
-    if (isTitleScreenDismissed) {
-      const maxPhysicsSubStep = 1 / 60;
-      const subStepCount = Math.min(4, Math.max(1, Math.ceil(dt / maxPhysicsSubStep)));
-      const subDt = dt / subStepCount;
-      for (let stepIdx = 0; stepIdx < subStepCount; stepIdx += 1) {
-        vehiclePhysics.update(subDt, activeInput);
-        physics.step(subDt);
-      }
+    if (store.get("isTitleScreenDismissed")) {
+      physics.stepFixed(dt, (fixedDt) => {
+        vehiclePhysics.update(fixedDt, activeInput);
+      });
     }
 
-    // 2. 車両ステート同期 & オープンワールドチャンクストリーミング & エリア・距離カリング更新
     const vehicleState = vehiclePhysics.getState();
-    // ステアリング操舵後の直進復帰によるウインカー自動キャンセル（左折/右折後に舵角が中立付近へ戻ったら自動消灯）
-    const isDirectionalTurnSignal =
-      currentTurnSignalState === "left" || currentTurnSignalState === "right";
-    if (isDirectionalTurnSignal) {
+    const currentTurnSignal = store.get("turnSignal");
+    if (currentTurnSignal === "left" || currentTurnSignal === "right") {
       const isSteeredTowardSignal =
-        (currentTurnSignalState === "left" && vehicleState.steeringAngle >= 0.18) ||
-        (currentTurnSignalState === "right" && vehicleState.steeringAngle <= -0.18) ||
+        (currentTurnSignal === "left" && vehicleState.steeringAngle >= 0.18) ||
+        (currentTurnSignal === "right" && vehicleState.steeringAngle <= -0.18) ||
         Math.abs(vehicleState.steeringAngle) >= 0.22;
       if (isSteeredTowardSignal) {
         hasTurnSignalReachedSteerThreshold = true;
       }
-      const hasReturnedNearCenter =
-        hasTurnSignalReachedSteerThreshold && Math.abs(vehicleState.steeringAngle) <= 0.05;
-      if (hasReturnedNearCenter) {
+      if (hasTurnSignalReachedSteerThreshold && Math.abs(vehicleState.steeringAngle) <= 0.05) {
         setTurnSignalState("off", "auto_cancel");
       }
     }
-    vehicleState.turnSignal = currentTurnSignalState;
+    vehicleState.turnSignal = store.get("turnSignal");
+
     const carPos = reusableCarPos.set(
       vehicleState.position.x,
       vehicleState.position.y,
@@ -2541,8 +1946,8 @@ async function bootstrap() {
       vehicleState.velocity.y,
       vehicleState.velocity.z,
     );
-    const canUpdateStreamingFrame = !isWarpStreamingInProgress;
-    if (canUpdateStreamingFrame) {
+
+    if (!store.get("isWarpStreamingInProgress")) {
       streamingSystem.updateFrame({
         vehicleX: carPos.x,
         vehicleZ: carPos.z,
@@ -2554,24 +1959,19 @@ async function bootstrap() {
       });
     }
     const isUnderFrameBudgetStress = rawFrameMs > 30.0 || smoothedFrameMs > 28.0;
-    const shouldUpdateDistanceCulling = frameCounter === 1 || frameCounter % 4 === 1;
-    if (shouldUpdateDistanceCulling) {
+    if (frameCounter === 1 || frameCounter % 4 === 1) {
       const budgetActiveRadius = streamingSystem.getBudgetProfile().activeRadiusM;
-      const cullingDistanceM = Math.max(280, Math.min(420, budgetActiveRadius));
-      cityMap.updateDistanceCulling(carPos, cullingDistanceM);
+      cityMap.updateDistanceCulling(carPos, Math.max(280, Math.min(420, budgetActiveRadius)));
     }
 
-    // 3. 時間帯 & 天候 & 雨シミュレーション & リアルタイム交通信号フェーズ更新
-    weatherSystem.update(dt, carPos, carVelocity);
+    weatherSystem.update(dt, carPos, carVelocity, vehicleState.headingAngle);
     const puddleEnvParams = weatherSystem.getPuddleEnvironmentParams();
     cityMap.updateRainWetness(weatherSystem.wetness, currentTime * 0.001, puddleEnvParams);
     cityMap.updateTrafficSignals(dt);
 
-    // 4. 車体メッシュ & ワイパー & フロントガラス更新（環境ラベル更新は時間帯・天候・言語切替時のみイベント駆動で実行）
     carModel.setWindshieldEnvironment(puddleEnvParams);
     carModel.update(dt, vehicleState, weatherSystem.rainIntensity);
 
-    // 4.05 ガードレール・デリネーター再帰反射シェーダーへ左右ツインヘッドライト座標・車両進行方向・夜間係数を同期
     const fwdX = Math.sin(vehicleState.headingAngle);
     const fwdZ = Math.cos(vehicleState.headingAngle);
     const rightX = Math.cos(vehicleState.headingAngle);
@@ -2587,17 +1987,15 @@ async function bootstrap() {
       carPos.z + rightZ * 0.64 + fwdZ * 2.34,
     );
     reusableVehicleForward.set(fwdX, 0, fwdZ);
-    const isHeadlightsOn = weatherSystem.shouldEnableHeadlights();
     RoadProps.syncRetroreflectorEnvironment({
       headlightPosL: reusableHeadlightPosL,
       headlightPosR: reusableHeadlightPosR,
       vehicleForward: reusableVehicleForward,
-      headlightsActive: isHeadlightsOn ? 1.0 : 0.25,
+      headlightsActive: weatherSystem.shouldEnableHeadlights() ? 1.0 : 0.25,
       nightFactor: puddleEnvParams.nightFactor ?? 0.0,
     });
 
-    // 4.1 エンジン音響合成のリアルタイム更新（3Dタコメーター針の回転数・スロットル負荷・ギア段・カメラ視点に完全同期）
-    if (isTitleScreenDismissed) {
+    if (store.get("isTitleScreenDismissed")) {
       engineAudio.update(dt, {
         rpm: carModel.getSmoothedRpm(),
         speedKmh: vehicleState.speedKmh,
@@ -2605,204 +2003,149 @@ async function bootstrap() {
         brake: activeInput.brake,
         gear: vehicleState.gear,
         cameraMode: cameraController.mode,
+        rainIntensity: weatherSystem.rainIntensity,
+        wiperActive: store.get("wiperMode") !== "off",
       });
     }
 
-    // 5. カメラ更新（J/Lキー長押しによる首振りパンも反映）
     const gazePan = inputManager.getGazePanDelta(dt);
-    const hasGazePan =
-      Math.abs(gazePan.deltaYawRad) > 1e-6 || Math.abs(gazePan.deltaPitchRad) > 1e-6;
-    if (hasGazePan) {
+    if (Math.abs(gazePan.deltaYawRad) > 1e-6 || Math.abs(gazePan.deltaPitchRad) > 1e-6) {
       cameraController.addGazeDelta(gazePan.deltaYawRad, gazePan.deltaPitchRad);
     }
     cameraController.update(dt, vehicleState, carModel.group);
     syncGazeHud();
 
-    // 5.1 大気スカイドームのカメラ追従 & 雲流動更新
     weatherSystem.updateSky(currentTime * 0.001, cameraController.camera.position);
 
-    // 5.2 車内ルームミラー（バックミラー）& 左右ドアミラー（サイドミラー）のリアルタイム後方反射描画
-    // Why ミラー注視時(force=true)の即時更新と、通常運転時・高負荷時の階層化更新を行うか:
-    // 従来の smoothedFrameMs <= 26.0 (38.5fps必須) 判定では 30〜35fps 時にミラー更新がゼロFPSで完全凍結してしまっていた。
-    // ドライバーがミラーを直視している時は最優先で毎フレーム更新し、通常運転時も品質プリセットの間隔で更新、
-    // 超高負荷時 (40ms超) でも最低 4フレームに 1回は更新を保証することで「遅い・止まる」違和感を根絶する。
-    const isCockpitCamera = cameraController.mode === "cockpit";
-    if (isCockpitCamera && isTitleScreenDismissed) {
-      const gazeState = cameraController.getGazeState();
+    if (cameraController.mode === "cockpit" && store.get("isTitleScreenDismissed")) {
+      const gazePreset = cameraController.getGazeState().preset;
       const isLookingAtMirror =
-        gazeState.preset === "rearview_mirror" ||
-        gazeState.preset === "left_mirror" ||
-        gazeState.preset === "right_mirror";
-
+        gazePreset === "rearview_mirror" ||
+        gazePreset === "left_mirror" ||
+        gazePreset === "right_mirror";
       if (isLookingAtMirror) {
         carModel.updateMirrors(renderer, scene, true);
       } else {
         const isUnderSevereLoad = rawFrameMs > 42.0 && smoothedFrameMs > 38.0;
-        const shouldUpdateNormalCadence = !isUnderSevereLoad;
-        const shouldUpdateFallbackCadence = isUnderSevereLoad && frameCounter % 4 === 0;
-        const shouldUpdateMirrors = shouldUpdateNormalCadence || shouldUpdateFallbackCadence;
-        if (shouldUpdateMirrors) {
+        if (!isUnderSevereLoad || frameCounter % 4 === 0) {
           carModel.updateMirrors(renderer, scene, false);
         }
       }
     }
 
-    // 5.3 シャドウマップは8フレームに1回（かつフレーム予算に余裕がある時のみ）更新し GPU シャドウパス負荷を削減
-    const shouldRefreshShadowMap =
-      renderer.shadowMap.enabled && !isUnderFrameBudgetStress && frameCounter % 8 === 0;
-    if (shouldRefreshShadowMap) {
+    if (renderer.shadowMap.enabled && !isUnderFrameBudgetStress && frameCounter % 8 === 0) {
       renderer.shadowMap.needsUpdate = true;
     }
 
-    // 6. ポストプロセスパイプライン描画（深度フォグ → レンズフレア → モーションブラー）
-    // Why フレームごとの負荷判定 (isUnderFrameBudgetStress) でポストプロセスを ON/OFF しないか:
-    // depthFogPass（大気ミー散乱・高度減衰フォグ）や lensFlarePass を 1 フレーム単位でバイパスしたり
-    // 再有効化したりすると、空・道路・遠景の輝度とトーンが毎フレーム激しく切り替わり、
-    // 走行中に画面全体がチカチカと白く点滅（フラッシュ）してしまうため、画質設定にのみ従わせる。
-    const activeGraphicsPreset = getGraphicsQualityPreset(currentGraphicsQuality);
-    const shouldRunLensFlarePass =
-      isTitleScreenDismissed && activeGraphicsPreset.postProcessLensFlare;
-    const shouldRunMotionBlurPass = isTitleScreenDismissed && motionBlurEnabled;
-    const canRenderDirectlyToScreen = !shouldRunLensFlarePass && !shouldRunMotionBlurPass;
+    renderPipeline.render({
+      scene,
+      camera: cameraController.camera,
+      quality: store.get("graphicsQuality"),
+      isTitleScreenDismissed: store.get("isTitleScreenDismissed"),
+      motionBlurEnabled: store.get("motionBlurEnabled"),
+      speedKmh: vehicleState.speedKmh,
+      cameraMode: cameraController.mode,
+    });
 
-    if (canRenderDirectlyToScreen) {
-      // Why 低画質 (low) かつモーションブラー OFF 時（または高負荷フレーム時）に直接画面 (null) へ描画するか:
-      // depthFogPass.renderTarget へのオフスクリーン描画＋フルスクリーンクワッド転送パス自体をバイパスし、
-      // Three.js 標準の scene.fog による 1 パス直接描画のみでフルスクリーンフラグメント帯域を半減させるため。
-      renderer.setRenderTarget(null);
-      renderer.render(scene, cameraController.camera);
-    } else {
-      renderer.setRenderTarget(depthFogPass.renderTarget);
-      renderer.render(scene, cameraController.camera);
-
-      if (shouldRunLensFlarePass) {
-        depthFogPass.render(
-          renderer,
-          depthFogPass.renderTarget.texture,
-          lensFlarePass.renderTarget,
-        );
-
-        lensFlarePass.updateSunPosition(cameraController.camera);
-        if (shouldRunMotionBlurPass) {
-          lensFlarePass.render(
-            renderer,
-            lensFlarePass.renderTarget.texture,
-            depthFogPass.renderTarget.depthTexture,
-            motionBlurPass.renderTarget,
-          );
-          motionBlurPass.update(vehicleState.speedKmh, true, {
-            cameraNear: cameraController.camera.near,
-            cameraFar: cameraController.camera.far,
-            cameraMode: cameraController.mode,
-          });
-          motionBlurPass.renderFromTexture(
-            renderer,
-            motionBlurPass.renderTarget.texture,
-            null,
-            depthFogPass.renderTarget.depthTexture,
-          );
-        } else {
-          lensFlarePass.render(
-            renderer,
-            lensFlarePass.renderTarget.texture,
-            depthFogPass.renderTarget.depthTexture,
-            null,
-          );
-        }
-      } else {
-        depthFogPass.render(
-          renderer,
-          depthFogPass.renderTarget.texture,
-          motionBlurPass.renderTarget,
-        );
-        motionBlurPass.update(vehicleState.speedKmh, true, {
-          cameraNear: cameraController.camera.near,
-          cameraFar: cameraController.camera.far,
-          cameraMode: cameraController.mode,
-        });
-        motionBlurPass.renderFromTexture(
-          renderer,
-          motionBlurPass.renderTarget.texture,
-          null,
-          depthFogPass.renderTarget.depthTexture,
-        );
-      }
-    }
-
-    // 7. HUD更新（スピードメーター & 東京都PLATEAU / 国土地理院 GIS テレメトリ）
-    const hasSpeedDisplay = Boolean(speedDisplay);
-    if (hasSpeedDisplay) {
+    // HUD 更新
+    if (speedDisplay) {
       const nextSpeedText = Math.round(vehicleState.speedKmh).toString();
-      const hasSpeedChanged = nextSpeedText !== lastSpeedText;
-      if (hasSpeedChanged) {
+      if (nextSpeedText !== lastSpeedText) {
         lastSpeedText = nextSpeedText;
-        speedDisplay!.textContent = nextSpeedText;
+        speedDisplay.textContent = nextSpeedText;
       }
     }
-    const hasGearIndicator = Boolean(gearIndicator);
-    if (hasGearIndicator) {
-      const nextGearText = vehicleState.gear;
-      const hasGearChanged = nextGearText !== lastGearText;
-      if (hasGearChanged) {
-        lastGearText = nextGearText;
-        gearIndicator!.textContent = nextGearText;
-      }
+    if (gearIndicator && vehicleState.gear !== lastGearText) {
+      lastGearText = vehicleState.gear;
+      gearIndicator.textContent = vehicleState.gear;
     }
 
     gisHudElapsedSec += dt;
-    const shouldUpdateGisHud = gisHudElapsedSec >= 0.1;
-    if (shouldUpdateGisHud) {
+    if (gisHudElapsedSec >= 0.1) {
       gisHudElapsedSec = 0;
       const currentLocale = i18n.getLocale();
-      const dict = i18n.t();
-      const isInShibuyaZone = carPos.x < -345;
-      const hasGisAreaHeader = Boolean(gisAreaHeader);
-      if (hasGisAreaHeader) {
-        const nextAreaHeaderText = isInShibuyaZone
-          ? dict.gisHeaderShibuya
-          : dict.gisHeaderMarunouchi;
-        const hasAreaHeaderChanged = nextAreaHeaderText !== lastGisAreaHeaderText;
-        if (hasAreaHeaderChanged) {
+      const detectedArea = detectDriveArea(carPos.x, carPos.z);
+      if (detectedArea !== store.get("area")) {
+        store.setState({ area: detectedArea });
+        syncAreaButtons(detectedArea);
+      }
+      if (gisAreaHeader) {
+        const areaDef = DRIVE_AREA_DEFINITIONS[detectedArea];
+        const nextAreaHeaderText = currentLocale === "en" ? areaDef.labelEn : areaDef.labelJa;
+        if (nextAreaHeaderText !== lastGisAreaHeaderText) {
           lastGisAreaHeaderText = nextAreaHeaderText;
-          gisAreaHeader!.textContent = nextAreaHeaderText;
+          gisAreaHeader.textContent = nextAreaHeaderText;
         }
       }
 
-      const nearestRoad = findNearestGsiRoad(carPos.x, carPos.z);
-      const gpsSnapshot = updateGpsDisplays(
-        carPos,
-        vehicleState.headingAngle,
-        nearestRoad.displayName,
-      );
-      const streetContext = gpsSnapshot.streetscapeContext;
+      const gpsResult = updateGpsDisplays(carPos, vehicleState.headingAngle);
+      const { nearestRoad, nearestBuilding, context: streetContext } = gpsResult.telemetry;
 
-      const hasGisRoadDisplay = Boolean(gisRoadDisplay);
-      if (hasGisRoadDisplay) {
+      if (gisRoadDisplay) {
         const baseRoadText = formatGsiRoadTelemetry(nearestRoad, currentLocale);
-        const intersectionSuffix = streetContext?.intersectionAnnouncement
+        const intersectionSuffix = streetContext.intersectionAnnouncement
           ? ` · ${streetContext.intersectionAnnouncement}`
           : "";
-        gisRoadDisplay!.textContent = `${baseRoadText}${intersectionSuffix}`;
+        gisRoadDisplay.textContent = `${baseRoadText}${intersectionSuffix}`;
       }
-
-      const hasGisBldgDisplay = Boolean(gisBldgDisplay);
-      if (hasGisBldgDisplay) {
-        const nearestBldg = findNearestPlateauBuilding(carPos.x, carPos.z);
-        const baseBldgText = formatPlateauBuildingTelemetry(nearestBldg, currentLocale);
-        const relBadge = streetContext
-          ? currentLocale === "en"
+      if (gisBldgDisplay) {
+        const baseBldgText = formatPlateauBuildingTelemetry(nearestBuilding, currentLocale);
+        const relBadge =
+          currentLocale === "en"
             ? ` [${streetContext.nearestBuildingRelativePosition}]`
-            : ` [${streetContext.nearestBuildingLocalizedRelativeLabel} · ${streetContext.nearestBuildingRelativePosition}]`
-          : "";
-        gisBldgDisplay!.textContent = `${baseBldgText}${relBadge}`;
-        if (streetContext) {
-          gisBldgDisplay!.title = streetContext.sceneSummary;
-        }
+            : ` [${streetContext.nearestBuildingLocalizedRelativeLabel} · ${streetContext.nearestBuildingRelativePosition}]`;
+        gisBldgDisplay.textContent = `${baseBldgText}${relBadge}`;
+        gisBldgDisplay.title = streetContext.sceneSummary;
       }
 
+      reactHudHandle?.updateTelemetry({
+        speedKmh: vehicleState.speedKmh,
+        gear: vehicleState.gear,
+        gps: {
+          ...gpsResult.snapshot,
+          compassLabel: gpsResult.compassLabel,
+          sceneSummary: streetContext.sceneSummary,
+        },
+      });
       syncStreamingHudAndBanner(streamingSystem.getStatus());
     }
-  }
+  };
+
+  // --- リソース完全解放ライフサイクル ---
+  const disposeApp = (): void => {
+    if (isDisposed) {
+      return;
+    }
+    isDisposed = true;
+    cancelAnimationFrame(rafId);
+    if (warpBannerHideTimerId !== null) {
+      window.clearTimeout(warpBannerHideTimerId);
+      warpBannerHideTimerId = null;
+    }
+    window.removeEventListener("resize", handleResize);
+    window.visualViewport?.removeEventListener("resize", handleResize);
+    window.removeEventListener("keydown", handleTitleStartKeyDown);
+    window.removeEventListener("popstate", handlePopState);
+    unsubscribeI18n();
+    reactHudHandle?.unmount();
+    uninstallDebugBridge();
+
+    renderPipeline.dispose();
+    carModel.dispose();
+    cityMap.dispose();
+    weatherSystem.dispose();
+    inputManager.dispose();
+    mobileHud.dispose();
+    cameraController.dispose();
+    engineAudio.dispose();
+    shibuyaTextureManager.dispose();
+    Procedural3DTextureGenerator.disposeAll();
+    assetManager.dispose();
+    store.dispose();
+    renderer.dispose();
+  };
+  window.addEventListener("pagehide", disposeApp);
+  window.addEventListener("beforeunload", disposeApp);
 
   animate();
 }

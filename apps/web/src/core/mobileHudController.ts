@@ -76,8 +76,21 @@ export class MobileHudController {
   private readonly uiRestoreFab: HTMLButtonElement | null;
   private readonly uiVisibilityBtns: NodeListOf<HTMLButtonElement> | null;
   private readonly virtualTouchContainer: HTMLElement | null;
+  private readonly steerPadEl: HTMLElement | null;
   private readonly steerReadoutEl: HTMLElement | null;
   private readonly touchUiModeBtns: NodeListOf<HTMLButtonElement> | null;
+  private readonly quickCameraBtn: HTMLElement | null;
+  private readonly quickGazeForwardBtn: HTMLElement | null;
+  private readonly quickMirrorLeftBtn: HTMLElement | null;
+  private readonly quickMirrorRearBtn: HTMLElement | null;
+  private readonly quickMirrorRightBtn: HTMLElement | null;
+  private readonly quickNavGazeBtn: HTMLElement | null;
+  private readonly quickAreaBtn: HTMLElement | null;
+  private readonly quickGraphicsBtn: HTMLElement | null;
+  private readonly quickSoundBtn: HTMLElement | null;
+  private readonly quickResetBtn: HTMLElement | null;
+  private readonly quickLangBtn: HTMLElement | null;
+  private readonly cleanupCallbacks: Array<() => void> = [];
 
   constructor(options: MobileHudControllerOptions) {
     this.options = options;
@@ -105,12 +118,48 @@ export class MobileHudController {
       ? document.querySelectorAll<HTMLButtonElement>("#ui-visibility-buttons button")
       : null;
     this.virtualTouchContainer = hasDoc ? document.getElementById("virtual-touch-controls") : null;
+    this.steerPadEl = hasDoc ? document.getElementById("touch-steer-pad") : null;
     this.steerReadoutEl = hasDoc ? document.getElementById("touch-steer-readout") : null;
     this.touchUiModeBtns = hasDoc
       ? document.querySelectorAll<HTMLButtonElement>("#touch-ui-mode-buttons button")
       : null;
+    this.quickCameraBtn = hasDoc ? document.getElementById("quick-camera-btn") : null;
+    this.quickGazeForwardBtn = hasDoc ? document.getElementById("quick-gaze-forward-btn") : null;
+    this.quickMirrorLeftBtn = hasDoc ? document.getElementById("quick-mirror-left-btn") : null;
+    this.quickMirrorRearBtn = hasDoc ? document.getElementById("quick-mirror-rear-btn") : null;
+    this.quickMirrorRightBtn = hasDoc ? document.getElementById("quick-mirror-right-btn") : null;
+    this.quickNavGazeBtn = hasDoc ? document.getElementById("quick-nav-gaze-btn") : null;
+    this.quickAreaBtn = hasDoc ? document.getElementById("quick-area-btn") : null;
+    this.quickGraphicsBtn = hasDoc ? document.getElementById("quick-graphics-btn") : null;
+    this.quickSoundBtn = hasDoc ? document.getElementById("quick-sound-btn") : null;
+    this.quickResetBtn = hasDoc ? document.getElementById("quick-reset-btn") : null;
+    this.quickLangBtn = hasDoc ? document.getElementById("quick-lang-btn") : null;
 
     this.initialize();
+  }
+
+  private addManagedListener(
+    target: EventTarget | null | undefined,
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ): void {
+    if (!target) {
+      return;
+    }
+    target.addEventListener(type, listener);
+    this.cleanupCallbacks.push(() => {
+      target.removeEventListener(type, listener);
+    });
+  }
+
+  /**
+   * 登録したすべての DOM / window リスナーおよび i18n 購読を確実に解除する。
+   */
+  public dispose(): void {
+    for (const cleanup of this.cleanupCallbacks) {
+      cleanup();
+    }
+    this.cleanupCallbacks.length = 0;
   }
 
   /**
@@ -185,32 +234,32 @@ export class MobileHudController {
     });
 
     // 2. 設定ドロワー開閉ボタンとバックドロップ
-    this.menuToggleBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.menuToggleBtn, "click", () => {
       this.setDrawerOpen(!this.isDrawerOpen);
     });
-    this.drawerBackdrop?.addEventListener("click", () => {
+    this.addManagedListener(this.drawerBackdrop, "click", () => {
       this.setDrawerOpen(false);
     });
 
     const closeDrawerBtn = document.getElementById("hud-drawer-close-btn");
-    closeDrawerBtn?.addEventListener("click", () => {
+    this.addManagedListener(closeDrawerBtn, "click", () => {
       this.setDrawerOpen(false);
     });
 
     // 標識作成モーダルを開く際はドロワーを自動的に閉じる
     const openSignBtn = document.getElementById("open-sign-creator-btn");
-    openSignBtn?.addEventListener("click", () => {
+    this.addManagedListener(openSignBtn, "click", () => {
       this.setDrawerOpen(false);
     });
 
     // 3. モバイル用 GIS テレメトリ折りたたみボタン
-    this.gisToggleBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.gisToggleBtn, "click", () => {
       this.setGisExpandedOnMobile(!this.isGisExpandedOnMobile);
     });
 
     // 4. タッチUI表示モード切替ボタン（AUTO / ON / OFF）
     this.touchUiModeBtns?.forEach((btn) => {
-      btn.addEventListener("click", () => {
+      this.addManagedListener(btn, "click", () => {
         const rawMode = btn.dataset.touchUiMode ?? btn.dataset.touchUi;
         const mode: TouchUiVisibilityMode =
           rawMode === "on" || rawMode === "off" ? rawMode : "auto";
@@ -219,17 +268,17 @@ export class MobileHudController {
     });
 
     // 4.5. HUD UI 表示モード（UI ON / UI OFF 没入モード）切替ボタンとキーボードショートカット [Tab]
-    this.hudUiToggleBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.hudUiToggleBtn, "click", () => {
       this.toggleHudVisibility("header_button");
     });
-    this.quickUiOffBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickUiOffBtn, "click", () => {
       this.setHudVisible(false, "quick_bar");
     });
-    this.uiRestoreFab?.addEventListener("click", () => {
+    this.addManagedListener(this.uiRestoreFab, "click", () => {
       this.setHudVisible(true, "restore_fab");
     });
     this.uiVisibilityBtns?.forEach((btn) => {
-      btn.addEventListener("click", () => {
+      this.addManagedListener(btn, "click", () => {
         const isVisibleTarget = btn.dataset.uiVisibility !== "off";
         this.setHudVisible(isVisibleTarget, "control_panel");
       });
@@ -247,23 +296,25 @@ export class MobileHudController {
     this.syncTouchUiVisibility();
     this.syncHudVisibilityState();
 
-    i18n.onChange(() => {
+    const unsubscribeI18n = i18n.onChange(() => {
       this.syncDrawerState();
       if (this.lastQuickBarState) {
         this.syncQuickBarState(this.lastQuickBarState);
       }
     });
+    this.cleanupCallbacks.push(unsubscribeI18n);
 
     if (hasWindow) {
-      window.addEventListener("resize", () => {
+      this.addManagedListener(window, "resize", () => {
         inputManager.invalidateSteerPadRectCache();
         this.syncTouchUiVisibility();
       });
-      window.visualViewport?.addEventListener("resize", () => {
+      this.addManagedListener(window.visualViewport, "resize", () => {
         inputManager.invalidateSteerPadRectCache();
         this.syncTouchUiVisibility();
       });
-      window.addEventListener("keydown", (e: KeyboardEvent) => {
+      this.addManagedListener(window, "keydown", (ev) => {
+        const e = ev as KeyboardEvent;
         const isEscape = e.key === "Escape" && this.isDrawerOpen;
         if (isEscape) {
           this.setDrawerOpen(false);
@@ -273,58 +324,47 @@ export class MobileHudController {
   }
 
   private bindQuickActionButtons(): void {
-    const quickCameraBtn = document.getElementById("quick-camera-btn");
-    quickCameraBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickCameraBtn, "click", () => {
       this.options.onToggleCamera?.();
     });
 
-    const quickGazeForwardBtn = document.getElementById("quick-gaze-forward-btn");
-    quickGazeForwardBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickGazeForwardBtn, "click", () => {
       this.options.onSelectGazePreset?.("forward");
     });
 
-    const quickMirrorLeftBtn = document.getElementById("quick-mirror-left-btn");
-    quickMirrorLeftBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickMirrorLeftBtn, "click", () => {
       this.options.onSelectGazePreset?.("left_mirror");
     });
 
-    const quickMirrorRearBtn = document.getElementById("quick-mirror-rear-btn");
-    quickMirrorRearBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickMirrorRearBtn, "click", () => {
       this.options.onSelectGazePreset?.("rearview_mirror");
     });
 
-    const quickMirrorRightBtn = document.getElementById("quick-mirror-right-btn");
-    quickMirrorRightBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickMirrorRightBtn, "click", () => {
       this.options.onSelectGazePreset?.("right_mirror");
     });
 
-    const quickNavGazeBtn = document.getElementById("quick-nav-gaze-btn");
-    quickNavGazeBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickNavGazeBtn, "click", () => {
       this.options.onSelectGazePreset?.("dashboard");
     });
 
-    const quickAreaBtn = document.getElementById("quick-area-btn");
-    quickAreaBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickAreaBtn, "click", () => {
       this.options.onToggleArea?.();
     });
 
-    const quickGraphicsBtn = document.getElementById("quick-graphics-btn");
-    quickGraphicsBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickGraphicsBtn, "click", () => {
       this.options.onToggleGraphicsQuality?.();
     });
 
-    const quickSoundBtn = document.getElementById("quick-sound-btn");
-    quickSoundBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickSoundBtn, "click", () => {
       this.options.onToggleSound?.();
     });
 
-    const quickResetBtn = document.getElementById("quick-reset-btn");
-    quickResetBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickResetBtn, "click", () => {
       this.options.onResetVehicle?.();
     });
 
-    const quickLangBtn = document.getElementById("quick-lang-btn");
-    quickLangBtn?.addEventListener("click", () => {
+    this.addManagedListener(this.quickLangBtn, "click", () => {
       this.options.onToggleLocale?.();
     });
   }
@@ -484,11 +524,7 @@ export class MobileHudController {
   }
 
   private updateSteerReadout(steer: number): void {
-    const hasDoc = typeof document !== "undefined";
-    if (hasDoc) {
-      const steerPad = document.getElementById("touch-steer-pad");
-      steerPad?.setAttribute("aria-valuenow", String(Math.round(steer * 100)));
-    }
+    this.steerPadEl?.setAttribute("aria-valuenow", String(Math.round(steer * 100)));
     const readoutEl = this.steerReadoutEl;
     const isMissingReadoutEl = readoutEl === null;
     if (isMissingReadoutEl) {
@@ -517,17 +553,13 @@ export class MobileHudController {
     const locale = state.locale ?? i18n.getLocale();
     const dict = i18n.t();
 
-    const quickCameraBtn = document.getElementById("quick-camera-btn");
-    const hasQuickCameraBtn = quickCameraBtn !== null;
-    if (hasQuickCameraBtn) {
+    if (this.quickCameraBtn !== null) {
       const isCockpit = state.cameraMode === "cockpit";
-      quickCameraBtn.textContent = isCockpit ? dict.quickCameraCockpit : dict.quickCameraChase;
-      quickCameraBtn.classList.toggle("active", !isCockpit);
+      this.quickCameraBtn.textContent = isCockpit ? dict.quickCameraCockpit : dict.quickCameraChase;
+      this.quickCameraBtn.classList.toggle("active", !isCockpit);
     }
 
-    const quickAreaBtn = document.getElementById("quick-area-btn");
-    const hasQuickAreaBtn = quickAreaBtn !== null;
-    if (hasQuickAreaBtn) {
+    if (this.quickAreaBtn !== null) {
       const quickAreaLabelMap: Record<MobileHudQuickBarState["area"], string> = {
         shibuya: dict.quickAreaShibuya,
         tokyo: dict.quickAreaTokyo,
@@ -536,34 +568,29 @@ export class MobileHudController {
         skytree: dict.quickAreaSkytree,
         sangenjaya: dict.quickAreaSangenjaya,
       };
-      quickAreaBtn.textContent = quickAreaLabelMap[state.area] ?? dict.quickAreaShibuya;
-      quickAreaBtn.classList.toggle("active", state.area !== "tokyo");
+      this.quickAreaBtn.textContent = quickAreaLabelMap[state.area] ?? dict.quickAreaShibuya;
+      this.quickAreaBtn.classList.toggle("active", state.area !== "tokyo");
     }
 
-    const quickGraphicsBtn = document.getElementById("quick-graphics-btn");
-    const hasQuickGraphicsBtn = quickGraphicsBtn !== null && state.graphicsQuality !== undefined;
-    if (hasQuickGraphicsBtn) {
-      const localizedGfx = localizeGraphicsQualityTexts(state.graphicsQuality!, locale);
-      quickGraphicsBtn.textContent = localizedGfx.quickChipText;
-      quickGraphicsBtn.classList.toggle("active", state.graphicsQuality !== "high");
+    if (this.quickGraphicsBtn !== null && state.graphicsQuality !== undefined) {
+      const localizedGfx = localizeGraphicsQualityTexts(state.graphicsQuality, locale);
+      this.quickGraphicsBtn.textContent = localizedGfx.quickChipText;
+      this.quickGraphicsBtn.classList.toggle("active", state.graphicsQuality !== "high");
     }
 
-    const quickLangBtn = document.getElementById("quick-lang-btn");
-    const hasQuickLangBtn = quickLangBtn !== null;
-    if (hasQuickLangBtn) {
-      quickLangBtn.textContent = `🌐 ${LOCALE_DISPLAY_LABELS[locale]}`;
+    if (this.quickLangBtn !== null) {
+      this.quickLangBtn.textContent = `🌐 ${LOCALE_DISPLAY_LABELS[locale]}`;
     }
 
-    const gazeQuickMap: Array<{ id: string; preset: GazePreset }> = [
-      { id: "quick-gaze-forward-btn", preset: "forward" },
-      { id: "quick-mirror-left-btn", preset: "left_mirror" },
-      { id: "quick-mirror-rear-btn", preset: "rearview_mirror" },
-      { id: "quick-mirror-right-btn", preset: "right_mirror" },
-      { id: "quick-nav-gaze-btn", preset: "dashboard" },
+    const gazeQuickMap: Array<{ el: HTMLElement | null; preset: GazePreset }> = [
+      { el: this.quickGazeForwardBtn, preset: "forward" },
+      { el: this.quickMirrorLeftBtn, preset: "left_mirror" },
+      { el: this.quickMirrorRearBtn, preset: "rearview_mirror" },
+      { el: this.quickMirrorRightBtn, preset: "right_mirror" },
+      { el: this.quickNavGazeBtn, preset: "dashboard" },
     ];
     for (const item of gazeQuickMap) {
-      const btn = document.getElementById(item.id);
-      btn?.classList.toggle("active", state.gazePreset === item.preset);
+      item.el?.classList.toggle("active", state.gazePreset === item.preset);
     }
   }
 }

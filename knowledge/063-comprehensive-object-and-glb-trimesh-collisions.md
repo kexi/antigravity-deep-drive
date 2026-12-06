@@ -1,5 +1,6 @@
 ---
 title: 都市・道路・GLB建築物全域の当たり判定網羅修正と地上帯 Trimesh コライダー統合
+status: active
 tags:
   - physics
   - roads

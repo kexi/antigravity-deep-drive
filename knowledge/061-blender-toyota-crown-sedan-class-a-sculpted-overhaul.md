@@ -1,5 +1,6 @@
 ---
 title: Blender MCP トヨタ クラウン セダン (AZSH32) Class-A 曲面オーバーホールと4ラウンド360度収束レビュー
+status: active
 tags:
   - graphics
   - architecture

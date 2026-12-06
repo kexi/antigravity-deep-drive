@@ -1,5 +1,6 @@
 ---
 title: トヨタ クラウン セダン (AZSH32, 1,980 kg FR) 実車質量・重心・慣性モーメント・荷重移動物理オーバーホール
+status: active
 tags:
   - physics
   - architecture

@@ -1,5 +1,6 @@
 ---
 title: 3D Perlin-Worley ボリュメトリック・レイマーチング雲シェーダー (Volumetric Raymarching Cloud Shader)
+status: active
 tags:
   - graphics
   - architecture

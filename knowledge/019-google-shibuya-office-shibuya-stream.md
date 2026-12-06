@@ -1,5 +1,6 @@
 ---
 title: 渋谷ストリーム実写ベース Blender 3Dモデリング・3Dテクスチャ・曲線道路オープンデータ統合・タイトル画面＆30fps最適化
+status: active
 tags:
   - graphics
   - open-data

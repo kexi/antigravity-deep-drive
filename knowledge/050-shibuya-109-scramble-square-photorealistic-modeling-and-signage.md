@@ -1,5 +1,6 @@
 ---
 title: SHIBUYA 109・渋谷スクランブルスクエアのフォトリアル3Dモデリング・実写テクスチャ・夜間発光サイネージ刷新
+status: active
 tags:
   - architecture
   - graphics

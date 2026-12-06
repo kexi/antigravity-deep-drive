@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { assetManager } from "../assets/assetManager";
@@ -16,8 +16,24 @@ import {
   sampleGsiDemElevation,
 } from "../openData/gsiPlateauLoader";
 import { TokyoStationMap } from "../city/tokyoStationMap";
+import { createSharedCityMap, useSilentTestLogger, type SharedCityMapContext } from "./testHelpers";
 
 describe("日本の道路作成システムの仕様検証", () => {
+  useSilentTestLogger();
+
+  let sharedCityMapCtx: SharedCityMapContext | null = null;
+  async function getSharedCityMap(): Promise<SharedCityMapContext> {
+    const hasShared = sharedCityMapCtx !== null;
+    if (hasShared) {
+      return sharedCityMapCtx!;
+    }
+    sharedCityMapCtx = await createSharedCityMap({ deferGlbLoads: true });
+    return sharedCityMapCtx;
+  }
+
+  beforeAll(async () => {
+    await getSharedCityMap();
+  }, 45_000);
   it("道路構造令に基づき視覚メッシュ（凸凹シェーダー）と完全平坦コライダーが生成されることを保証する", () => {
     // モック用 Rapier World と RigidBody / Collider
     const createdColliders: Array<{ width: number; height: number; depth: number }> = [];
@@ -1400,10 +1416,7 @@ describe("日本の道路作成システムの仕様検証", () => {
   });
 
   it("渋谷エリア（x ∈ [-1350, -400], z ∈ [-350, 550]）において直交直線道路メッシュおよび直角横断歩道パッドが完全撤廃され、スプライン曲線幹線網として構築されていることを保証する", async () => {
-    await RAPIER.init();
-    const scene = new THREE.Scene();
-    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
+    const { cityMap } = await getSharedCityMap();
 
     // 1. 渋谷エリアの直交直線道路メッシュ（Meiji-dori-North-Harajuku, Meiji-dori-South-Ebisu, Yamate-dori-Ring6, Komazawa-dori-Ebisu, Gaien-Nishi-dori）が全廃されていること
     const prohibitedRoadMeshNames = [
@@ -1775,11 +1788,7 @@ describe("日本の道路作成システムの仕様検証", () => {
   });
 
   it("公園通り入口の半欠け横断歩道抑止・宮益坂孤立矩形パッド撤去・外苑東通り(-376,-11)千代田ビル非侵食・ハチ公昼間視認性を保証する", async () => {
-    await RAPIER.init();
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
-    scene.updateMatrixWorld(true);
+    const { scene, cityMap } = await getSharedCityMap();
 
     // 1. 公園通り入口 (-791, 270) に半欠けの始端横断歩道・停止線が生成されないこと
     const koenCorridor = getOpenDataCurvedRoadCorridors().find(
@@ -2052,9 +2061,7 @@ describe("日本の道路作成システムの仕様検証", () => {
     expect(swTranslationY).toBeLessThan(0.15);
 
     // 3. TokyoStationMap 全体の監査（重複交差点0・直線〜交差点接続誤差0・直線歩道コーナー重複0・曲線点字ブロック存在・渋谷3路線歩道復活）
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
-    scene.updateMatrixWorld(true);
+    const { scene, cityMap } = await getSharedCityMap();
 
     const intersectionNames = new Map<string, number>();
     let curvedTactileCount = 0;

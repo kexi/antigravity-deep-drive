@@ -1,5 +1,9 @@
 ---
 title: 渋谷区 Project PLATEAU (13113) 都市データ拡充と首都高速3号渋谷線高架・スクランブルスクエア・ヒカリエ 3D 再現
+status: superseded
+superseded_by:
+  - 065-shibuya-plateau-20-tile-full-density-and-lod-sync.md
+  - 066-shibuya-plateau-3d-architectural-modeling-and-3tier-lod.md
 tags:
   - open-data
   - graphics

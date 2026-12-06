@@ -1,5 +1,8 @@
 ---
 title: 渋谷エリア WGS84 緯度南北反転の修正・常時表示 GPS 座標バー追加・道路接続破綻の解消
+status: superseded
+superseded_by:
+  - 056-shibuya-true-1to1-gis-non-mirrored-sloped-overhaul.md
 tags:
   - open-data
   - roads

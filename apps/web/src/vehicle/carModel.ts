@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { getGraphicsQualityPreset, type GraphicsQualityPreset } from "../core/graphicsQuality";
+import { createGltfLoader } from "../assets/gltfLoaderFactory";
+import type { GraphicsQualityPreset } from "../core/graphicsQuality";
 import {
   computeGlassRainScrollRates,
   createRearWindowMaterial,
@@ -18,31 +18,21 @@ import type {
 } from "../types";
 import { assetManager } from "../assets/assetManager";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
-import {
-  findNearestGsiRoad,
-  findNearestPlateauBuilding,
-  getNavigationIntersections,
-  getNavigationRoadCorridors,
-  getPlateauBuildingsForMap,
-  getShibuyaPlateauBuildingsForMap,
-  getTokyoOpenData,
-  localToWgs84,
-} from "../openData/gsiPlateauLoader";
-import {
-  GREATER_TOKYO_ARTERIAL_ROADS,
-  GREATER_TOKYO_LANDMARKS,
-} from "../city/greaterTokyoExpansion";
-import {
-  formatLabelPair,
-  getNavigationMapLabels,
-  getUiTranslations,
-  i18n,
-  localizeBuildingName,
-  localizeRoadDisplayName,
-  localizeTimeOfDaySummaryLabel,
-  localizeWeatherSummaryLabel,
-  type SupportedLocale,
-} from "../core/i18n";
+import type { SupportedLocale } from "../core/i18n";
+import { InstrumentClusterDisplay } from "./instrumentCluster";
+import { MirrorRenderer } from "./mirrorRenderer";
+import { NavigationDisplay } from "./navigationDisplay";
+
+/**
+ * シーンツリーに未追加の旧ライト参照と API 後方互換を維持するための軽量状態オブジェクト。
+ * Why not THREE.SpotLight / THREE.PointLight をシーン外に生成して保持しないか:
+ * Light インスタンスは内部に shadow camera や行列群を生成し不要なメモリと初期化負荷を生むため。
+ */
+export interface VirtualLightState {
+  color: THREE.Color;
+  intensity: number;
+  visible: boolean;
+}
 
 /**
  * 車両3Dモデルクラス
@@ -66,12 +56,12 @@ export class CarModel {
   public wiperArmPassenger: THREE.Group;
   public wheels: THREE.Object3D[] = [];
   public headLights: THREE.SpotLight[] = [];
-  public headlightLowBeamLight!: THREE.SpotLight;
+  public headlightLowBeamLight!: VirtualLightState;
   public headlightLightSourceGroup!: THREE.Group;
   public headlightBeamConeGroup!: THREE.Group;
-  public cabinOverheadLight!: THREE.PointLight;
-  public cabinAmbientLight!: THREE.PointLight;
-  public cabinFootwellLight!: THREE.PointLight;
+  public cabinOverheadLight!: VirtualLightState;
+  public cabinAmbientLight!: VirtualLightState;
+  public cabinFootwellLight!: VirtualLightState;
   public glbModelGroup: THREE.Group | null = null;
   public instrumentClusterGroup: THREE.Group;
   public tachNeedleGroup!: THREE.Group;
@@ -95,7 +85,9 @@ export class CarModel {
   public rightBlinkerMaterial!: THREE.MeshStandardMaterial;
   public onTurnSignalBlinkPhaseChange?: (blinkOn: boolean, state: TurnSignalState) => void;
 
-  private mirrorFrameCounter = 0;
+  private readonly mirrorRenderer: MirrorRenderer;
+  private readonly instrumentCluster: InstrumentClusterDisplay;
+  private readonly navigationDisplay: NavigationDisplay;
   private proceduralBodyGroup: THREE.Group;
   private proceduralHeadlightMeshesGroup = new THREE.Group();
   private glbHeadlightMaterial: THREE.MeshStandardMaterial | null = null;
@@ -104,51 +96,9 @@ export class CarModel {
   private turnSignalBlinkOn = false;
   private static readonly TURN_SIGNAL_HALF_PERIOD_SEC = 0.34;
   private static readonly STALK_NEUTRAL_ROT_Z = -0.18;
-  private rearCameraWorldPos = new THREE.Vector3();
-  private rearCameraLookAtPos = new THREE.Vector3();
   private wheelBasePositions: THREE.Vector3[] = [];
-  private clusterCanvas: HTMLCanvasElement | null = null;
-  private clusterContext: CanvasRenderingContext2D | null = null;
-  private clusterTexture: THREE.CanvasTexture | null = null;
-  private clusterUpdateElapsed = 1.0;
-  private smoothedSpeedKmh = 0;
-  private smoothedRpm = 780;
-  private smoothedPowerRatio = 0;
-  private tripDistanceKm = 0;
-  private odometerBaseKm = 12480.4;
   private headlightsEnabled = true;
-  private navCanvas: HTMLCanvasElement | null = null;
-  private navContext: CanvasRenderingContext2D | null = null;
-  private navTexture: THREE.CanvasTexture | null = null;
-  private navUpdateElapsed = 1.0;
-  private navClockText = "17:30";
-  private navTimeLabel = localizeTimeOfDaySummaryLabel("sunset", i18n.getLocale());
-  private navWeatherLabel = localizeWeatherSummaryLabel("clear", i18n.getLocale());
-  private currentLocale: SupportedLocale = i18n.getLocale();
-  private cachedNavWaterBodies: Array<{
-    localX: number;
-    localZ: number;
-    width: number;
-    depth: number;
-  }> | null = null;
-  private cachedNavMapBuildings: Array<{
-    buildingId: string;
-    x: number;
-    z: number;
-    w: number;
-    d: number;
-    h: number;
-  }> | null = null;
-  private navLabelWidthCache = new Map<string, number>();
-  private lastNavVehicleState: Pick<
-    VehicleState,
-    "position" | "speedKmh" | "headingAngle" | "gear"
-  > = {
-    position: { x: 3.5, y: 0.8, z: 26 },
-    speedKmh: 0,
-    headingAngle: 0,
-    gear: "D",
-  };
+  private isDisposed = false;
   private wiperAngleDriver = 0.08;
   private wiperAnglePassenger = 0.08;
   private wiperDirection = 1.0;
@@ -162,36 +112,39 @@ export class CarModel {
   private static readonly WIPER_MAX_ANGLE_PASSENGER = 1.56;
   private static readonly WINDSHIELD_TILT_X = -0.977;
 
+  // 既存テスト互換のための NavigationDisplay 委譲アクセサ
+  protected get navCanvas(): HTMLCanvasElement | null {
+    return this.navigationDisplay.canvas;
+  }
+  protected set navCanvas(value: HTMLCanvasElement | null) {
+    this.navigationDisplay.canvas = value;
+  }
+  protected get navContext(): CanvasRenderingContext2D | null {
+    return this.navigationDisplay.context;
+  }
+  protected set navContext(value: CanvasRenderingContext2D | null) {
+    this.navigationDisplay.context = value;
+  }
+  protected get navTexture(): THREE.CanvasTexture | null {
+    return this.navigationDisplay.texture;
+  }
+  protected set navTexture(value: THREE.CanvasTexture | null) {
+    this.navigationDisplay.texture = value;
+  }
+
   constructor() {
     this.group = new THREE.Group();
 
-    // 0. リアルタイム後方鏡面反射カメラ & WebGLRenderTarget & ミラーシェーダーマテリアルの初期化
-    // Why far を 160m に抑えるか:
-    // バックミラー・サイドミラーでは後方 160m 以内の道路・建物が視認できれば十分であり、
-    // 遠方の別街区ビルや小物をフラスタムカリングで除外してミラー描画パスの頂点・フラグメント負荷を削減するため。
-    this.rearCamera = new THREE.PerspectiveCamera(78, 2.0, 0.25, 160);
-    this.rearRenderTarget = new THREE.WebGLRenderTarget(512, 256, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-    });
-    this.rearviewMirrorMaterial = this.createMirrorShaderMaterial(
-      this.rearRenderTarget.texture,
-      new THREE.Vector2(0.84, 0.68),
-      new THREE.Vector2(0.08, 0.18),
-      new THREE.Color(0xebf8ff),
-    );
-    this.sideMirrorRightMaterial = this.createMirrorShaderMaterial(
-      this.rearRenderTarget.texture,
-      new THREE.Vector2(0.52, 0.78),
-      new THREE.Vector2(0.02, 0.11),
-      new THREE.Color(0xe0f2fe),
-    );
-    this.sideMirrorLeftMaterial = this.createMirrorShaderMaterial(
-      this.rearRenderTarget.texture,
-      new THREE.Vector2(0.52, 0.78),
-      new THREE.Vector2(0.46, 0.11),
-      new THREE.Color(0xe0f2fe),
-    );
+    // 0. リアルタイム後方鏡面反射レンダラー & 計器・カーナビ表示コントローラーの初期化
+    this.mirrorRenderer = new MirrorRenderer();
+    this.instrumentCluster = new InstrumentClusterDisplay();
+    this.navigationDisplay = new NavigationDisplay();
+
+    this.rearCamera = this.mirrorRenderer.rearCamera;
+    this.rearRenderTarget = this.mirrorRenderer.rearRenderTarget;
+    this.rearviewMirrorMaterial = this.mirrorRenderer.rearviewMirrorMaterial;
+    this.sideMirrorRightMaterial = this.mirrorRenderer.sideMirrorRightMaterial;
+    this.sideMirrorLeftMaterial = this.mirrorRenderer.sideMirrorLeftMaterial;
     this.leftBlinkerMaterial = new THREE.MeshStandardMaterial({
       name: "BlinkerAmber_L",
       color: 0x1a1410,
@@ -306,7 +259,7 @@ export class CarModel {
     const config = assetManager.getModelConfig("car");
     const rawPath = config?.path ?? "/models/car.glb";
     const modelPath = assetManager.resolveAssetUrl(rawPath);
-    const loader = new GLTFLoader();
+    const loader = createGltfLoader();
     return new Promise<void>((resolve) => {
       loader.load(
         modelPath,
@@ -445,6 +398,7 @@ export class CarModel {
               child.receiveShadow = false;
               this.windshieldMesh.visible = false;
               this.windshieldMesh.userData.permanentlyHiddenByGlb = true;
+              this.windshieldMesh.geometry?.dispose();
               return;
             }
 
@@ -457,6 +411,7 @@ export class CarModel {
               child.receiveShadow = false;
               this.sideWindowsMesh.visible = false;
               this.sideWindowsMesh.userData.permanentlyHiddenByGlb = true;
+              this.sideWindowsMesh.geometry?.dispose();
               return;
             }
 
@@ -469,6 +424,7 @@ export class CarModel {
               child.receiveShadow = false;
               this.rearWindowMesh.visible = false;
               this.rearWindowMesh.userData.permanentlyHiddenByGlb = true;
+              this.rearWindowMesh.geometry?.dispose();
               return;
             }
 
@@ -550,9 +506,24 @@ export class CarModel {
           this.glbModelGroup = glbScene;
           this.group.add(glbScene);
 
-          // GLBの配置に伴いプロシージャルボディ＆内装メッシュおよびプロシージャルヘッドライト発光体を非表示化
+          // GLBの配置に伴いプロシージャルボディ＆内装メッシュおよびプロシージャルヘッドライト発光体を非表示化し、GPUリソースを即時解放
+          const sharedMaterials = new Set<THREE.Material>([
+            this.rearviewMirrorMaterial,
+            this.sideMirrorRightMaterial,
+            this.sideMirrorLeftMaterial,
+            this.leftBlinkerMaterial,
+            this.rightBlinkerMaterial,
+            this.windshieldMaterial,
+            this.sideWindowMaterial,
+            this.rearWindowMaterial,
+          ]);
+          this.disposeObject3DSubtree(this.proceduralBodyGroup, sharedMaterials);
+          this.proceduralBodyGroup.clear();
           this.proceduralBodyGroup.visible = false;
           this.proceduralBodyGroup.userData.permanentlyHiddenByGlb = true;
+
+          this.disposeObject3DSubtree(this.proceduralHeadlightMeshesGroup, sharedMaterials);
+          this.proceduralHeadlightMeshesGroup.clear();
           this.proceduralHeadlightMeshesGroup.visible = false;
           this.proceduralHeadlightMeshesGroup.userData.permanentlyHiddenByGlb = true;
           resolve();
@@ -1131,46 +1102,30 @@ export class CarModel {
     clusterGroup.add(backPlate);
 
     // 2. 高解像度 12.3インチ フルTFTメーター液晶画面 (CanvasTexture 768x256)
-    let screenMat: THREE.MeshBasicMaterial;
-    const isBrowserCanvasAvailable =
-      typeof document !== "undefined" && typeof HTMLCanvasElement !== "undefined";
-    if (isBrowserCanvasAvailable) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 768;
-      canvas.height = 256;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        this.clusterCanvas = canvas;
-        this.clusterContext = ctx;
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.generateMipmaps = false;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        this.clusterTexture = tex;
-        this.renderInstrumentClusterDisplay(
-          {
-            position: { x: 3.5, y: 0.8, z: 26 },
-            quaternion: { x: 0, y: 0, z: 0, w: 1 },
-            velocity: { x: 0, y: 0, z: 0 },
-            speedKmh: 0,
-            steeringAngle: 0,
-            engineRpm: 780,
-            gear: "D 1",
-            headingAngle: 0,
-            pitchAngle: 0,
-            rollAngle: 0,
-            wheels: [],
-          },
-          0,
-        );
-        screenMat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
-      } else {
-        screenMat = new THREE.MeshBasicMaterial({ color: 0x091526 });
-      }
-    } else {
-      screenMat = new THREE.MeshBasicMaterial({ color: 0x091526 });
-    }
+    const screenMat = this.instrumentCluster.createScreenMaterial();
+    this.instrumentCluster.render(
+      {
+        position: { x: 3.5, y: 0.8, z: 26 },
+        quaternion: { x: 0, y: 0, z: 0, w: 1 },
+        velocity: { x: 0, y: 0, z: 0 },
+        speedKmh: 0,
+        steeringAngle: 0,
+        engineRpm: 780,
+        gear: "D 1",
+        headingAngle: 0,
+        pitchAngle: 0,
+        rollAngle: 0,
+        wheels: [],
+      },
+      {
+        rainIntensity: 0,
+        turnSignalState: this.turnSignalState,
+        turnSignalBlinkOn: this.turnSignalBlinkOn,
+        headlightsEnabled: this.headlightsEnabled,
+        wiperMode: this.wiperMode,
+        clockText: this.navigationDisplay.getClockText(),
+      },
+    );
 
     const screenGeo = new THREE.PlaneGeometry(0.308, 0.104);
     // ドライバー視点 (-Z 側) から +Z 方向を見るため、Y軸に 180度回転させて表面を運転席へ向ける
@@ -1321,361 +1276,12 @@ export class CarModel {
     return shifterGroup;
   }
 
-  /**
-   * 運転席 12.3インチ フルTFTデジタルメータークラスターの CanvasTexture をリアルタイム描画する
-   * - 右ゲージ (Canvas 左側 cx = 196): ハイブリッドパワー / タコメーター (CHG / ECO / PWR, 0〜7 x1000 rpm)
-   * - 左ゲージ (Canvas 右側 cx = 572): スピードメーター (0〜180 km/h アーク＆目盛り)
-   * - 中央 MID (x = 300..468): 大型デジタル車速、シフトポジション (P/R/N/D)、ADASレーン・Gセンサー、ODO/TRIP距離計、各種表示灯
-   */
-  private renderInstrumentClusterDisplay(state: VehicleState, rainIntensity: number): void {
-    const ctx = this.clusterContext;
-    const canvas = this.clusterCanvas;
-    const tex = this.clusterTexture;
-    const isReady = Boolean(ctx && canvas && tex);
-    if (!isReady || !ctx || !canvas || !tex) {
-      return;
-    }
-
-    const w = canvas.width; // 768
-    const h = canvas.height; // 256
-    const speedKmh = Math.max(0, state.speedKmh);
-    const rpm = Math.max(0, this.smoothedRpm);
-
-    // 1. クラウン TFT 液晶ディープミッドナイトグラデーション背景
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    bgGrad.addColorStop(0, "#040814");
-    bgGrad.addColorStop(0.5, "#071022");
-    bgGrad.addColorStop(1, "#03060e");
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    // 2. 上部ステータス＆インジケーターバー（ウインカー、ライト点灯、ワイパー、外気温、時刻）
-    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-    ctx.fillRect(0, 0, w, 30);
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, 30);
-    ctx.lineTo(w, 30);
-    ctx.stroke();
-
-    // ウインカーインジケーター（Q=左ウインカー / E=右ウインカー / Z=ハザード点灯時は点滅フェーズと完全同期、未操作時は大舵角旋回フォールバック）
-    const activeTurnSignal: TurnSignalState =
-      this.turnSignalState !== "off" ? this.turnSignalState : (state.turnSignal ?? "off");
-    const hasExplicitTurnSignal = activeTurnSignal !== "off";
-    const fallbackBlinkOn = Math.floor(performance.now() / 340) % 2 === 0;
-    const isTurningLeft = hasExplicitTurnSignal
-      ? (activeTurnSignal === "left" || activeTurnSignal === "hazard") && this.turnSignalBlinkOn
-      : state.steeringAngle < -0.14 && fallbackBlinkOn;
-    const isTurningRight = hasExplicitTurnSignal
-      ? (activeTurnSignal === "right" || activeTurnSignal === "hazard") && this.turnSignalBlinkOn
-      : state.steeringAngle > 0.14 && fallbackBlinkOn;
-
-    ctx.font = "bold 16px sans-serif";
-    ctx.fillStyle = isTurningLeft ? "#22c55e" : "#1e293b";
-    ctx.fillText("◀", 240, 21);
-    ctx.fillStyle = isTurningRight ? "#22c55e" : "#1e293b";
-    ctx.fillText("▶", 512, 21);
-
-    // ヘッドライト・ワイパー・READY インジケーター
-    ctx.font = "bold 12px monospace";
-    ctx.fillStyle = "#22c55e";
-    ctx.fillText("READY", 32, 20);
-
-    ctx.fillStyle = this.headlightsEnabled ? "#38bdf8" : "#475569";
-    ctx.fillText(this.headlightsEnabled ? "💡 AUTO-BEAM" : "💡 OFF", 92, 20);
-
-    const isWiperActive = this.wiperMode !== "off" || rainIntensity > 0.3;
-    ctx.fillStyle = isWiperActive ? "#38bdf8" : "#475569";
-    ctx.fillText(`WIPER:${this.wiperMode.toUpperCase()}`, 645, 20);
-
-    // 中央上部の時刻＆外気温
-    ctx.fillStyle = "#e2e8f0";
-    ctx.font = "bold 13px monospace";
-    ctx.textAlign = "center";
-    const tempText = rainIntensity > 0.2 ? "16.5℃" : "19.5℃";
-    ctx.fillText(`${this.navClockText}   OUTSIDE ${tempText}`, w * 0.5, 20);
-
-    // 3. 左右2連リングゲージの目盛り・アーク描画
-    // Why Y軸180度回転した PlaneGeometry 上での X 座標対応:
-    // PlaneGeometry を rotateY(Math.PI) しているため、ローカル +X（運転席から見て左側: gx = +0.075m）は Canvas 左側 (u = 0.256 -> x = 196px: タコメーター)、
-    // ローカル -X（運転席から見て右側: gx = -0.075m）は Canvas 右側 (u = 0.744 -> x = 572px: スピードメーター) に正確にマッピングされる。
-    const startDeg = 135; // 左下 7時半位置
-    const sweepDeg = 270; // 時計回りに 270度スイープして右下 4時半位置 (405度) へ
-    const startRad = (startDeg * Math.PI) / 180;
-    const endRad = ((startDeg + sweepDeg) * Math.PI) / 180;
-    const gaugeCy = 128;
-    const gaugeR = 88;
-
-    // 3.1 左側キャンバス (cx = 196): タコメーター / ハイブリッドシステムインジケーター (0〜7 x1000 rpm)
-    const tachCx = 196;
-    const rpmRatio = THREE.MathUtils.clamp(rpm / 7000, 0, 1);
-    const tachCurrentRad = startRad + rpmRatio * (endRad - startRad);
-
-    // ゲージ背景トラック
-    ctx.beginPath();
-    ctx.arc(tachCx, gaugeCy, gaugeR, startRad, endRad, false);
-    ctx.strokeStyle = "rgba(30, 41, 59, 0.9)";
-    ctx.lineWidth = 12;
-    ctx.stroke();
-
-    // アクティブRPM発光アーク
-    const isRedZone = rpm >= 5800;
-    ctx.beginPath();
-    ctx.arc(tachCx, gaugeCy, gaugeR, startRad, tachCurrentRad, false);
-    ctx.strokeStyle = isRedZone ? "#f43f5e" : "#38bdf8";
-    ctx.lineWidth = 10;
-    ctx.stroke();
-
-    // レッドゾーンアーク (6000〜7000 rpm)
-    const redZoneStartRad = startRad + (6 / 7) * (endRad - startRad);
-    ctx.beginPath();
-    ctx.arc(tachCx, gaugeCy, gaugeR, redZoneStartRad, endRad, false);
-    ctx.strokeStyle = "rgba(244, 63, 94, 0.75)";
-    ctx.lineWidth = 6;
-    ctx.stroke();
-
-    // タコメーター目盛り (0〜7)
-    for (let i = 0; i <= 14; i++) {
-      const frac = i / 14;
-      const ang = startRad + frac * (endRad - startRad);
-      const isMajor = i % 2 === 0;
-      const rInner = isMajor ? gaugeR - 16 : gaugeR - 10;
-      const rOuter = gaugeR - 2;
-      ctx.beginPath();
-      ctx.moveTo(tachCx + Math.cos(ang) * rInner, gaugeCy + Math.sin(ang) * rInner);
-      ctx.lineTo(tachCx + Math.cos(ang) * rOuter, gaugeCy + Math.sin(ang) * rOuter);
-      ctx.strokeStyle = i >= 12 ? "#f43f5e" : "#cbd5e1";
-      ctx.lineWidth = isMajor ? 2.5 : 1.2;
-      ctx.stroke();
-
-      if (isMajor) {
-        const num = i / 2;
-        const rText = gaugeR - 28;
-        ctx.fillStyle = num >= 6 ? "#fb7185" : "#e2e8f0";
-        ctx.font = "bold 14px monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(`${num}`, tachCx + Math.cos(ang) * rText, gaugeCy + Math.sin(ang) * rText);
-      }
-    }
-
-    // タコメーター中央デジタルRPM＆モード表示
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "bold 11px sans-serif";
-    ctx.fillText("HYBRID / RPM", tachCx, gaugeCy + 34);
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "bold 16px monospace";
-    ctx.fillText(`${Math.round(rpm / 50) * 50} rpm`, tachCx, gaugeCy + 52);
-    ctx.fillStyle = this.smoothedPowerRatio < -0.05 ? "#34d399" : "#38bdf8";
-    ctx.font = "bold 11px sans-serif";
-    const hsdLabel =
-      this.smoothedPowerRatio < -0.05 ? "CHG (REGEN)" : rpm > 3200 ? "PWR BOOST" : "ECO DRIVE";
-    ctx.fillText(hsdLabel, tachCx, gaugeCy + 70);
-
-    // 3.2 右側キャンバス (cx = 572): スピードメーター (0〜180 km/h)
-    const speedCx = 572;
-    const speedRatio = THREE.MathUtils.clamp(speedKmh / 180, 0, 1);
-    const speedCurrentRad = startRad + speedRatio * (endRad - startRad);
-
-    ctx.beginPath();
-    ctx.arc(speedCx, gaugeCy, gaugeR, startRad, endRad, false);
-    ctx.strokeStyle = "rgba(30, 41, 59, 0.9)";
-    ctx.lineWidth = 12;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(speedCx, gaugeCy, gaugeR, startRad, speedCurrentRad, false);
-    ctx.strokeStyle = speedKmh > 100 ? "#f59e0b" : "#0ea5e9";
-    ctx.lineWidth = 10;
-    ctx.stroke();
-
-    // スピードメーター目盛り (0〜180 km/h、20 km/h 刻み)
-    for (let spd = 0; spd <= 180; spd += 10) {
-      const frac = spd / 180;
-      const ang = startRad + frac * (endRad - startRad);
-      const isMajor = spd % 20 === 0;
-      const rInner = isMajor ? gaugeR - 16 : gaugeR - 10;
-      const rOuter = gaugeR - 2;
-      ctx.beginPath();
-      ctx.moveTo(speedCx + Math.cos(ang) * rInner, gaugeCy + Math.sin(ang) * rInner);
-      ctx.lineTo(speedCx + Math.cos(ang) * rOuter, gaugeCy + Math.sin(ang) * rOuter);
-      ctx.strokeStyle = spd >= 120 ? "#fbbf24" : "#cbd5e1";
-      ctx.lineWidth = isMajor ? 2.5 : 1.2;
-      ctx.stroke();
-
-      if (isMajor) {
-        const rText = gaugeR - 30;
-        ctx.fillStyle = spd >= 120 ? "#fde047" : "#e2e8f0";
-        ctx.font = "bold 12px monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(`${spd}`, speedCx + Math.cos(ang) * rText, gaugeCy + Math.sin(ang) * rText);
-      }
-    }
-
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "bold 11px sans-serif";
-    ctx.fillText("SPEEDOMETER", speedCx, gaugeCy + 34);
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "bold 12px monospace";
-    ctx.fillText("km/h", speedCx, gaugeCy + 52);
-
-    // 4. 中央マルチインフォメーションディスプレイ (MID: x = 304..464)
-    const midCx = w * 0.5; // 384
-    ctx.textBaseline = "alphabetic";
-
-    // 大型デジタル車速表示
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "bold 54px monospace";
-    ctx.textAlign = "center";
-    ctx.fillText(`${Math.round(speedKmh)}`, midCx, 94);
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "bold 14px sans-serif";
-    ctx.fillText("km/h", midCx, 114);
-
-    // シフトポジションインジケーター (P / R / N / D) + ギア段数
-    const gearRaw = state.gear || "D 1";
-    const isReverse = gearRaw.startsWith("R");
-    const activeShift = isReverse ? "R" : "D";
-    const shiftPositions = ["P", "R", "N", "D"];
-    const shiftStartX = midCx - 54;
-    for (let i = 0; i < shiftPositions.length; i++) {
-      const sp = shiftPositions[i];
-      const sx = shiftStartX + i * 36;
-      const isSelected = sp === activeShift;
-      if (isSelected) {
-        ctx.fillStyle = isReverse ? "#ef4444" : "#0284c7";
-        ctx.fillRect(sx - 13, 124, 26, 24);
-      }
-      ctx.fillStyle = isSelected ? "#ffffff" : "#64748b";
-      ctx.font = isSelected ? "bold 17px monospace" : "bold 14px monospace";
-      ctx.fillText(sp, sx, 142);
-    }
-    ctx.fillStyle = "#fde047";
-    ctx.font = "bold 13px monospace";
-    ctx.fillText(`[${gearRaw}]`, midCx, 164);
-
-    // ステアリング舵角＆Gセンサーボールインジケーター
-    const gBoxY = 182;
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(midCx, gBoxY, 15, 0, Math.PI * 2);
-    ctx.stroke();
-
-    const gDotX =
-      state.lateralG !== undefined
-        ? midCx + THREE.MathUtils.clamp(state.lateralG * 13, -12, 12)
-        : midCx - THREE.MathUtils.clamp(state.steeringAngle * 24, -12, 12);
-    const gDotY =
-      state.longitudinalG !== undefined
-        ? gBoxY + THREE.MathUtils.clamp(state.longitudinalG * 13, -12, 12)
-        : gBoxY + THREE.MathUtils.clamp(state.pitchAngle * 80, -12, 12);
-    ctx.beginPath();
-    ctx.arc(gDotX, gDotY, 5, 0, Math.PI * 2);
-    ctx.fillStyle = "#38bdf8";
-    ctx.fill();
-
-    // 5. 下部オドメーター (ODO) & トリップメーター (TRIP A) & 路面状態バー（ホーンパッド上縁にケラレない y=208..236 に配置）
-    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
-    ctx.fillRect(0, h - 46, w, 46);
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.4)";
-    ctx.beginPath();
-    ctx.moveTo(0, h - 46);
-    ctx.lineTo(w, h - 46);
-    ctx.stroke();
-
-    const totalOdo = Math.floor(this.odometerBaseKm + this.tripDistanceKm);
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "bold 13px monospace";
-    ctx.textAlign = "left";
-    ctx.fillText(`ODO  ${totalOdo.toLocaleString()} km`, 214, h - 24);
-
-    ctx.textAlign = "center";
-    ctx.fillStyle = rainIntensity > 0.2 ? "#38bdf8" : "#34d399";
-    ctx.fillText(rainIntensity > 0.2 ? "SURFACE: WET" : "SURFACE: DRY", midCx, h - 24);
-
-    ctx.textAlign = "right";
-    ctx.fillStyle = "#f8fafc";
-    ctx.fillText(`TRIP A  ${this.tripDistanceKm.toFixed(1)} km`, w - 214, h - 24);
-
-    tex.needsUpdate = true;
-  }
-
-  /**
-   * 車両状態（車速・エンジンRPM・ギア・操舵角・経過時間）から
-   * 運転席メータークラスターの3D指針角度・オド/トリップ距離・電子シフトレバー角度・液晶画面を更新する
-   */
-  private updateInstrumentCluster(dt: number, state: VehicleState, rainIntensity: number): void {
-    const safeDt = Math.max(0, Math.min(dt, 0.25));
-    const rawSpeedKmh = Math.max(0, state.speedKmh);
-
-    // 走行距離（km）の積算: v [km/h] * (dt [s] / 3600)
-    this.tripDistanceKm += (rawSpeedKmh * safeDt) / 3600;
-
-    // 60fps で滑らかに追従するダンピング補間
-    const lerpFactor = Math.min(1.0, safeDt * 14.0 + 0.18);
-    const accelKmhPerSec = safeDt > 1e-4 ? (rawSpeedKmh - this.smoothedSpeedKmh) / safeDt : 0;
-    this.smoothedSpeedKmh = THREE.MathUtils.lerp(this.smoothedSpeedKmh, rawSpeedKmh, lerpFactor);
-
-    // 物理エンジンの engineRpm が与えられていれば優先し、加減速に応じたハイブリッドパワー/RPM応答を加える
-    const baseRpm =
-      state.engineRpm && state.engineRpm > 0
-        ? state.engineRpm
-        : 780 + (rawSpeedKmh % 42) * 85 + Math.min(2200, rawSpeedKmh * 22);
-    const targetRpm = THREE.MathUtils.clamp(
-      baseRpm + Math.max(-400, Math.min(1200, accelKmhPerSec * 45)),
-      750,
-      6800,
-    );
-    this.smoothedRpm = THREE.MathUtils.lerp(this.smoothedRpm, targetRpm, lerpFactor);
-    this.smoothedPowerRatio = THREE.MathUtils.clamp(accelKmhPerSec / 25, -1, 1);
-
-    // 3D物理指針の回転角更新
-    // 車両ローカル座標（+Z前方・+Y上・+X左・-X右）で運転席（z=0.06m）から +Z 方向のメーター面（z=0.625m）を見るとき、
-    // カメラ視線方向に +Z 軸が向いているため、+Z 軸まわりの正回転は運転席から見て時計回りとなる。
-    // Why not +2.18 rad から減算: θ > 0 はメーター右側（160〜180 km/h・6500 rpm 側）になるため、停車時に高速側を指してしまう。
-    // 左下 7時半のゼロ目盛り = -135° (-3π/4 rad ≈ -2.3562 rad) から時計回り（+方向）へ +270° (3π/2 rad) スイープさせ、
-    // 90 km/h で真上 12時 (0 rad)、180 km/h で右下 4時半 (+3π/4 rad) とすることで Canvas 2D 目盛りと 1:1 同期させる。
-    const zeroAngleRad = -(3 * Math.PI) / 4;
-    const fullSweepRad = (3 * Math.PI) / 2;
-    const speedRatio = THREE.MathUtils.clamp(this.smoothedSpeedKmh / 180, 0, 1);
-    const rpmRatio = THREE.MathUtils.clamp(this.smoothedRpm / 7000, 0, 1);
-
-    if (this.speedNeedleGroup) {
-      this.speedNeedleGroup.rotation.z = zeroAngleRad + speedRatio * fullSweepRad;
-    }
-    if (this.tachNeedleGroup) {
-      this.tachNeedleGroup.rotation.z = zeroAngleRad + rpmRatio * fullSweepRad;
-    }
-
-    // センターコンソール電子シフトレバーの前後チルト連動（R: 前方倒し -0.14 rad / D: 後方引き +0.12 rad）
-    if (this.electroShifterGroup) {
-      const isReverseGear = (state.gear || "").startsWith("R");
-      const targetShiftTilt = isReverseGear ? -0.14 : rawSpeedKmh > 0.2 ? 0.12 : 0.04;
-      this.electroShifterGroup.rotation.x = THREE.MathUtils.lerp(
-        this.electroShifterGroup.rotation.x,
-        targetShiftTilt,
-        lerpFactor,
-      );
-    }
-
-    // CanvasTexture の定期再描画（約20fps = 0.05秒間隔）
-    this.clusterUpdateElapsed += safeDt;
-    const shouldRefreshCluster = this.clusterUpdateElapsed >= 0.05;
-    if (shouldRefreshCluster) {
-      this.clusterUpdateElapsed = 0;
-      this.renderInstrumentClusterDisplay(state, rainIntensity);
-    }
-  }
-
   public getTripDistanceKm(): number {
-    return this.tripDistanceKm;
+    return this.instrumentCluster.getTripDistanceKm();
   }
 
   public getSmoothedRpm(): number {
-    return this.smoothedRpm;
+    return this.instrumentCluster.getSmoothedRpm();
   }
 
   /**
@@ -1752,43 +1358,7 @@ export class CarModel {
     navGroup.add(hazardBtn);
 
     // 3. 高精細カーナビ液晶画面（CanvasTexture 対応、非ブラウザ環境ではフォールバック色）
-    let screenMat: THREE.MeshBasicMaterial;
-    const isBrowserCanvasAvailable =
-      typeof document !== "undefined" && typeof HTMLCanvasElement !== "undefined";
-    if (isBrowserCanvasAvailable) {
-      const canvas = document.createElement("canvas");
-      // Why 1280x720 (HiDPI 2x) にするか:
-      // 640x360 の低解像度テクスチャ＋Mipmap無し設定では、斜め道路や文字・境界線がピクセルジャギー（カクカク）に見えるため、
-      // 論理座標系 (640x360) を維持したまま2倍解像度でラスタライズし、三線形Mipmap＋異方性フィルタリングを有効化する。
-      canvas.width = 1280;
-      canvas.height = 720;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        this.navCanvas = canvas;
-        this.navContext = ctx;
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        // Why generateMipmaps = false + LinearFilter にするか:
-        // 毎フレーム needsUpdate = true となる 1280x720 動的 CanvasTexture でミップマップ生成を有効にすると、
-        // 毎フレーム GPU 側で 1280x720 → 1x1 までの全10階層ミップマップ再生成が走り大きなフレームレート低下を招くため。
-        tex.generateMipmaps = false;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.anisotropy = 4;
-        this.navTexture = tex;
-        this.renderNavigationDisplay({
-          position: { x: 3.5, y: 0.8, z: 26 },
-          speedKmh: 0,
-          headingAngle: 0,
-          gear: "D",
-        });
-        screenMat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
-      } else {
-        screenMat = new THREE.MeshBasicMaterial({ color: 0x0284c7, toneMapped: false });
-      }
-    } else {
-      screenMat = new THREE.MeshBasicMaterial({ color: 0x0284c7, toneMapped: false });
-    }
+    const screenMat = this.navigationDisplay.createScreenMaterial();
 
     const screenGeo = new THREE.PlaneGeometry(0.142, 0.088);
     // カメラが後方 (-Z 側) から前方 (+Z 側) を見るため、Y軸に 180度 (Math.PI) 回転させて表面を運転席へ向ける
@@ -1798,880 +1368,6 @@ export class CarModel {
     navGroup.add(screenMesh);
 
     return navGroup;
-  }
-
-  /**
-   * 車内カーナビ画面を東京都PLATEAU & 国土地理院オープンデータと自車位置・方位でリアルタイム描画する
-   */
-  private renderNavigationDisplay(
-    state: Pick<VehicleState, "position" | "speedKmh" | "headingAngle" | "gear">,
-  ): void {
-    this.lastNavVehicleState = state;
-    const ctx = this.navContext;
-    const canvas = this.navCanvas;
-    const tex = this.navTexture;
-    const isReady = Boolean(ctx && canvas && tex);
-    if (!isReady || !ctx || !canvas || !tex) {
-      return;
-    }
-
-    // 論理レイアウト座標系は 640x360 とし、実キャンバス解像度 (1280x720) へスケーリング描画する
-    const w = 640;
-    const h = 360;
-    const hasSetTransform = typeof ctx.setTransform === "function";
-    if (hasSetTransform) {
-      ctx.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
-    }
-
-    const carX = state.position.x;
-    const carZ = state.position.z;
-    const heading = state.headingAngle;
-
-    const nearestRoad = findNearestGsiRoad(carX, carZ);
-    const nearestBldg = findNearestPlateauBuilding(carX, carZ);
-    const wgs = localToWgs84(carX, carZ);
-    const openData = getTokyoOpenData();
-    const locale = this.currentLocale;
-    const dict = getUiTranslations(locale);
-
-    // 1. 全体ベース背景（JDM プレミアムダークネイビー UI）
-    ctx.fillStyle = "#070e1c";
-    ctx.fillRect(0, 0, w, h);
-
-    // 2. 上部ステータスバー（GPS / VICS / ETC2.0 / 現在道路名 / 時刻）
-    ctx.fillStyle = "#0f172a";
-    ctx.fillRect(0, 0, w, 38);
-    ctx.strokeStyle = "#1e3a8a";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, 38);
-    ctx.lineTo(w, 38);
-    ctx.stroke();
-
-    // GPS / ETC2.0 バッジ
-    ctx.fillStyle = "#10b981";
-    ctx.fillRect(12, 8, 52, 22);
-    ctx.fillStyle = "#042f2e";
-    ctx.font = "bold 12px sans-serif";
-    ctx.fillText("ETC2.0", 17, 23);
-
-    ctx.fillStyle = "#0284c7";
-    ctx.fillRect(70, 8, 48, 22);
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "bold 12px sans-serif";
-    ctx.fillText("VICS", 79, 23);
-
-    // 走行道路名（右上の環境・時刻文字列と重ならないよう最大幅 255px に収める）
-    const localizedRoadName = localizeRoadDisplayName(nearestRoad.displayName, locale);
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "bold 14px sans-serif";
-    ctx.fillText(localizedRoadName, 126, 24, 255);
-
-    // 右上時刻 & 時間帯・天候・路面状態表示（右端基準で描画し最大幅 245px に制限して道路名との衝突を防止）
-    ctx.fillStyle = "#e2e8f0";
-    ctx.font = "bold 13px monospace";
-    ctx.textAlign = "right";
-    const envStatusText = formatLabelPair(this.navTimeLabel, this.navWeatherLabel, locale);
-    ctx.fillText(`${envStatusText}  ${this.navClockText}`, w - 10, 24, 245);
-    ctx.textAlign = "left";
-
-    // 3. 左側ターンバイターン・ルート案内パネル (x: 0..225, y: 38..324)
-    const leftW = 225;
-    ctx.fillStyle = "#0b1528";
-    ctx.fillRect(0, 38, leftW, h - 72);
-
-    const isShibuyaZone = carX < -345;
-
-    // 次の交差点までの距離計算（渋谷エリアは宮益坂・スクランブル z = 245.8m または渋谷駅東口 z = 435.5m、丸の内エリアは日比谷通り z = 250m を目標）
-    const isOnMiyamasuOrAoyama = isShibuyaZone && carX > -825 && Math.abs(carZ - 220) < 60;
-    const targetIntersectionZ = isShibuyaZone ? (isOnMiyamasuOrAoyama ? 245.8 : 435.5) : 250;
-    const distToIntersection = Math.max(0, Math.round(Math.abs(targetIntersectionZ - carZ)));
-    ctx.fillStyle = "#1d4ed8";
-    ctx.fillRect(10, 48, leftW - 20, 128);
-    ctx.strokeStyle = "#60a5fa";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(10, 48, leftW - 20, 128);
-
-    // ターン案内矢印アイコン
-    ctx.strokeStyle = "#ffffff";
-    ctx.fillStyle = "#ffffff";
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(46, 138);
-    ctx.lineTo(46, 74);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(46, 60);
-    ctx.lineTo(31, 82);
-    ctx.lineTo(61, 82);
-    ctx.closePath();
-    ctx.fill();
-
-    // 残り距離数値
-    ctx.fillStyle = "#fde047";
-    ctx.font = "bold 34px monospace";
-    ctx.fillText(`${distToIntersection}`, 82, 102);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillText(dict.navDistanceAheadSuffix, 156, 102);
-
-    ctx.fillStyle = "#e0f2fe";
-    ctx.font = "bold 15px sans-serif";
-    ctx.fillText(isShibuyaZone ? dict.navTargetShibuya : dict.navTargetMarunouchi, 80, 130, 132);
-    ctx.fillStyle = "#93c5fd";
-    ctx.font = "12px sans-serif";
-    ctx.fillText(
-      isShibuyaZone ? dict.navRouteSubShibuya : dict.navRouteSubMarunouchi,
-      80,
-      152,
-      132,
-    );
-
-    // 法定速度 50 km/h 標識アイコン
-    ctx.beginPath();
-    ctx.arc(42, 214, 24, 0, Math.PI * 2);
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = "#ef4444";
-    ctx.stroke();
-    ctx.fillStyle = "#0f172a";
-    ctx.font = "bold 20px sans-serif";
-    ctx.fillText("50", 30, 221);
-
-    // 現在車速 & ギアテレメトリ
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "bold 12px sans-serif";
-    ctx.fillText(dict.navSpeedGearHeader, 80, 198, 132);
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "bold 26px monospace";
-    ctx.fillText(`${Math.round(state.speedKmh)}`, 80, 226);
-    ctx.fillStyle = "#cbd5e1";
-    ctx.font = "bold 14px sans-serif";
-    ctx.fillText(`km/h [${state.gear}]`, 134, 226);
-
-    // 近傍 PLATEAU ランドマーク表示カード
-    ctx.fillStyle = "#111c33";
-    ctx.fillRect(10, 250, leftW - 20, 64);
-    ctx.strokeStyle = "#334155";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(10, 250, leftW - 20, 64);
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "bold 11px sans-serif";
-    ctx.fillText(dict.navLandmarkHeader, 18, 268, 190);
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "bold 14px sans-serif";
-    const localizedBldgName = localizeBuildingName(nearestBldg, locale);
-    const maxBldgTitleLen = locale === "en" ? 18 : 12;
-    const bldgTitle =
-      localizedBldgName.length > maxBldgTitleLen
-        ? `${localizedBldgName.slice(0, maxBldgTitleLen)}…`
-        : localizedBldgName;
-    ctx.fillText(bldgTitle, 18, 289, 190);
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "11px monospace";
-    ctx.fillText(`H:${nearestBldg.measuredHeight}m / ${nearestBldg.storeysAboveGround}F`, 18, 306);
-
-    // 4. 右側リアルタイム 3D/2D ベクトル地図ペイン (x: 225..640, y: 38..324)
-    const mapX = leftW;
-    const mapY = 38;
-    const mapW = w - leftW;
-    const mapH = h - 72;
-    const centerPxX = mapX + mapW * 0.5;
-    const centerPxY = mapY + mapH * 0.68; // 自車アイコンをマップ下部寄りに置いて前方を広く表示
-    const scalePxPerMeter = 1.05; // 1m = 1.05px (前方約220m〜広域周回グリッドを表示)
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(mapX, mapY, mapW, mapH);
-    ctx.clip();
-
-    // 地図背景色（街区ベースカラー）
-    ctx.fillStyle = "#081526";
-    ctx.fillRect(mapX, mapY, mapW, mapH);
-
-    // ワールド座標 (wx, wz) を自車中心・ヘディングアップ画面座標へ変換するヘルパー
-    // Three.js では +Z が前方、-X が右側（右ハンドル側）、+X が左側
-    const worldToMapPx = (wx: number, wz: number): { x: number; y: number } => {
-      const dx = wx - carX;
-      const dz = wz - carZ;
-      const cosH = Math.cos(-heading);
-      const sinH = Math.sin(-heading);
-      const localRight = -dx * cosH - dz * sinH;
-      const localForward = -dx * sinH + dz * cosH;
-      return {
-        x: centerPxX + localRight * scalePxPerMeter,
-        y: centerPxY - localForward * scalePxPerMeter,
-      };
-    };
-
-    // 距離リンググリッド（80m / 160m / 240m）
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.12)";
-    ctx.lineWidth = 1;
-    for (const rMeters of [80, 160, 240]) {
-      ctx.beginPath();
-      ctx.arc(centerPxX, centerPxY, rMeters * scalePxPerMeter, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // 4.1 皇居外苑内濠（和田倉濠・日比谷濠）および渋谷川の水域描画（エリア境界で突然消えないよう統合描画）
-    if (!this.cachedNavWaterBodies) {
-      this.cachedNavWaterBodies = [
-        ...openData.waterBodies,
-        { localX: -692.0, localZ: 562.0, width: 10.0, depth: 115.0 },
-        { localX: -612.0, localZ: 676.0, width: 10.0, depth: 125.0 },
-        { localX: -522.0, localZ: 804.0, width: 10.0, depth: 135.0 },
-        // 大東京10倍拡張：隅田川および東京湾海域
-        { localX: 1785.0, localZ: 1600.0, width: 270.0, depth: 5600.0 },
-        { localX: 1900.0, localZ: -2700.0, width: 1100.0, depth: 3000.0 },
-      ];
-    }
-    const waterBodiesForNav = this.cachedNavWaterBodies;
-    for (const wb of waterBodiesForNav) {
-      const distWater = Math.hypot(wb.localX - carX, wb.localZ - carZ);
-      const isWaterVisible = distWater < Math.max(650, Math.hypot(wb.width, wb.depth) * 0.55 + 450);
-      if (!isWaterVisible) {
-        continue;
-      }
-      const corners = [
-        worldToMapPx(wb.localX - wb.width * 0.5, wb.localZ - wb.depth * 0.5),
-        worldToMapPx(wb.localX + wb.width * 0.5, wb.localZ - wb.depth * 0.5),
-        worldToMapPx(wb.localX + wb.width * 0.5, wb.localZ + wb.depth * 0.5),
-        worldToMapPx(wb.localX - wb.width * 0.5, wb.localZ + wb.depth * 0.5),
-      ];
-      ctx.beginPath();
-      ctx.moveTo(corners[0].x, corners[0].y);
-      for (let i = 1; i < corners.length; i++) {
-        ctx.lineTo(corners[i].x, corners[i].y);
-      }
-      ctx.closePath();
-      ctx.fillStyle = "rgba(3, 105, 161, 0.52)";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
-      ctx.lineWidth = 1.0;
-      ctx.stroke();
-    }
-
-    // 4.2 東京都 PLATEAU 千代田区 (13101) / 渋谷区 (13113) 道路クリアランス済み 3D ビル群フットプリント描画
-    // Why 街区ビルを道路コリドーより先に描画するか:
-    // 3D ルーフオフセット表現 (-roofShiftPx) は画面座標系で上方向へシフトするため、道路の後にビルを描くと
-    // 旋回角度によってビル屋根の角が道路の縁石やアスファルトに食い込み、道路の縁が欠けてカクカクに見える。
-    // 街区レイヤーとしてビルを先に描画し、その上に道路コリドー（Pass 1〜3）を重ねることで道路の連続性を100%保証する。
-    if (!this.cachedNavMapBuildings) {
-      this.cachedNavMapBuildings = [
-        ...getPlateauBuildingsForMap(),
-        {
-          buildingId: "13101-bldg-tokyo-station",
-          x: 0,
-          z: -36,
-          w: 310,
-          d: 24,
-          h: 46,
-        },
-        ...getShibuyaPlateauBuildingsForMap(),
-        ...GREATER_TOKYO_LANDMARKS.map((lm) => ({
-          buildingId: lm.id,
-          x: lm.x,
-          z: lm.z,
-          w: lm.width,
-          d: lm.depth,
-          h: lm.height,
-        })),
-      ];
-    }
-    const mapBuildings = this.cachedNavMapBuildings;
-    for (const bldg of mapBuildings) {
-      const isChiyodaOverlapInShibuya =
-        isShibuyaZone && bldg.buildingId.startsWith("13101-") && bldg.x < -280;
-      if (isChiyodaOverlapInShibuya) {
-        continue;
-      }
-      const distFromCar = Math.hypot(bldg.x - carX, bldg.z - carZ);
-      const isWithinView = distFromCar < 460;
-      if (!isWithinView) {
-        continue;
-      }
-      const isClosest = bldg.buildingId === nearestBldg.buildingId;
-      const isTokyoStation = bldg.buildingId === "13101-bldg-tokyo-station";
-      const hw = bldg.w * 0.5;
-      const hd = bldg.d * 0.5;
-      const baseCorners = [
-        worldToMapPx(bldg.x - hw, bldg.z - hd),
-        worldToMapPx(bldg.x + hw, bldg.z - hd),
-        worldToMapPx(bldg.x + hw, bldg.z + hd),
-        worldToMapPx(bldg.x - hw, bldg.z + hd),
-      ];
-
-      // ビル基底フットプリント
-      ctx.beginPath();
-      ctx.moveTo(baseCorners[0].x, baseCorners[0].y);
-      for (let i = 1; i < baseCorners.length; i++) {
-        ctx.lineTo(baseCorners[i].x, baseCorners[i].y);
-      }
-      ctx.closePath();
-      ctx.fillStyle = isTokyoStation
-        ? "rgba(153, 27, 27, 0.72)"
-        : isClosest
-          ? "rgba(14, 116, 144, 0.55)"
-          : "rgba(15, 23, 42, 0.78)";
-      ctx.fill();
-
-      // 3D ルーフオフセット表現（高さに応じた微小視差で JDM 3D ナビ地図の立体感を表現）
-      const roofShiftPx = Math.min(4.2, Math.max(1.4, bldg.h * 0.02));
-      ctx.beginPath();
-      ctx.moveTo(baseCorners[0].x - roofShiftPx * 0.6, baseCorners[0].y - roofShiftPx);
-      for (let i = 1; i < baseCorners.length; i++) {
-        ctx.lineTo(baseCorners[i].x - roofShiftPx * 0.6, baseCorners[i].y - roofShiftPx);
-      }
-      ctx.closePath();
-      ctx.fillStyle = isTokyoStation
-        ? "rgba(185, 28, 28, 0.82)"
-        : isClosest
-          ? "rgba(56, 189, 248, 0.38)"
-          : "rgba(30, 41, 59, 0.84)";
-      ctx.fill();
-      ctx.strokeStyle = isTokyoStation ? "#f87171" : isClosest ? "#38bdf8" : "#475569";
-      ctx.lineWidth = isClosest || isTokyoStation ? 1.6 : 1.0;
-      ctx.stroke();
-    }
-
-    // 4.3 道路コリドー・マルチパス合成描画
-    // Why 3パスに分離するか:
-    // 1セグメントずつ「太い暗色枠線 → 細い明色塗り」を交互に描くと、各頂点や交差点で後から描いた道路の枠線が
-    // 既存の道路塗りを上書きし、ソーセージの継ぎ目状の黒いスジや段差（「カクカクで変な道路表現」）が発生する。
-    // 全道路の外枠（Pass 1）→ 全道路の路面塗り（Pass 2）→ 車線・交差点フィレット（Pass 3）の順に階層合成し、
-    // さらに lineCap = "round" とすることで T字路・十字路のすべてが段差なく滑らかに結合される。
-    const navCorridors = [
-      ...getNavigationRoadCorridors(),
-      ...GREATER_TOKYO_ARTERIAL_ROADS.map((road) => ({
-        id: road.id,
-        displayName: road.displayName,
-        routeCode: road.routeCode,
-        category: road.routeCode.startsWith("国道")
-          ? ("national_highway" as const)
-          : ("major_avenue" as const),
-        widthMeters: road.widthMeters,
-        hasMedianLine: true,
-        points: road.points,
-      })),
-    ];
-    const navIntersections = getNavigationIntersections();
-    const visibleNavCorridors = navCorridors.filter((corridor) => {
-      const isValidCorridor = corridor.points.length >= 2;
-      if (!isValidCorridor) {
-        return false;
-      }
-      for (let i = 0; i < corridor.points.length - 1; i++) {
-        const a = corridor.points[i];
-        const b = corridor.points[i + 1];
-        const minSegX = Math.min(a.x, b.x) - 560;
-        const maxSegX = Math.max(a.x, b.x) + 560;
-        const minSegZ = Math.min(a.z, b.z) - 560;
-        const maxSegZ = Math.max(a.z, b.z) + 560;
-        if (carX >= minSegX && carX <= maxSegX && carZ >= minSegZ && carZ <= maxSegZ) {
-          return true;
-        }
-      }
-      return false;
-    });
-
-    // Pass 1: 全道路コリドーの外枠（縁石・ケーシング）を一括描画
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    for (const corridor of visibleNavCorridors) {
-      const roadPxWidth = corridor.widthMeters * scalePxPerMeter;
-      const startPt = worldToMapPx(corridor.points[0].x, corridor.points[0].z);
-      ctx.beginPath();
-      ctx.moveTo(startPt.x, startPt.y);
-      for (let i = 1; i < corridor.points.length; i++) {
-        const pt = worldToMapPx(corridor.points[i].x, corridor.points[i].z);
-        ctx.lineTo(pt.x, pt.y);
-      }
-      ctx.strokeStyle = "#1e293b";
-      ctx.lineWidth = roadPxWidth + 3.4;
-      ctx.stroke();
-    }
-
-    // Pass 2: 全道路コリドーのアスファルト路面塗りを階層順（街区道 → 主要都道 → 国道）に一括描画
-    for (const corridor of visibleNavCorridors) {
-      const roadPxWidth = corridor.widthMeters * scalePxPerMeter;
-      const startPt = worldToMapPx(corridor.points[0].x, corridor.points[0].z);
-      ctx.beginPath();
-      ctx.moveTo(startPt.x, startPt.y);
-      for (let i = 1; i < corridor.points.length; i++) {
-        const pt = worldToMapPx(corridor.points[i].x, corridor.points[i].z);
-        ctx.lineTo(pt.x, pt.y);
-      }
-      const isNationalHighway = corridor.category === "national_highway";
-      const isMajorAvenue = corridor.category === "major_avenue";
-      ctx.strokeStyle = isNationalHighway ? "#64748b" : isMajorAvenue ? "#52637a" : "#3f4f63";
-      ctx.lineWidth = roadPxWidth;
-      ctx.stroke();
-    }
-
-    // Pass 3: 幹線道路の中央線・複数車線区分線および交差点内のクリアランス描画
-    ctx.lineCap = "butt";
-    const hasLineDashSupport = typeof ctx.setLineDash === "function";
-    for (const corridor of visibleNavCorridors) {
-      const shouldDrawCenterline = corridor.hasMedianLine;
-      if (!shouldDrawCenterline) {
-        continue;
-      }
-
-      // 複数車線の幹線道路（幅員 17m 以上）では左右の車線境界破線もオフセット描画する
-      const isWideMultiLane = corridor.widthMeters >= 17 && corridor.points.length >= 2;
-      if (isWideMultiLane && hasLineDashSupport) {
-        const laneOffsetMeters = corridor.widthMeters * 0.24;
-        for (const sideSign of [-1, 1]) {
-          ctx.beginPath();
-          for (let i = 0; i < corridor.points.length; i++) {
-            const curr = corridor.points[i];
-            const prev = corridor.points[Math.max(0, i - 1)];
-            const next = corridor.points[Math.min(corridor.points.length - 1, i + 1)];
-            const dx = next.x - prev.x;
-            const dz = next.z - prev.z;
-            const len = Math.hypot(dx, dz) || 1;
-            const nx = (dz / len) * sideSign * laneOffsetMeters;
-            const nz = (-dx / len) * sideSign * laneOffsetMeters;
-            const pt = worldToMapPx(curr.x + nx, curr.z + nz);
-            if (i === 0) {
-              ctx.moveTo(pt.x, pt.y);
-            } else {
-              ctx.lineTo(pt.x, pt.y);
-            }
-          }
-          ctx.setLineDash([4, 5]);
-          ctx.strokeStyle = "rgba(226, 232, 240, 0.28)";
-          ctx.lineWidth = 0.85;
-          ctx.stroke();
-        }
-        ctx.setLineDash([]);
-      }
-
-      const startPt = worldToMapPx(corridor.points[0].x, corridor.points[0].z);
-      ctx.beginPath();
-      ctx.moveTo(startPt.x, startPt.y);
-      for (let i = 1; i < corridor.points.length; i++) {
-        const pt = worldToMapPx(corridor.points[i].x, corridor.points[i].z);
-        ctx.lineTo(pt.x, pt.y);
-      }
-      const isNationalHighway = corridor.category === "national_highway";
-      if (hasLineDashSupport) {
-        ctx.setLineDash(isNationalHighway ? [] : [6, 6]);
-      }
-      ctx.strokeStyle = isNationalHighway
-        ? "rgba(251, 191, 36, 0.52)"
-        : "rgba(226, 232, 240, 0.38)";
-      ctx.lineWidth = isNationalHighway ? 1.2 : 1.0;
-      ctx.stroke();
-      if (hasLineDashSupport) {
-        ctx.setLineDash([]);
-      }
-    }
-
-    // 主要交差点の中央面＋横断歩道帯をアスファルト色でマスクし、車線ラインと横断歩道が重ならないように描画する
-    for (const inter of navIntersections) {
-      const isInterNearCar = Math.abs(inter.x - carX) < 420 && Math.abs(inter.z - carZ) < 420;
-      if (!isInterNearCar) {
-        continue;
-      }
-      // 交差点ボックス（横断歩道外端まで含む領域）で縦断車線ラインをクリア
-      const hw = inter.widthMeters * 0.56;
-      const hd = inter.depthMeters * 0.56;
-      const corners = [
-        worldToMapPx(inter.x - hw, inter.z - hd),
-        worldToMapPx(inter.x + hw, inter.z - hd),
-        worldToMapPx(inter.x + hw, inter.z + hd),
-        worldToMapPx(inter.x - hw, inter.z + hd),
-      ];
-      ctx.beginPath();
-      ctx.moveTo(corners[0].x, corners[0].y);
-      for (let i = 1; i < corners.length; i++) {
-        ctx.lineTo(corners[i].x, corners[i].y);
-      }
-      ctx.closePath();
-      ctx.fillStyle = "#5b6b80";
-      ctx.fill();
-
-      // 交差点の4辺に非重複の横断歩道ミニストライプを描画
-      if (hasLineDashSupport) {
-        ctx.strokeStyle = "rgba(248, 250, 252, 0.45)";
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([2, 2]);
-        const cwSpanX = inter.widthMeters * 0.34;
-        const cwSpanZ = inter.depthMeters * 0.34;
-        const cwOffsetZ = inter.depthMeters * 0.48;
-        const cwOffsetX = inter.widthMeters * 0.48;
-        for (const zSign of [-1, 1]) {
-          const p1 = worldToMapPx(inter.x - cwSpanX, inter.z + zSign * cwOffsetZ);
-          const p2 = worldToMapPx(inter.x + cwSpanX, inter.z + zSign * cwOffsetZ);
-          ctx.beginPath();
-          ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p2.x, p2.y);
-          ctx.stroke();
-        }
-        for (const xSign of [-1, 1]) {
-          const p1 = worldToMapPx(inter.x + xSign * cwOffsetX, inter.z - cwSpanZ);
-          const p2 = worldToMapPx(inter.x + xSign * cwOffsetX, inter.z + cwSpanZ);
-          ctx.beginPath();
-          ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p2.x, p2.y);
-          ctx.stroke();
-        }
-        ctx.setLineDash([]);
-      }
-    }
-
-    // 4.3b 首都高速3号渋谷線（高架都市高速道路）＆ JR山手線高架橋の立体オーバーレイ描画
-    if (isShibuyaZone) {
-      const shutokoPolyline = [
-        { x: -1625, z: 740 },
-        { x: -1440, z: 675 },
-        { x: -1177.4, z: 600.6 },
-        { x: -974.8, z: 519.7 },
-        { x: -762.8, z: 435.5 },
-        { x: -611.9, z: 436.5 },
-        { x: -380, z: 400 },
-      ].map((pt) => worldToMapPx(pt.x, pt.z));
-
-      const traceShutoko = (): void => {
-        ctx.beginPath();
-        ctx.moveTo(shutokoPolyline[0].x, shutokoPolyline[0].y);
-        for (let i = 1; i < shutokoPolyline.length; i++) {
-          ctx.lineTo(shutokoPolyline[i].x, shutokoPolyline[i].y);
-        }
-      };
-
-      // 高架橋の外枠シャドウケーシング
-      ctx.strokeStyle = "rgba(2, 44, 34, 0.88)";
-      ctx.lineWidth = 10.5;
-      traceShutoko();
-      ctx.stroke();
-
-      // 首都高グリーンの高架道路ライン
-      ctx.strokeStyle = "#10b981";
-      ctx.lineWidth = 5.2;
-      traceShutoko();
-      ctx.stroke();
-
-      // 高架中央分離帯の白破線
-      ctx.strokeStyle = "rgba(236, 253, 245, 0.78)";
-      ctx.lineWidth = 1.3;
-      ctx.setLineDash([6, 6]);
-      traceShutoko();
-      ctx.stroke();
-
-      // JR山手線・埼京線 鉄道高架ライン（NNE-SSW 実軸）
-      const jrPolyline = [
-        { x: -925, z: -120 },
-        { x: -895, z: 260.2 },
-        { x: -870, z: 391 },
-        { x: -855, z: 466 },
-        { x: -815, z: 680 },
-      ].map((pt) => worldToMapPx(pt.x, pt.z));
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.65)";
-      ctx.lineWidth = 3.2;
-      ctx.setLineDash([8, 5]);
-      ctx.beginPath();
-      ctx.moveTo(jrPolyline[0].x, jrPolyline[0].y);
-      for (let i = 1; i < jrPolyline.length; i++) {
-        ctx.lineTo(jrPolyline[i].x, jrPolyline[i].y);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // 4.4 推奨ナビゲーションルート（交差点コーナーR補間付きシアン＆ブルー発光ライン＋進行方向シェブロン）
-    const routeWaypoints: ReadonlyArray<{ x: number; z: number }> = isShibuyaZone
-      ? [
-          { x: -457.3, z: 725.0 },
-          { x: -595.6, z: 594.9 },
-          { x: -678.0, z: 518.2 },
-          { x: -737.3, z: 462.6 },
-          { x: -762.8, z: 435.5 },
-          { x: -680.0, z: 415.0 },
-          { x: -607.1, z: 349.8 },
-          { x: -501.1, z: 194.8 },
-          { x: -440.0, z: 142.0 },
-          { x: -380.0, z: 98.0 },
-          { x: -283.0, z: 95.0 },
-          { x: -268.0, z: 250.0 },
-          { x: 0.0, z: 250.0 },
-        ]
-      : [
-          { x: 0.0, z: 5.0 },
-          { x: 0.0, z: 250.0 },
-          { x: 270.0, z: 250.0 },
-          { x: 270.0, z: 5.0 },
-          { x: -268.0, z: 5.0 },
-          { x: -268.0, z: 250.0 },
-          { x: 0.0, z: 250.0 },
-        ];
-
-    const traceRoundedRoute = (
-      waypoints: ReadonlyArray<{ x: number; z: number }>,
-      cornerRadiusMeters: number,
-    ): void => {
-      const hasEnoughPoints = waypoints.length >= 2;
-      if (!hasEnoughPoints) {
-        return;
-      }
-      const firstPx = worldToMapPx(waypoints[0].x, waypoints[0].z);
-      ctx.beginPath();
-      ctx.moveTo(firstPx.x, firstPx.y);
-
-      const hasQuadraticCurve = typeof ctx.quadraticCurveTo === "function";
-      for (let i = 1; i < waypoints.length - 1; i++) {
-        const prev = waypoints[i - 1];
-        const curr = waypoints[i];
-        const next = waypoints[i + 1];
-        const inDx = curr.x - prev.x;
-        const inDz = curr.z - prev.z;
-        const outDx = next.x - curr.x;
-        const outDz = next.z - curr.z;
-        const inLen = Math.hypot(inDx, inDz);
-        const outLen = Math.hypot(outDx, outDz);
-        const canRoundCorner = hasQuadraticCurve && inLen > 1 && outLen > 1;
-        if (!canRoundCorner) {
-          const currPx = worldToMapPx(curr.x, curr.z);
-          ctx.lineTo(currPx.x, currPx.y);
-          continue;
-        }
-        const radius = Math.min(cornerRadiusMeters, inLen * 0.35, outLen * 0.35);
-        const enterWorldX = curr.x - (inDx / inLen) * radius;
-        const enterWorldZ = curr.z - (inDz / inLen) * radius;
-        const exitWorldX = curr.x + (outDx / outLen) * radius;
-        const exitWorldZ = curr.z + (outDz / outLen) * radius;
-
-        const enterPx = worldToMapPx(enterWorldX, enterWorldZ);
-        const ctrlPx = worldToMapPx(curr.x, curr.z);
-        const exitPx = worldToMapPx(exitWorldX, exitWorldZ);
-        ctx.lineTo(enterPx.x, enterPx.y);
-        ctx.quadraticCurveTo(ctrlPx.x, ctrlPx.y, exitPx.x, exitPx.y);
-      }
-
-      const lastWp = waypoints[waypoints.length - 1];
-      const lastPx = worldToMapPx(lastWp.x, lastWp.z);
-      ctx.lineTo(lastPx.x, lastPx.y);
-    };
-
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-
-    if (isShibuyaZone) {
-      const shibuyaConnectedBranches: ReadonlyArray<ReadonlyArray<{ x: number; z: number }>> = [
-        [
-          { x: -762.8, z: 435.5 },
-          { x: -778.2, z: 386.1 },
-          { x: -818.4, z: 245.8 },
-          { x: -895.0, z: 260.2 },
-          { x: -990.7, z: 275.8 },
-          { x: -1159.4, z: 272.4 },
-          { x: -1266.1, z: 355.0 },
-          { x: -1380.0, z: 515.0 },
-          { x: -1440.0, z: 675.0 },
-          { x: -1267.8, z: 634.6 },
-          { x: -974.8, z: 519.7 },
-          { x: -762.8, z: 435.5 },
-        ],
-        [
-          { x: -1024.0, z: 249.0 },
-          { x: -1155.0, z: 128.0 },
-          { x: -1325.0, z: 151.3 },
-          { x: -1201.8, z: 213.9 },
-          { x: -1159.4, z: 272.4 },
-        ],
-        [
-          { x: -990.7, z: 275.8 },
-          { x: -981.6, z: 185.0 },
-          { x: -1055.0, z: 25.0 },
-          { x: -1108.1, z: -43.6 },
-          { x: -1165.0, z: -120.0 },
-          { x: -841.2, z: -61.2 },
-          { x: -829.2, z: 187.2 },
-          { x: -818.4, z: 245.8 },
-        ],
-        [
-          { x: -818.4, z: 245.8 },
-          { x: -660.0, z: 220.0 },
-          { x: -501.1, z: 194.8 },
-        ],
-        [
-          { x: -762.8, z: 435.5 },
-          { x: -611.9, z: 436.5 },
-          { x: -380.0, z: 400.0 },
-        ],
-      ];
-
-      for (const branch of shibuyaConnectedBranches) {
-        traceRoundedRoute(branch, 10.0);
-        ctx.strokeStyle = "rgba(8, 145, 178, 0.72)";
-        ctx.lineWidth = 5.6;
-        ctx.stroke();
-
-        traceRoundedRoute(branch, 10.0);
-        ctx.strokeStyle = "#22d3ee";
-        ctx.lineWidth = 2.6;
-        ctx.stroke();
-      }
-    }
-
-    traceRoundedRoute(routeWaypoints, 16.0);
-    ctx.strokeStyle = "rgba(3, 105, 161, 0.92)";
-    ctx.lineWidth = 8.5;
-    ctx.stroke();
-
-    traceRoundedRoute(routeWaypoints, 16.0);
-    ctx.strokeStyle = "#38bdf8";
-    ctx.lineWidth = 4.2;
-    ctx.stroke();
-
-    // ルート上の進行方向シェブロン（矢羽根マーク）を一定間隔で描画
-    ctx.strokeStyle = "#e0f2fe";
-    ctx.lineWidth = 1.6;
-    for (let i = 0; i < routeWaypoints.length - 1; i++) {
-      const pStart = routeWaypoints[i];
-      const pEnd = routeWaypoints[i + 1];
-      const segDx = pEnd.x - pStart.x;
-      const segDz = pEnd.z - pStart.z;
-      const segLen = Math.hypot(segDx, segDz);
-      const isLongEnoughForChevron = segLen >= 70;
-      if (!isLongEnoughForChevron) {
-        continue;
-      }
-      const stepMeters = 85;
-      for (let dist = 42; dist < segLen - 32; dist += stepMeters) {
-        const t = dist / segLen;
-        const wx = pStart.x + segDx * t;
-        const wz = pStart.z + segDz * t;
-        const aheadWx = pStart.x + segDx * Math.min(1, (dist + 4) / segLen);
-        const aheadWz = pStart.z + segDz * Math.min(1, (dist + 4) / segLen);
-        const cPx = worldToMapPx(wx, wz);
-        const aPx = worldToMapPx(aheadWx, aheadWz);
-        const dirAngle = Math.atan2(aPx.y - cPx.y, aPx.x - cPx.x);
-        const wingLen = 3.8;
-        ctx.beginPath();
-        ctx.moveTo(
-          cPx.x - Math.cos(dirAngle - 0.65) * wingLen,
-          cPx.y - Math.sin(dirAngle - 0.65) * wingLen,
-        );
-        ctx.lineTo(cPx.x, cPx.y);
-        ctx.lineTo(
-          cPx.x - Math.cos(dirAngle + 0.65) * wingLen,
-          cPx.y - Math.sin(dirAngle + 0.65) * wingLen,
-        );
-        ctx.stroke();
-      }
-    }
-
-    // 主要ランドマーク名ラベル
-    const labels = getNavigationMapLabels(isShibuyaZone, locale);
-    ctx.font = "bold 12px sans-serif";
-    for (const lbl of labels) {
-      const pt = worldToMapPx(lbl.x, lbl.z);
-      const isInsideMap =
-        pt.x > mapX + 15 && pt.x < w - 55 && pt.y > mapY + 18 && pt.y < mapY + mapH - 12;
-      if (isInsideMap) {
-        let textWidth = this.navLabelWidthCache.get(lbl.text);
-        if (textWidth === undefined) {
-          const hasMeasureText = typeof ctx.measureText === "function";
-          const measuredWidth = hasMeasureText ? ctx.measureText(lbl.text).width : 0;
-          textWidth = measuredWidth > 0 ? measuredWidth : lbl.text.length * 10;
-          this.navLabelWidthCache.set(lbl.text, textWidth);
-        }
-        ctx.fillStyle = "rgba(15, 23, 42, 0.84)";
-        ctx.fillRect(pt.x - 28, pt.y - 11, textWidth + 12, 18);
-        ctx.fillStyle = lbl.color;
-        ctx.fillText(lbl.text, pt.x - 24, pt.y + 2);
-      }
-    }
-
-    // 4.5 自車位置マーカー（赤いデルタ矢印＋パルスサークル）
-    ctx.beginPath();
-    ctx.arc(centerPxX, centerPxY, 18, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(239, 68, 68, 0.24)";
-    ctx.fill();
-    ctx.strokeStyle = "#f87171";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(centerPxX, centerPxY - 14);
-    ctx.lineTo(centerPxX - 11, centerPxY + 11);
-    ctx.lineTo(centerPxX, centerPxY + 5);
-    ctx.lineTo(centerPxX + 11, centerPxY + 11);
-    ctx.closePath();
-    ctx.fillStyle = "#ef4444";
-    ctx.fill();
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // コンパスアイコン（右上・ヘディングアップ連動で北方位針が回転）
-    const compX = w - 34;
-    const compY = mapY + 32;
-    ctx.beginPath();
-    ctx.arc(compX, compY, 18, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-    ctx.fill();
-    ctx.strokeStyle = "#64748b";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    const northDirX = Math.sin(heading);
-    const northDirY = -Math.cos(heading);
-    ctx.beginPath();
-    ctx.moveTo(compX + northDirX * 13, compY + northDirY * 13);
-    ctx.lineTo(compX - northDirY * 3.5, compY + northDirX * 3.5);
-    ctx.lineTo(compX + northDirY * 3.5, compY - northDirX * 3.5);
-    ctx.closePath();
-    ctx.fillStyle = "#ef4444";
-    ctx.fill();
-
-    ctx.fillStyle = "#ef4444";
-    ctx.font = "bold 11px sans-serif";
-    ctx.fillText("N", compX - 4, compY - 3);
-    ctx.fillStyle = "#cbd5e1";
-    ctx.font = "10px sans-serif";
-    ctx.fillText("100m", compX - 13, compY + 11);
-
-    ctx.restore();
-
-    // 左ペインと地図ペインの境界線
-    ctx.strokeStyle = "#1e3a8a";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(leftW, 38);
-    ctx.lineTo(leftW, h - 34);
-    ctx.stroke();
-
-    // 5. 下部ナビメニュー＆オーディオ・エアコンステータスバー (y: 326..360)
-    ctx.fillStyle = "#0f172a";
-    ctx.fillRect(0, h - 34, w, 34);
-    ctx.strokeStyle = "#1e3a8a";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, h - 34);
-    ctx.lineTo(w, h - 34);
-    ctx.stroke();
-
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = "bold 12px sans-serif";
-    ctx.fillText("MENU", 16, h - 12);
-    ctx.fillStyle = "#e2e8f0";
-    ctx.fillText("MAP 3D", 74, h - 12);
-    ctx.fillStyle = "#94a3b8";
-    ctx.fillText("AUDIO: TOKYO FM 80.0", 142, h - 12);
-    ctx.fillStyle = "#34d399";
-    ctx.font = "bold 11px monospace";
-    ctx.fillText(
-      `LAT ${wgs.lat.toFixed(5)}N LON ${wgs.lon.toFixed(5)}E (X:${Math.round(carX)} Z:${Math.round(carZ)})`,
-      315,
-      h - 12,
-      w - 325,
-    );
-
-    tex.needsUpdate = true;
   }
 
   private createSteeringWheel(): THREE.Group {
@@ -3245,14 +1941,12 @@ export class CarModel {
       this.headLights.push(spot);
     }
 
-    // 2. 手前〜中距離のアスファルト路面をワイドに照らすロービーム補助光源（シーンツリーには追加せずプロパティ互換として保持）
-    this.headlightLowBeamLight = new THREE.SpotLight(0xeef6ff, 42.0, 52, Math.PI / 2.15, 0.82, 1.1);
-    this.headlightLowBeamLight.position.set(0.0, 0.69, 2.4);
-    const lowBeamTarget = new THREE.Object3D();
-    lowBeamTarget.position.set(0.0, -0.15, 16.5);
-    this.headlightLowBeamLight.target = lowBeamTarget;
-    this.headlightLowBeamLight.castShadow = false;
-    this.headlightLowBeamLight.visible = false;
+    // 2. ロービーム補助光源（シーンツリー未追加のため重い THREE.SpotLight を生成せず軽量状態オブジェクトで API 互換を維持）
+    this.headlightLowBeamLight = {
+      color: new THREE.Color(0xeef6ff),
+      intensity: this.headlightsEnabled ? 42.0 : 0.0,
+      visible: false,
+    };
 
     // 3. クラウン セダン 4眼Bi-Beam LEDプロジェクター発光レンズ ＆ ハンマーヘッド一文字DRL光源メッシュ
     this.headlightLightSourceGroup = new THREE.Group();
@@ -3380,26 +2074,24 @@ export class CarModel {
    *   および運転席足元・ステアリングコラム・センターコンソール側面を温かく浮かび上がらせるフットウェル間接照明 (`cabinFootwellLight`) を配置する。
    */
   private setupInteriorLighting(): void {
-    // Why シーンツリーに PointLight を追加せず visible = false で保持するか:
-    // Three.js のフォワードレンダリングではシーンツリー内の PointLight 走査やシェーダー再コンパイル負荷が生じるため、
-    // 実描画では PMREM 環境マップと自己発光で車内明度を担保し、PointLight インスタンスは API 互換・状態保持のみに留める。
-    // 1. ルーフコンソール間接フィルライト（右ハンドル運転席とセンターコンソールの中間上空）
-    this.cabinOverheadLight = new THREE.PointLight(0xfff4e6, 1.15, 2.8, 1.3);
-    this.cabinOverheadLight.position.set(-0.18, 1.24, 0.22);
-    this.cabinOverheadLight.castShadow = false;
-    this.cabinOverheadLight.visible = false;
-
-    // 2. アイランドアーキテクチャー 64色アンビエントイルミネーション（行燈のような温かみのある和風間接照明）
-    this.cabinAmbientLight = new THREE.PointLight(0xffcf8b, 1.05, 2.4, 1.4);
-    this.cabinAmbientLight.position.set(-0.15, 0.85, 0.52);
-    this.cabinAmbientLight.castShadow = false;
-    this.cabinAmbientLight.visible = false;
-
-    // 3. 運転席フットウェル＆ステアリングコラム下部アンビエントライト（本革シボ・杢目下部・シフトノブの立体陰影を強調）
-    this.cabinFootwellLight = new THREE.PointLight(0xffdca8, 0.72, 1.85, 1.5);
-    this.cabinFootwellLight.position.set(-0.28, 0.58, 0.36);
-    this.cabinFootwellLight.castShadow = false;
-    this.cabinFootwellLight.visible = false;
+    // Why THREE.PointLight インスタンスを生成せず軽量状態オブジェクトに留めるか:
+    // 実描画では PMREM 環境マップと自己発光で車内明度を担保しており、シーンツリーに未追加の
+    // PointLight を3基生成しても描画に寄与しないため、軽量状態オブジェクトで API 互換のみを維持する。
+    this.cabinOverheadLight = {
+      color: new THREE.Color(0xfff4e6),
+      intensity: 1.15,
+      visible: false,
+    };
+    this.cabinAmbientLight = {
+      color: new THREE.Color(0xffcf8b),
+      intensity: 1.05,
+      visible: false,
+    };
+    this.cabinFootwellLight = {
+      color: new THREE.Color(0xffdca8),
+      intensity: 0.72,
+      visible: false,
+    };
   }
 
   /**
@@ -3813,33 +2505,16 @@ export class CarModel {
   }
 
   public getLocale(): SupportedLocale {
-    return this.currentLocale;
+    return this.navigationDisplay.getLocale();
   }
 
   public setLocale(locale: SupportedLocale): void {
-    const isSameLocale = this.currentLocale === locale;
-    if (isSameLocale) {
-      return;
-    }
-    this.currentLocale = locale;
-    this.navUpdateElapsed = 1.0;
-    this.renderNavigationDisplay(this.lastNavVehicleState);
+    this.navigationDisplay.setLocale(locale);
   }
 
   public setEnvironmentDisplay(clockText: string, timeLabel: string, weatherLabel: string): void {
-    const hasChanged =
-      this.navClockText !== clockText ||
-      this.navTimeLabel !== timeLabel ||
-      this.navWeatherLabel !== weatherLabel;
-    if (!hasChanged) {
-      return;
-    }
-    this.navClockText = clockText;
-    this.navTimeLabel = timeLabel;
-    this.navWeatherLabel = weatherLabel;
-    this.navUpdateElapsed = 1.0;
-    this.clusterUpdateElapsed = 1.0;
-    this.renderNavigationDisplay(this.lastNavVehicleState);
+    this.navigationDisplay.setEnvironmentDisplay(clockText, timeLabel, weatherLabel);
+    this.instrumentCluster.requestImmediateRefresh();
   }
 
   /**
@@ -3970,32 +2645,26 @@ export class CarModel {
     this.updateTurnSignals(dt);
 
     // 6. 運転席 12.3インチ フルTFTデジタル＋2眼リングメータークラスター & 電子シフトレバーの更新
-    this.updateInstrumentCluster(dt, state, rainIntensity);
+    this.instrumentCluster.update(
+      dt,
+      state,
+      {
+        rainIntensity,
+        turnSignalState: this.turnSignalState,
+        turnSignalBlinkOn: this.turnSignalBlinkOn,
+        headlightsEnabled: this.headlightsEnabled,
+        wiperMode: this.wiperMode,
+        clockText: this.navigationDisplay.getClockText(),
+      },
+      {
+        speedNeedleGroup: this.speedNeedleGroup,
+        tachNeedleGroup: this.tachNeedleGroup,
+        electroShifterGroup: this.electroShifterGroup,
+      },
+    );
 
     // 7. センターコンソール 11インチ JDM フローティングカーナビ画面の適応的間引き更新
-    // Why 毎フレーム無条件で 1280x720 Canvas2D 再描画＆GPUテクスチャ転送を行わないか:
-    // 1280x720 (約3.68MB) の CanvasTexture を毎フレーム GPU へ転送 (`texSubImage2D`) するとメインスレッドとGPU帯域を圧迫し、
-    // 30fps+ 安定維持のボトルネックになるため、初回フレーム（`navUpdateElapsed >= 1.0`）または 50ms 経過時・旋回/移動変化時に更新する。
-    const hasPositiveDeltaTime = dt > 0;
-    if (hasPositiveDeltaTime) {
-      this.navUpdateElapsed += dt;
-      const movedDistSq =
-        (state.position.x - this.lastNavVehicleState.position.x) ** 2 +
-        (state.position.z - this.lastNavVehicleState.position.z) ** 2;
-      const headingDelta = Math.abs(state.headingAngle - this.lastNavVehicleState.headingAngle);
-      const hasGearChanged = state.gear !== this.lastNavVehicleState.gear;
-      const isVehicleMoving = Math.abs(state.speedKmh) > 0.5;
-      const shouldRefreshNav =
-        isVehicleMoving ||
-        this.navUpdateElapsed >= 0.1 ||
-        movedDistSq >= 0.01 ||
-        headingDelta >= 0.004 ||
-        hasGearChanged;
-      if (shouldRefreshNav) {
-        this.navUpdateElapsed = 0;
-        this.renderNavigationDisplay(state);
-      }
-    }
+    this.navigationDisplay.update(dt, state);
   }
 
   private updateWipers(dt: number, rainIntensity: number): void {
@@ -4138,7 +2807,7 @@ export class CarModel {
     const isSignalActive = state !== "off";
     this.turnSignalBlinkOn = isSignalActive;
     this.applyTurnSignalVisuals();
-    this.clusterUpdateElapsed = 1.0;
+    this.instrumentCluster.requestImmediateRefresh();
 
     if (isSignalActive) {
       this.onTurnSignalBlinkPhaseChange?.(true, state);
@@ -4173,7 +2842,7 @@ export class CarModel {
     this.turnSignalTimer %= CarModel.TURN_SIGNAL_HALF_PERIOD_SEC;
     this.turnSignalBlinkOn = !this.turnSignalBlinkOn;
     this.applyTurnSignalVisuals();
-    this.clusterUpdateElapsed = 1.0;
+    this.instrumentCluster.requestImmediateRefresh();
     this.onTurnSignalBlinkPhaseChange?.(this.turnSignalBlinkOn, this.turnSignalState);
   }
 
@@ -4207,7 +2876,7 @@ export class CarModel {
 
   public setHeadlights(enabled: boolean): void {
     this.headlightsEnabled = enabled;
-    this.clusterUpdateElapsed = 1.0;
+    this.instrumentCluster.requestImmediateRefresh();
     for (let i = 0; i < this.headLights.length; i++) {
       this.headLights[i].intensity = enabled ? 58.0 : 0.0;
       this.headLights[i].visible = enabled;
@@ -4222,75 +2891,6 @@ export class CarModel {
     if (this.glbHeadlightMaterial) {
       this.glbHeadlightMaterial.emissiveIntensity = enabled ? 4.5 : 0.4;
     }
-  }
-
-  /**
-   * 車内ルームミラー（バックミラー）および車外左右ドアミラー（サイドミラー）用の
-   * リアルタイム後方鏡面反射シェーダーマテリアルを生成する
-   * - 後方カメラのレンダーターゲットを水平鏡像反転 (1.0 - vUv.x) してサンプリング
-   * - ミラー種別（ルームミラー中央広角 / 右ドアミラー右後方 / 左ドアミラー左後方）ごとの UV クロップ領域に対応
-   * - 防眩ブルーガラスティントと外周フレームレスベベルのビネット減衰を付与
-   */
-  private createMirrorShaderMaterial(
-    mirrorTexture: THREE.Texture,
-    uvScale: THREE.Vector2,
-    uvOffset: THREE.Vector2,
-    tintColor: THREE.Color,
-  ): THREE.ShaderMaterial {
-    // Why side: THREE.DoubleSide を指定するか:
-    // 鏡面メッシュの法線や頂点インデックスの巻き順の差異に関わらず、
-    // 運転席から見たときに裏面カリング (Backface Culling) で反射面が不可視になる事故を確実に防止するため。
-    return new THREE.ShaderMaterial({
-      side: THREE.DoubleSide,
-      uniforms: {
-        tMirror: { value: mirrorTexture },
-        uUvScale: { value: uvScale },
-        uUvOffset: { value: uvOffset },
-        uTint: { value: tintColor },
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform sampler2D tMirror;
-        uniform vec2 uUvScale;
-        uniform vec2 uUvOffset;
-        uniform vec3 uTint;
-        varying vec2 vUv;
-
-        void main() {
-          // 鏡像反転（左右反転）+ 各ミラー固有の後方視界クロップ領域へマッピング
-          vec2 sampleUv = vec2(
-            uUvOffset.x + (1.0 - vUv.x) * uUvScale.x,
-            uUvOffset.y + vUv.y * uUvScale.y
-          );
-          vec4 texColor = texture2D(tMirror, clamp(sampleUv, 0.01, 0.99));
-
-          // レンダーターゲット未描画フレーム（単体テスト等）向けのフォールバック後方風景グラデーション
-          float luma = dot(texColor.rgb, vec3(0.299, 0.587, 0.114));
-          vec3 skyHorizon = mix(vec3(0.18, 0.24, 0.34), vec3(0.48, 0.68, 0.88), smoothstep(0.32, 0.95, vUv.y));
-          vec3 roadSurface = mix(vec3(0.12, 0.14, 0.18), vec3(0.22, 0.25, 0.30), smoothstep(0.0, 0.38, vUv.y));
-          vec3 fallbackScene = mix(roadSurface, skyHorizon, smoothstep(0.34, 0.44, vUv.y));
-          vec3 baseReflection = luma > 0.001 ? texColor.rgb : fallbackScene;
-
-          // 防眩ガラスコーティングのティントとガンマ補正
-          vec3 coated = pow(max(baseReflection, vec3(0.0)), vec3(0.88)) * uTint * 1.12;
-
-          // フレームレス鏡面エッジのベベルハイライト＆ビネット
-          vec2 edgeDist = abs(vUv - vec2(0.5)) * 2.0;
-          float edgeFactor = max(edgeDist.x, edgeDist.y);
-          float bevelHighlight = smoothstep(0.86, 0.98, edgeFactor) * 0.16;
-          float edgeVignette = 1.0 - smoothstep(0.92, 1.0, edgeFactor) * 0.35;
-
-          vec3 finalColor = (coated + vec3(bevelHighlight)) * edgeVignette;
-          gl_FragColor = vec4(finalColor, 1.0);
-        }
-      `,
-    });
   }
 
   /**
@@ -4433,19 +3033,98 @@ export class CarModel {
    * - `low`: 128×64 6フレームに1回更新 (`interval = 6`)
    */
   public setGraphicsQuality(quality: GraphicsQuality): GraphicsQualityPreset {
-    this.graphicsQuality = quality;
-    const preset = getGraphicsQualityPreset(quality);
-    this.mirrorRenderInterval = Math.max(1, Math.round(preset.mirrorRenderInterval));
-    this.mirrorFrameCounter = 0;
+    const preset = this.mirrorRenderer.setGraphicsQuality(quality);
+    this.graphicsQuality = this.mirrorRenderer.graphicsQuality;
+    this.mirrorRenderInterval = this.mirrorRenderer.mirrorRenderInterval;
+    this.navigationDisplay.setGraphicsQuality(quality);
+    return preset;
+  }
 
-    const hasTargetSizeChanged =
-      this.rearRenderTarget.width !== preset.mirrorRenderWidth ||
-      this.rearRenderTarget.height !== preset.mirrorRenderHeight;
-    if (hasTargetSizeChanged) {
-      this.rearRenderTarget.setSize(preset.mirrorRenderWidth, preset.mirrorRenderHeight);
+  /**
+   * 指定 Object3D サブツリー配下の全 Geometry・Material・付随 2D Texture を解放する。
+   * 共有マテリアルや共有レンダーターゲットテクスチャは protectedMaterials で誤解放を防止する。
+   */
+  private disposeObject3DSubtree(
+    root: THREE.Object3D,
+    protectedMaterials?: ReadonlySet<THREE.Material>,
+  ): void {
+    const disposedGeometries = new Set<THREE.BufferGeometry>();
+    const disposedMaterials = new Set<THREE.Material>();
+    const disposedTextures = new Set<THREE.Texture>();
+    const protectedTextures = new Set<THREE.Texture>([this.rearRenderTarget.texture]);
+    if (this.navigationDisplay.texture !== null) {
+      protectedTextures.add(this.navigationDisplay.texture);
+    }
+    if (this.instrumentCluster.texture !== null) {
+      protectedTextures.add(this.instrumentCluster.texture);
     }
 
-    return preset;
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) {
+        return;
+      }
+      if (mesh.geometry && !disposedGeometries.has(mesh.geometry)) {
+        mesh.geometry.dispose();
+        disposedGeometries.add(mesh.geometry);
+      }
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (let i = 0; i < materials.length; i += 1) {
+        const mat = materials[i];
+        if (!mat || disposedMaterials.has(mat)) {
+          continue;
+        }
+        if (protectedMaterials !== undefined && protectedMaterials.has(mat)) {
+          continue;
+        }
+        const matRecord = mat as unknown as Record<string, unknown>;
+        const textureKeys = [
+          "map",
+          "normalMap",
+          "roughnessMap",
+          "metalnessMap",
+          "emissiveMap",
+          "aoMap",
+          "alphaMap",
+        ];
+        for (let k = 0; k < textureKeys.length; k += 1) {
+          const tex = matRecord[textureKeys[k]];
+          const isDisposableTex =
+            tex instanceof THREE.Texture &&
+            !protectedTextures.has(tex) &&
+            !disposedTextures.has(tex);
+          if (isDisposableTex) {
+            tex.dispose();
+            disposedTextures.add(tex);
+          }
+        }
+        mat.dispose();
+        disposedMaterials.add(mat);
+      }
+    });
+  }
+
+  /**
+   * 車両モデルが保持する全 GPU リソース（WebGLRenderTarget, CanvasTexture, Geometry, Material）を解放する。
+   */
+  public dispose(): void {
+    if (this.isDisposed) {
+      return;
+    }
+    this.isDisposed = true;
+
+    this.disposeObject3DSubtree(this.group);
+
+    this.windshieldMaterial.dispose();
+    this.sideWindowMaterial.dispose();
+    this.rearWindowMaterial.dispose();
+    this.leftBlinkerMaterial.dispose();
+    this.rightBlinkerMaterial.dispose();
+
+    this.mirrorRenderer.dispose();
+    this.navigationDisplay.dispose();
+    this.instrumentCluster.dispose();
+    this.glbModelGroup = null;
   }
 
   /**
@@ -4453,71 +3132,7 @@ export class CarModel {
    * 車内ルームミラーおよび左右ドアミラーのリアルタイム反射映像を更新する
    */
   public updateMirrors(renderer: THREE.WebGLRenderer, scene: THREE.Scene, force = false): boolean {
-    const shouldSkipFrame =
-      !force && this.mirrorFrameCounter % Math.max(1, this.mirrorRenderInterval) !== 0;
-    this.mirrorFrameCounter += 1;
-    if (shouldSkipFrame) {
-      return false;
-    }
-
-    this.group.updateMatrixWorld(true);
-
-    // 車両後端ルーフ・トランク上付近 (ローカル x=0, y=1.18, z=-2.26) から後方遠景 (z=-35.0) を撮影
-    this.rearCameraWorldPos.set(0, 1.18, -2.26).applyMatrix4(this.group.matrixWorld);
-    this.rearCameraLookAtPos.set(0, 1.08, -35.0).applyMatrix4(this.group.matrixWorld);
-
-    this.rearCamera.position.copy(this.rearCameraWorldPos);
-    this.rearCamera.lookAt(this.rearCameraLookAtPos);
-    this.rearCamera.updateMatrixWorld();
-
-    const prevRenderTarget = renderer.getRenderTarget();
-    const wasCarVisible = this.group.visible;
-    const hasShadowMap = renderer.shadowMap !== undefined;
-    const prevShadowAutoUpdate = hasShadowMap ? renderer.shadowMap.autoUpdate : false;
-    const prevFar = this.rearCamera.far;
-
-    // Why ミラーパスで遠方クリップを90mに短縮しシャドウマップ再計算や雨パーティクル等の重いオブジェクト描画を抑止するか:
-    // 小さなミラー画面（512×256以下）に遠景の反対側エリアや8500個の雨滴パーティクル・ボリューメトリック雲ドームまで描画・シャドウ更新すると、
-    // 毎フレームの頂点・ドローコール・フラグメント負荷が倍増して30fps維持のボトルネックになるため。
-    const hiddenHeavyObjects: THREE.Object3D[] = [];
-    for (let i = 0; i < scene.children.length; i++) {
-      const child = scene.children[i];
-      const isHeavyWeatherOrSkyMesh =
-        child.name === "RainParticles" ||
-        child.name === "RainSplashParticles" ||
-        child.name === "VolumetricCloudDome" ||
-        child.userData?.skipInMirror === true;
-      const shouldHideInMirror = isHeavyWeatherOrSkyMesh && child.visible;
-      if (shouldHideInMirror) {
-        child.visible = false;
-        hiddenHeavyObjects.push(child);
-      }
-    }
-
-    this.rearCamera.far = 90;
-    this.rearCamera.updateProjectionMatrix();
-    if (hasShadowMap) {
-      renderer.shadowMap.autoUpdate = false;
-    }
-
-    // 自車メッシュによる後方カメラの視界遮蔽を防ぐため一時的に非表示にして描画
-    this.group.visible = false;
-    try {
-      renderer.setRenderTarget(this.rearRenderTarget);
-      renderer.clear();
-      renderer.render(scene, this.rearCamera);
-    } finally {
-      this.group.visible = wasCarVisible;
-      for (let i = 0; i < hiddenHeavyObjects.length; i++) {
-        hiddenHeavyObjects[i].visible = true;
-      }
-      this.rearCamera.far = prevFar;
-      this.rearCamera.updateProjectionMatrix();
-      if (hasShadowMap) {
-        renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
-      }
-      renderer.setRenderTarget(prevRenderTarget);
-    }
-    return true;
+    this.mirrorRenderer.mirrorRenderInterval = this.mirrorRenderInterval;
+    return this.mirrorRenderer.update(renderer, scene, this.group, force);
   }
 }

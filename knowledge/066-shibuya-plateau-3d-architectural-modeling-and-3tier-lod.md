@@ -1,5 +1,6 @@
 ---
 title: 渋谷PLATEAU全4,159棟のBlender 3D建築モデリング・3段階距離LOD・Draco配信最適化
+status: active
 tags:
   - graphics
   - open-data

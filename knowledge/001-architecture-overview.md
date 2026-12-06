@@ -1,5 +1,9 @@
 ---
 title: 東京駅ドライブシミュレーター アーキテクチャ概要
+status: superseded
+superseded_by:
+  - 068-greater-tokyo-tenfold-expansion-86sqkm-open-world.md
+  - 016-jdm-navigation-time-weather-and-zod-logger.md
 tags:
   - architecture
   - graphics

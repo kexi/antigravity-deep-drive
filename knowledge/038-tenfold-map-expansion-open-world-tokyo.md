@@ -1,5 +1,8 @@
 ---
 title: マップの10倍大拡張と大東京・首都圏オープンワールド道路網アーキテクチャ
+status: superseded
+superseded_by:
+  - 068-greater-tokyo-tenfold-expansion-86sqkm-open-world.md
 tags:
   - architecture
   - roads

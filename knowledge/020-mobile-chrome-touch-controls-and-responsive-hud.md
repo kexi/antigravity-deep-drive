@@ -1,5 +1,6 @@
 ---
 title: モバイル Chrome（縦持ち Portrait・横持ち Landscape）マルチタッチ運転コントローラー・レスポンシブ HUD・適応型 FOV 設計
+status: active
 tags:
   - architecture
   - graphics

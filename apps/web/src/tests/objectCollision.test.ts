@@ -1,13 +1,13 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { TokyoStationMap } from "../city/tokyoStationMap";
 import { VehiclePhysics } from "../physics/vehicle";
 import { sampleShibuyaTerrainY } from "../openData/gsiPlateauLoader";
 import {
   createGlbGroundSliceColliders,
   extractGroundLevelCollisionTriangles,
 } from "../physics/meshColliderBuilder";
+import { createSharedCityMap, useSilentTestLogger, type SharedCityMapContext } from "./testHelpers";
 
 function hasActiveObstacleNear(
   world: RAPIER.World,
@@ -31,13 +31,16 @@ function hasActiveObstacleNear(
 }
 
 describe("都市・道路オブジェクト全域の当たり判定保証", () => {
-  it("渋谷の信号機・ハチ公広場・JRガード下壁/橋脚・バスシェルター・センター街・沿道ビル群のすべてに有効な障害物コライダーが付与されていることを保証する", async () => {
-    await RAPIER.init();
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-    const scene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(scene, world, RAPIER, { deferGlbLoads: true });
-    scene.updateMatrixWorld(true);
-    world.step();
+  useSilentTestLogger();
+
+  let shared: SharedCityMapContext;
+
+  beforeAll(async () => {
+    shared = await createSharedCityMap({ deferGlbLoads: true });
+  }, 45_000);
+
+  it("渋谷の信号機・ハチ公広場・JRガード下壁/橋脚・バスシェルター・センター街・沿道ビル群のすべてに有効な障害物コライダーが付与されていることを保証する", () => {
+    const { world, scene, cityMap } = shared;
 
     const obstacleHandles = new Set(cityMap.obstacleColliderHandles);
     const wp = new THREE.Vector3();
@@ -222,9 +225,7 @@ describe("都市・道路オブジェクト全域の当たり判定保証", () =
     expect(finalState.speedKmh).toBeLessThan(5.0);
 
     // TokyoStationMap の GLB コライダー切替および onObstacleCollidersChanged 通知検証
-    const mapWorld = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-    const mapScene = new THREE.Scene();
-    const cityMap = new TokyoStationMap(mapScene, mapWorld, RAPIER, { deferGlbLoads: true });
+    const { cityMap } = shared;
     let notifiedCount = 0;
     let lastNotifiedHandlesLen = 0;
     cityMap.onObstacleCollidersChanged = (handles) => {

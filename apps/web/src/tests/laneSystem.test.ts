@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { useSilentTestLogger } from "./testHelpers";
 import {
   ROAD_LANE_CATALOG,
   auditCityLaneSystem,
@@ -26,6 +27,7 @@ import { assetManager } from "../assets/assetManager";
 import type { JapaneseRoadSegmentConfig } from "../roads/types";
 
 describe("Unified Lane System（統一車線プロファイル・交差点トポロジー・都市全体幾何監査）", () => {
+  useSilentTestLogger();
   it("宣言的車線カタログが Zod 検証を通過し、2車線・3車線・非対称・一方通行・右折ポケット（車道外縁不変）を正確に展開することを保証する", () => {
     expect(ROAD_LANE_CATALOG.length).toBeGreaterThanOrEqual(8);
     expect(lookupRoadLaneCatalogEntry("nav-road-meiji-dori")?.inboundArrows).toEqual([

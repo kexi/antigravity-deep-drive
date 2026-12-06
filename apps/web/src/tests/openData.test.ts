@@ -19,14 +19,14 @@ import {
 import { TOKYO_MARUNOUCHI_OPEN_DATA } from "../openData/tokyoMarunouchiOpenData";
 
 describe("東京都 Project PLATEAU (千代田区 13101) & 国土地理院 (GSI DEM5A / 道路中心線) オープンデータ統合検証", () => {
-  it("JGD2011 / WGS84 緯度経度と東京駅丸の内ローカル3D座標 (x, z) の双方向変換が誤差 0.05m 以内で一致することを保証する", () => {
+  it("JGD2011 / WGS84 緯度経度と単一右手法線 GIS ローカル3D座標 (x, z) の双方向変換が誤差 0.05m 以内で一致することを保証する", () => {
     const openData = getTokyoOpenData();
     const origin = openData.metadata.origin;
 
-    // 原点（東京駅丸の内駅前広場・行幸通り起点）は (0, 0) になること
+    // 単一右手法線 GIS 座標系（渋谷ストリームアンカー (-750.0, 527.6) 基準）における東京駅丸の内駅前広場の投影座標
     const originLocal = wgs84ToLocal(origin.lat, origin.lon);
-    expect(originLocal.x).toBeCloseTo(0, 2);
-    expect(originLocal.z).toBeCloseTo(0, 2);
+    expect(originLocal.x).toBeCloseTo(4909.13, 1);
+    expect(originLocal.z).toBeCloseTo(-2175.02, 1);
 
     // 任意のローカル座標から WGS84 へ変換し、再度ローカル座標へ戻した際の往復精度を検証
     const testPoints = [

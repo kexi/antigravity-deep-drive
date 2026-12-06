@@ -1,10 +1,12 @@
 ---
 title: "渋谷ビル群テクスチャの人物・雑多ノイズ除去、PLATEAU UV モアレ解消、およびシェーダー・GLB 全面クリーン化"
+status: active
 tags: [graphics, architecture, open-data, roads]
-trust_level: verified
-date: "2026-11-11"
-author: "Antigravity Agent"
 summary: "渋谷エリアの建物テクスチャに映り込んでいた人物・車両・電柱架線・空・CAD 注記・緑斑点・連結コラージュ境界を一掃し、14枚の正対ファサードテクスチャ（1024x1024 JPEG）へ刷新。あわせて PLATEAU GLB の縦 3.2m 圧縮 UV モアレ、USE_MAP 上への緑被り・微細粒子ノイズ重ね掛け、Texture.anisotropy 未設定、センター街ビル屋上側面テクスチャ混入、QFRONT 文字横切り鉄骨、明治通り首都高標識の遮蔽ボックスを根本修正し、Blender マルチングル描画および本番ビルドブラウザ画面で確認した。"
+trust_signals:
+  verified_date: "2026-11-11"
+  author: "Antigravity Agent"
+  verification_status: verified
 ---
 
 # 渋谷ビル群テクスチャの人物・雑多ノイズ除去、PLATEAU UV モアレ解消、およびシェーダー・GLB 全面クリーン化

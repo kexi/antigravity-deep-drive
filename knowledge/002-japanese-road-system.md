@@ -1,5 +1,6 @@
 ---
 title: 日本の道路生成システムと路面表現（視覚的凸凹と物理的平坦化）
+status: active
 tags:
   - architecture
   - graphics

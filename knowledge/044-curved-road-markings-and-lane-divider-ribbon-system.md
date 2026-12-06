@@ -1,10 +1,14 @@
 ---
 title: "曲線道路標示（破線車線境界線・中央線・外側線）のスプライン追従リボンメッシュ化と交差点白線競合の完全排除"
+status: superseded
+superseded_by:
+  - 057-unified-lane-profile-junction-topology-and-batched-markings.md
 tags: [roads, graphics]
-trust_level: verified
-date: "2026-11-09"
-author: "Antigravity Agent"
 summary: "スプライン曲線道路における破線レーン境界線のPlaneGeometry配置バグ（XYZオイラー角の軸不整合による地面ロール立ち上がり・食い込み、弧長パラメータ不整合による伸縮・ジグザグ）および交差点内部への白線侵入競合を根本解決。スプライン弧長サンプリングに基づく完全な同心リボンメッシュ化、交差点パッド端部トリム、CCWワインディング、DoubleSideマテリアルを導入し、日本規格（5mペイント/5m間隙/0.15m幅）に準拠した整然たる道路標示を実現。"
+trust_signals:
+  verified_date: "2026-11-09"
+  author: "Antigravity Agent"
+  verification_status: verified
 ---
 
 # 曲線道路標示（破線車線境界線・中央線・外側線）のスプライン追従リボンメッシュ化と交差点白線競合の完全排除

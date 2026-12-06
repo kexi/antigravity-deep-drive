@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { GraphicsQuality } from "../types";
 
 /**
  * 3Dプロシージャル・ボリュームテクスチャ生成システム
@@ -33,15 +34,68 @@ export class Procedural3DTextureGenerator {
   private static sharedRoadMarkingProp3D: THREE.Data3DTexture | null = null;
   private static sharedVehicleExterior3D: THREE.Data3DTexture | null = null;
   private static sharedWaterCaustics3D: THREE.Data3DTexture | null = null;
+  private static activeQuality: GraphicsQuality = "high";
+
+  /**
+   * グラフィック品質プリセットに応じた推奨 3D テクスチャ解像度を返す。
+   */
+  public static getRecommendedResolution(
+    quality: GraphicsQuality = this.activeQuality,
+    isAsphalt = false,
+  ): number {
+    const isLow = quality === "low";
+    if (isLow) {
+      return isAsphalt ? 32 : 16;
+    }
+    const isMedium = quality === "medium";
+    if (isMedium) {
+      return isAsphalt ? 48 : 24;
+    }
+    return isAsphalt ? 64 : 32;
+  }
+
+  /**
+   * 品質プリセットを設定する（新規生成時の既定解像度に反映）。
+   */
+  public static setGraphicsQuality(quality: GraphicsQuality): void {
+    this.activeQuality = quality;
+  }
+
+  /**
+   * 全共有 3D ボリュームテクスチャを GPU メモリから安全に解放する。
+   */
+  public static disposeAll(): void {
+    this.sharedAsphalt3D?.dispose();
+    this.sharedAsphalt3D = null;
+    this.sharedFoliageBark3D?.dispose();
+    this.sharedFoliageBark3D = null;
+    this.sharedArchitecture3D?.dispose();
+    this.sharedArchitecture3D = null;
+    this.sharedFog3D?.dispose();
+    this.sharedFog3D = null;
+    this.sharedCloud3D?.dispose();
+    this.sharedCloud3D = null;
+    this.sharedCrownInterior3D?.dispose();
+    this.sharedCrownInterior3D = null;
+    this.sharedRoadMarkingProp3D?.dispose();
+    this.sharedRoadMarkingProp3D = null;
+    this.sharedVehicleExterior3D?.dispose();
+    this.sharedVehicleExterior3D = null;
+    this.sharedWaterCaustics3D?.dispose();
+    this.sharedWaterCaustics3D = null;
+  }
 
   /**
    * 共有アスファルト・石畳用 3D ボリュームテクスチャを取得する（シングルトンキャッシュ）
    */
-  public static getSharedAsphalt3DTexture(size = 64): THREE.Data3DTexture {
+  public static getSharedAsphalt3DTexture(
+    size = this.getRecommendedResolution(this.activeQuality, true),
+  ): THREE.Data3DTexture {
     const hasCached = this.sharedAsphalt3D !== null && this.sharedAsphalt3D.image.width === size;
     if (hasCached) {
       return this.sharedAsphalt3D!;
     }
+    this.sharedAsphalt3D?.dispose();
     this.sharedAsphalt3D = this.generateAsphalt3DTexture(size);
     return this.sharedAsphalt3D;
   }
@@ -49,12 +103,15 @@ export class Procedural3DTextureGenerator {
   /**
    * 共有イチョウ葉っぱ・樹皮・コケ用 3D ボリュームテクスチャを取得する（シングルトンキャッシュ）
    */
-  public static getSharedFoliageBark3DTexture(size = 32): THREE.Data3DTexture {
+  public static getSharedFoliageBark3DTexture(
+    size = this.getRecommendedResolution(this.activeQuality, false),
+  ): THREE.Data3DTexture {
     const hasCached =
       this.sharedFoliageBark3D !== null && this.sharedFoliageBark3D.image.width === size;
     if (hasCached) {
       return this.sharedFoliageBark3D!;
     }
+    this.sharedFoliageBark3D?.dispose();
     this.sharedFoliageBark3D = this.generateFoliageBark3DTexture(size);
     return this.sharedFoliageBark3D;
   }
@@ -62,12 +119,15 @@ export class Procedural3DTextureGenerator {
   /**
    * 共有建築石材（赤レンガ・白御影石・皇居石垣）用 3D ボリュームテクスチャを取得する（シングルトンキャッシュ）
    */
-  public static getSharedArchitecture3DTexture(size = 32): THREE.Data3DTexture {
+  public static getSharedArchitecture3DTexture(
+    size = this.getRecommendedResolution(this.activeQuality, false),
+  ): THREE.Data3DTexture {
     const hasCached =
       this.sharedArchitecture3D !== null && this.sharedArchitecture3D.image.width === size;
     if (hasCached) {
       return this.sharedArchitecture3D!;
     }
+    this.sharedArchitecture3D?.dispose();
     this.sharedArchitecture3D = this.generateArchitecture3DTexture(size);
     return this.sharedArchitecture3D;
   }
@@ -75,11 +135,14 @@ export class Procedural3DTextureGenerator {
   /**
    * 共有雨煙・大気フォグ用 3D ボリュームテクスチャを取得する（シングルトンキャッシュ）
    */
-  public static getSharedFog3DTexture(size = 32): THREE.Data3DTexture {
+  public static getSharedFog3DTexture(
+    size = this.getRecommendedResolution(this.activeQuality, false),
+  ): THREE.Data3DTexture {
     const hasCached = this.sharedFog3D !== null && this.sharedFog3D.image.width === size;
     if (hasCached) {
       return this.sharedFog3D!;
     }
+    this.sharedFog3D?.dispose();
     this.sharedFog3D = this.generateFog3DTexture(size);
     return this.sharedFog3D;
   }
@@ -87,11 +150,14 @@ export class Procedural3DTextureGenerator {
   /**
    * 共有ボリュメトリック雲シェーダー用 3D Perlin-Worley ボリュームテクスチャを取得する（シングルトンキャッシュ）
    */
-  public static getSharedCloud3DTexture(size = 32): THREE.Data3DTexture {
+  public static getSharedCloud3DTexture(
+    size = this.getRecommendedResolution(this.activeQuality, false),
+  ): THREE.Data3DTexture {
     const hasCached = this.sharedCloud3D !== null && this.sharedCloud3D.image.width === size;
     if (hasCached) {
       return this.sharedCloud3D!;
     }
+    this.sharedCloud3D?.dispose();
     this.sharedCloud3D = this.generateCloud3DTexture(size);
     return this.sharedCloud3D;
   }
@@ -99,12 +165,15 @@ export class Procedural3DTextureGenerator {
   /**
    * 共有トヨタ クラウン（AZSH32）車内内装用 3D ボリュームテクスチャを取得する（シングルトンキャッシュ）
    */
-  public static getSharedCrownInterior3DTexture(size = 32): THREE.Data3DTexture {
+  public static getSharedCrownInterior3DTexture(
+    size = this.getRecommendedResolution(this.activeQuality, false),
+  ): THREE.Data3DTexture {
     const hasCached =
       this.sharedCrownInterior3D !== null && this.sharedCrownInterior3D.image.width === size;
     if (hasCached) {
       return this.sharedCrownInterior3D!;
     }
+    this.sharedCrownInterior3D?.dispose();
     this.sharedCrownInterior3D = this.generateCrownInterior3DTexture(size);
     return this.sharedCrownInterior3D;
   }
@@ -112,12 +181,15 @@ export class Procedural3DTextureGenerator {
   /**
    * 共有道路標示・ストリートファニチャー・標識・縁石用 3D ボリュームテクスチャを取得する（シングルトンキャッシュ）
    */
-  public static getSharedRoadMarkingProp3DTexture(size = 32): THREE.Data3DTexture {
+  public static getSharedRoadMarkingProp3DTexture(
+    size = this.getRecommendedResolution(this.activeQuality, false),
+  ): THREE.Data3DTexture {
     const hasCached =
       this.sharedRoadMarkingProp3D !== null && this.sharedRoadMarkingProp3D.image.width === size;
     if (hasCached) {
       return this.sharedRoadMarkingProp3D!;
     }
+    this.sharedRoadMarkingProp3D?.dispose();
     this.sharedRoadMarkingProp3D = this.generateRoadMarkingProp3DTexture(size);
     return this.sharedRoadMarkingProp3D;
   }
@@ -125,12 +197,15 @@ export class Procedural3DTextureGenerator {
   /**
    * 共有車両エクステリア（メタリックマイカ塗装・タイヤ加硫ゴム・ホイール切削・ブレーキローター）用 3D ボリュームテクスチャを取得する（シングルトンキャッシュ）
    */
-  public static getSharedVehicleExterior3DTexture(size = 32): THREE.Data3DTexture {
+  public static getSharedVehicleExterior3DTexture(
+    size = this.getRecommendedResolution(this.activeQuality, false),
+  ): THREE.Data3DTexture {
     const hasCached =
       this.sharedVehicleExterior3D !== null && this.sharedVehicleExterior3D.image.width === size;
     if (hasCached) {
       return this.sharedVehicleExterior3D!;
     }
+    this.sharedVehicleExterior3D?.dispose();
     this.sharedVehicleExterior3D = this.generateVehicleExterior3DTexture(size);
     return this.sharedVehicleExterior3D;
   }
@@ -138,12 +213,15 @@ export class Procedural3DTextureGenerator {
   /**
    * 共有水面・水中コースティクス・マイクロ波紋用 3D ボリュームテクスチャを取得する（シングルトンキャッシュ）
    */
-  public static getSharedWaterCaustics3DTexture(size = 32): THREE.Data3DTexture {
+  public static getSharedWaterCaustics3DTexture(
+    size = this.getRecommendedResolution(this.activeQuality, false),
+  ): THREE.Data3DTexture {
     const hasCached =
       this.sharedWaterCaustics3D !== null && this.sharedWaterCaustics3D.image.width === size;
     if (hasCached) {
       return this.sharedWaterCaustics3D!;
     }
+    this.sharedWaterCaustics3D?.dispose();
     this.sharedWaterCaustics3D = this.generateWaterCaustics3DTexture(size);
     return this.sharedWaterCaustics3D;
   }
@@ -448,13 +526,15 @@ export class Procedural3DTextureGenerator {
             1.0,
           );
 
-          // G: 3D Worley ペブル本革シボ（セミアニリンナッパレザー・ダッシュボードソフトパッド用）
-          const f1Dist = this.worleyCellF1Periodic(fx + 0.17, fy + 0.39, fz + 0.61, 8);
-          const pebbleDome = Math.pow(Math.max(1.0 - f1Dist * 1.12, 0.0), 0.72);
-          const pebbleCrease = Math.pow(
-            this.worleyCrack3DPeriodic(fx + 0.17, fy + 0.39, fz + 0.61, 8),
-            1.2,
+          // G: 3D Worley ペブル本革シボ（F1 と F2-F1 境界を 1 パスで算出して重複 3x3x3 探索を半減）
+          const [f1Dist, pebbleGap] = this.worleyCellF1AndVoidPeriodic(
+            fx + 0.17,
+            fy + 0.39,
+            fz + 0.61,
+            8,
           );
+          const pebbleDome = Math.pow(Math.max(1.0 - f1Dist * 1.12, 0.0), 0.72);
+          const pebbleCrease = Math.pow(pebbleGap, 1.2);
           const microPore =
             this.fbm3DPeriodic(fx + 0.31, fy + 0.67, fz + 0.13, 14, perm, 2) * 0.5 + 0.5;
           const leatherPebble = Math.min(

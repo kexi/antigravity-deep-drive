@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { useSilentTestLogger } from "./testHelpers";
 import {
   SidewalkMaterialLibrary,
   SidewalkSystem,
@@ -20,6 +21,7 @@ import { JapaneseRoadBuilder } from "../roads/roadBuilder";
 import { TokyoStationMap } from "../city/tokyoStationMap";
 
 describe("Unified Sidewalk Creation System（統一歩道作成・共有マテリアル・交差点切下げ・集水桝・都市監査）", () => {
+  useSilentTestLogger();
   it("地区プリセット解決・道路構造令ゾーニング・共有マテリアルキャッシュ（PuddleMaterial 最大3種）を保証する", () => {
     const marunouchi = resolveSidewalkDistrictPreset({ roadName: "行幸通り", worldX: 0 });
     expect(marunouchi.id).toBe("marunouchi_granite");

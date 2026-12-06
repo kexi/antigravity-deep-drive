@@ -1,5 +1,8 @@
 ---
 title: 360度収束レビューに基づく渋谷ランドマーク幾何学・路面PBRライティング・HUDレイアウトの完全収束修正
+status: superseded
+superseded_by:
+  - 056-shibuya-true-1to1-gis-non-mirrored-sloped-overhaul.md
 tags:
   - graphics
   - architecture

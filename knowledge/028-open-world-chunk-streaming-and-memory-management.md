@@ -1,5 +1,6 @@
 ---
 title: オープンワールド型空間チャンクストリーミングとメモリバジェット管理アーキテクチャ
+status: active
 tags:
   - architecture
   - graphics

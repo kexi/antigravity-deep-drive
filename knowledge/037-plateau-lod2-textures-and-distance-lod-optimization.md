@@ -1,5 +1,9 @@
 ---
 title: PLATEAU LOD2 写真実写テクスチャ適用と距離ベース多段階LOD（Level of Detail）による遠景軽量化
+status: superseded
+superseded_by:
+  - 066-shibuya-plateau-3d-architectural-modeling-and-3tier-lod.md
+  - 067-shibuya-plateau-lod-baked-textures-and-uv-convergence.md
 tags:
   - architecture
   - graphics

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { useSilentTestLogger } from "./testHelpers";
 import {
   RoadLightingSystem,
   auditRoadLightingSystem,
@@ -13,6 +14,7 @@ import { TokyoStationMap } from "../city/tokyoStationMap";
 import { sampleShibuyaTerrainY } from "../openData/gsiPlateauLoader";
 
 describe("Japanese Road 8-System Infrastructure（道路照明・防護安全・路面インフラ・沿道ファニチャー・全8系統統合監査）", () => {
+  useSilentTestLogger();
   it("道路照明システム（lighting/）が地区別3様式・共有マテリアルキャッシュ・昼夜調光・PointLightゼロを満たすことを保証する", () => {
     expect(resolveRoadLampStyle(12, 80, "行幸通り").style).toBe("marunouchi_twin_globe");
     expect(resolveRoadLampStyle(50, 250, "日比谷通り").style).toBe("tokyo_arterial_cobra");

@@ -1,5 +1,9 @@
 ---
 title: 3Dボリュームテクスチャ生成・Rapierレイキャスト車両物理・高精度3Dモデリング刷新・Blender公式MCP導入
+status: superseded
+superseded_by:
+  - 061-blender-toyota-crown-sedan-class-a-sculpted-overhaul.md
+  - 062-crown-sedan-realistic-vehicle-mass-and-dynamics.md
 tags:
   - graphics
   - physics

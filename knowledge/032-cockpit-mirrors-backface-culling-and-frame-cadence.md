@@ -1,5 +1,6 @@
 ---
 title: 車内ルームミラー・左右ドアミラーの描画バジェット階層化と BMesh 法線カリング防止設計
+status: active
 tags:
   - graphics
   - architecture

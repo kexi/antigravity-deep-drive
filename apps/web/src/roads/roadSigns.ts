@@ -18,6 +18,9 @@ export class JapaneseRoadSigns {
   public poleMat: THREE.MeshStandardMaterial;
   public signBackMat: THREE.MeshStandardMaterial;
   public delineatorRetroMat: THREE.MeshStandardMaterial;
+  private readonly signFaceMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly ownedTextures = new Set<THREE.Texture>();
+  private readonly ownedMaterials = new Set<THREE.Material>();
 
   constructor() {
     this.poleMat = new THREE.MeshStandardMaterial({
@@ -42,6 +45,53 @@ export class JapaneseRoadSigns {
       roughness: 0.1,
     });
     applyRoadProp3DTexture(this.delineatorRetroMat, "retroreflector");
+  }
+
+  /**
+   * 同一標識デザインの CanvasTexture および MeshStandardMaterial をキャッシュ共有する。
+   * Why: 都市全域に数百基配置される同一標識（速度制限・横断歩道・駐車禁止等）で毎回新規 Canvas と GPU テクスチャを生成する無駄と VRAM リークを防ぐため。
+   */
+  private getOrCreateCachedSignMaterial(
+    cacheKey: string,
+    factory: () => { material: THREE.MeshStandardMaterial; texture?: THREE.Texture | null },
+  ): THREE.MeshStandardMaterial {
+    const existing = this.signFaceMaterialCache.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+    const { material, texture } = factory();
+    material.userData.isSharedSignMaterial = true;
+    if (texture) {
+      texture.userData.isSharedTexture = true;
+      this.ownedTextures.add(texture);
+    }
+    this.ownedMaterials.add(material);
+    this.signFaceMaterialCache.set(cacheKey, material);
+    return material;
+  }
+
+  public getCachedSignMaterialCount(): number {
+    return this.signFaceMaterialCache.size;
+  }
+
+  /**
+   * キャッシュ済みの全標識 CanvasTexture / DataTexture とマテリアルを解放する。
+   */
+  public dispose(): void {
+    for (const tex of this.ownedTextures) {
+      tex.dispose();
+    }
+    this.ownedTextures.clear();
+
+    for (const mat of this.ownedMaterials) {
+      mat.dispose();
+    }
+    this.ownedMaterials.clear();
+    this.signFaceMaterialCache.clear();
+
+    this.poleMat.dispose();
+    this.signBackMat.dispose();
+    this.delineatorRetroMat.dispose();
   }
 
   /**
@@ -410,126 +460,141 @@ if (signCamDist < 42.0) {
     // Why not: Node/ヘッドレス単体テスト環境（typeof document === "undefined"）で看板表面メッシュの生成自体をスキップすると、
     // 表面メッシュ（PrimaryGuideSignFace）や再帰反射マテリアル（emissiveMap）の構造検証ができないため、
     // DOM 非存在時は JIS 案内標識ブルー（#0052ac）の DataTexture フォールバックを生成して常に同一のメッシュ階層を構築する。
-    let signTex: THREE.Texture;
     const hasDocument = typeof document !== "undefined";
-    if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 1024;
-      canvas.height = 780;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        // 千代田区高輝度再帰反射シートの鮮やかな案内標識ブルー（#0052ac）
-        ctx!.fillStyle = "#0052ac";
-        ctx!.fillRect(0, 0, 1024, 780);
+    const primaryCacheKey = `overhead-primary:${JSON.stringify({
+      straightText: options.straightText ?? "東京駅",
+      straightEn: options.straightEn ?? "Tokyo Sta.",
+      leftText: options.leftText ?? "大手町",
+      leftEn: options.leftEn ?? "Otemachi",
+      rightText: options.rightText ?? "日比谷",
+      rightEn: options.rightEn ?? "Hibiya",
+      roadNumber: options.roadNumber ?? "404",
+      subRoadNumber: options.subRoadNumber ?? "1",
+      intersectionName: options.intersectionName ?? "和田倉門",
+      hasDocument,
+    })}`;
+    const frontMat = this.getOrCreateCachedSignMaterial(primaryCacheKey, () => {
+      let signTex: THREE.Texture;
+      if (hasDocument) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1024;
+        canvas.height = 780;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          // 千代田区高輝度再帰反射シートの鮮やかな案内標識ブルー（#0052ac）
+          ctx!.fillStyle = "#0052ac";
+          ctx!.fillRect(0, 0, 1024, 780);
 
-        // 外枠の角丸白フチ線（108-A 実写準拠の角丸白枠）
-        ctx!.strokeStyle = "#ffffff";
-        ctx!.lineWidth = 16;
-        ctx!.beginPath();
-        ctx!.roundRect(20, 20, 984, 740, 28);
-        ctx!.stroke();
+          // 外枠の角丸白フチ線（108-A 実写準拠の角丸白枠）
+          ctx!.strokeStyle = "#ffffff";
+          ctx!.lineWidth = 16;
+          ctx!.beginPath();
+          ctx!.roundRect(20, 20, 984, 740, 28);
+          ctx!.stroke();
 
-        ctx!.fillStyle = "#ffffff";
-        ctx!.textAlign = "center";
+          ctx!.fillStyle = "#ffffff";
+          ctx!.textAlign = "center";
 
-        // 1. 上部中央：直進方面（漢字＋英語併記、直進矢印先端の真上）
-        const straightJa = options.straightText ?? "皇居・大手町";
-        const straightEn = options.straightEn ?? "Imperial Palace / Otemachi";
-        ctx!.font = "bold 62px sans-serif";
-        ctx!.fillText(straightJa, 512, 106, 860);
-        ctx!.font = "bold 32px sans-serif";
-        ctx!.fillText(straightEn, 512, 154, 860);
+          // 1. 上部中央：直進方面（漢字＋英語併記、直進矢印先端の真上）
+          const straightJa = options.straightText ?? "皇居・大手町";
+          const straightEn = options.straightEn ?? "Imperial Palace / Otemachi";
+          ctx!.font = "bold 62px sans-serif";
+          ctx!.fillText(straightJa, 512, 106, 860);
+          ctx!.font = "bold 32px sans-serif";
+          ctx!.fillText(straightEn, 512, 154, 860);
 
-        // 2. 中央縦軸の太い直進矢印（下端 y=718 から上端矢尻 y=178 まで貫通）
-        const centerShaftX = 512;
-        const crossY = 580;
-        ctx!.fillStyle = "#ffffff";
-        ctx!.fillRect(centerShaftX - 19, 250, 38, 468);
-        ctx!.beginPath();
-        ctx!.moveTo(centerShaftX, 176);
-        ctx!.lineTo(centerShaftX - 56, 260);
-        ctx!.lineTo(centerShaftX + 56, 260);
-        ctx!.closePath();
-        ctx!.fill();
+          // 2. 中央縦軸の太い直進矢印（下端 y=718 から上端矢尻 y=178 まで貫通）
+          const centerShaftX = 512;
+          const crossY = 580;
+          ctx!.fillStyle = "#ffffff";
+          ctx!.fillRect(centerShaftX - 19, 250, 38, 468);
+          ctx!.beginPath();
+          ctx!.moveTo(centerShaftX, 176);
+          ctx!.lineTo(centerShaftX - 56, 260);
+          ctx!.lineTo(centerShaftX + 56, 260);
+          ctx!.closePath();
+          ctx!.fill();
 
-        // 3. 水平交差分岐矢印（y=580 で直進軸と十字交差する左右矢印 ← ——— →）
-        ctx!.fillRect(128, crossY - 17, 768, 34);
-        // 左矢尻
-        ctx!.beginPath();
-        ctx!.moveTo(56, crossY);
-        ctx!.lineTo(138, crossY - 50);
-        ctx!.lineTo(138, crossY + 50);
-        ctx!.closePath();
-        ctx!.fill();
-        // 右矢尻
-        ctx!.beginPath();
-        ctx!.moveTo(968, crossY);
-        ctx!.lineTo(886, crossY - 50);
-        ctx!.lineTo(886, crossY + 50);
-        ctx!.closePath();
-        ctx!.fill();
+          // 3. 水平交差分岐矢印（y=580 で直進軸と十字交差する左右矢印 ← ——— →）
+          ctx!.fillRect(128, crossY - 17, 768, 34);
+          // 左矢尻
+          ctx!.beginPath();
+          ctx!.moveTo(56, crossY);
+          ctx!.lineTo(138, crossY - 50);
+          ctx!.lineTo(138, crossY + 50);
+          ctx!.closePath();
+          ctx!.fill();
+          // 右矢尻
+          ctx!.beginPath();
+          ctx!.moveTo(968, crossY);
+          ctx!.lineTo(886, crossY - 50);
+          ctx!.lineTo(886, crossY + 50);
+          ctx!.closePath();
+          ctx!.fill();
 
-        // 4. 左右水平矢印の真上に配置される左折・右折方面テキスト（Google Street View 実写レイアウト）
-        const leftJa = options.leftText ?? "日比谷";
-        const leftEn = options.leftEn ?? "Hibiya";
-        ctx!.fillStyle = "#ffffff";
-        ctx!.font = "bold 54px sans-serif";
-        ctx!.fillText(leftJa, 246, 442, 380);
-        ctx!.font = "bold 28px sans-serif";
-        ctx!.fillText(leftEn, 246, 488, 380);
+          // 4. 左右水平矢印の真上に配置される左折・右折方面テキスト（Google Street View 実写レイアウト）
+          const leftJa = options.leftText ?? "日比谷";
+          const leftEn = options.leftEn ?? "Hibiya";
+          ctx!.fillStyle = "#ffffff";
+          ctx!.font = "bold 54px sans-serif";
+          ctx!.fillText(leftJa, 246, 442, 380);
+          ctx!.font = "bold 28px sans-serif";
+          ctx!.fillText(leftEn, 246, 488, 380);
 
-        const rightJa = options.rightText ?? "大手町・神田";
-        const rightEn = options.rightEn ?? "Otemachi / Kanda";
-        ctx!.font = "bold 54px sans-serif";
-        ctx!.fillText(rightJa, 778, 442, 380);
-        ctx!.font = "bold 28px sans-serif";
-        ctx!.fillText(rightEn, 778, 488, 380);
+          const rightJa = options.rightText ?? "大手町・神田";
+          const rightEn = options.rightEn ?? "Otemachi / Kanda";
+          ctx!.font = "bold 54px sans-serif";
+          ctx!.fillText(rightJa, 778, 442, 380);
+          ctx!.font = "bold 28px sans-serif";
+          ctx!.fillText(rightEn, 778, 488, 380);
 
-        // 5. 矢印軸上の路線番号バッジ（都道ヘキサ［404］・国道おにぎり［1］）と交差点名白ピル
-        const routeNum = options.roadNumber ?? "1";
-        const subRouteNum = options.subRoadNumber ?? "404";
-        const intersectionName = options.intersectionName ?? "和田倉門";
+          // 5. 矢印軸上の路線番号バッジ（都道ヘキサ［404］・国道おにぎり［1］）と交差点名白ピル
+          const routeNum = options.roadNumber ?? "1";
+          const subRouteNum = options.subRoadNumber ?? "404";
+          const intersectionName = options.intersectionName ?? "和田倉門";
 
-        // 直進軸上の路線バッジ
-        this.drawPrefecturalHexBadge(ctx!, centerShaftX, 376, subRouteNum);
-        // 左分岐軸上の都道ヘキサバッジ
-        this.drawPrefecturalHexBadge(ctx!, 268, crossY, subRouteNum);
-        // 右分岐軸上の国道おにぎりバッジ
-        this.drawRouteBadge(ctx!, 756, crossY, routeNum);
+          // 直進軸上の路線バッジ
+          this.drawPrefecturalHexBadge(ctx!, centerShaftX, 376, subRouteNum);
+          // 左分岐軸上の都道ヘキサバッジ
+          this.drawPrefecturalHexBadge(ctx!, 268, crossY, subRouteNum);
+          // 右分岐軸上の国道おにぎりバッジ
+          this.drawRouteBadge(ctx!, 756, crossY, routeNum);
 
-        // 十字交差部中央の交差点名白ピル（実写の大手町・和田倉門表記）
-        ctx!.fillStyle = "#ffffff";
-        ctx!.beginPath();
-        ctx!.roundRect(centerShaftX - 92, crossY - 27, 184, 54, 10);
-        ctx!.fill();
-        ctx!.strokeStyle = "#0052ac";
-        ctx!.lineWidth = 4;
-        ctx!.stroke();
-        ctx!.fillStyle = "#0052ac";
-        ctx!.font = "bold 33px sans-serif";
-        ctx!.fillText(intersectionName, centerShaftX, crossY + 12, 168);
+          // 十字交差部中央の交差点名白ピル（実写の大手町・和田倉門表記）
+          ctx!.fillStyle = "#ffffff";
+          ctx!.beginPath();
+          ctx!.roundRect(centerShaftX - 92, crossY - 27, 184, 54, 10);
+          ctx!.fill();
+          ctx!.strokeStyle = "#0052ac";
+          ctx!.lineWidth = 4;
+          ctx!.stroke();
+          ctx!.fillStyle = "#0052ac";
+          ctx!.font = "bold 33px sans-serif";
+          ctx!.fillText(intersectionName, centerShaftX, crossY + 12, 168);
+        }
+
+        signTex = new THREE.CanvasTexture(canvas);
+      } else {
+        const fallbackPixels = new Uint8Array([0, 82, 172, 255]);
+        signTex = new THREE.DataTexture(fallbackPixels, 1, 1, THREE.RGBAFormat);
+        signTex.needsUpdate = true;
       }
 
-      signTex = new THREE.CanvasTexture(canvas);
-    } else {
-      const fallbackPixels = new Uint8Array([0, 82, 172, 255]);
-      signTex = new THREE.DataTexture(fallbackPixels, 1, 1, THREE.RGBAFormat);
-      signTex.needsUpdate = true;
-    }
-
-    signTex.colorSpace = THREE.SRGBColorSpace;
-    const frontMat = new THREE.MeshStandardMaterial({
-      map: signTex,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: signTex,
-      // Why not: 全面均一の高い emissiveIntensity だけに頼ると、上部外照灯（SpotLight）の照射グラデーションが潰れて「ライトが光源になっていない」不自然な見た目になるため、
-      // ベース再帰反射は 0.22 に抑え、上部2灯の SpotLight 実光源で看板表面を直接照らす。
-      emissiveIntensity: 0.22,
-      roughness: 0.36,
-      metalness: 0.05,
+      signTex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveMap: signTex,
+        // Why not: 全面均一の高い emissiveIntensity だけに頼ると、上部外照灯（SpotLight）の照射グラデーションが潰れて「ライトが光源になっていない」不自然な見た目になるため、
+        // ベース再帰反射は 0.22 に抑え、上部2灯の SpotLight 実光源で看板表面を直接照らす。
+        emissiveIntensity: 0.22,
+        roughness: 0.36,
+        metalness: 0.05,
+      });
+      this.applyRoadSign3DTexture(mat, "sign-face");
+      return { material: mat, texture: signTex };
     });
-    this.applyRoadSign3DTexture(frontMat, "sign-face");
 
     const frontGeo = new THREE.PlaneGeometry(signBoardWidth * 0.985, signBoardHeight * 0.985);
     const frontMesh = new THREE.Mesh(frontGeo, frontMat);
@@ -613,103 +678,114 @@ if (signCamDist < 42.0) {
 
     // 門型ガントリー時のみ車線別進行方向・路線案内パネルを並設
     if (isPortalGantry) {
-      let laneTex: THREE.Texture;
-      if (hasDocument) {
-        const laneCanvas = document.createElement("canvas");
-        laneCanvas.width = 768;
-        laneCanvas.height = 384;
-        const lCtx = laneCanvas.getContext("2d");
-        const hasLaneCtx = Boolean(lCtx);
-        if (hasLaneCtx) {
-          lCtx!.fillStyle = "#0052ac";
-          lCtx!.fillRect(0, 0, 768, 384);
+      const laneCacheKey = `overhead-lane:${JSON.stringify({
+        roadNumber: options.roadNumber ?? "1",
+        lanesPerDirection: options.lanesPerDirection ?? 3,
+        leftText: options.leftText ?? "大手町",
+        straightText: options.straightText ?? "東京駅",
+        rightText: options.rightText ?? "日比谷",
+        hasDocument,
+      })}`;
+      const laneMat = this.getOrCreateCachedSignMaterial(laneCacheKey, () => {
+        let laneTex: THREE.Texture;
+        if (hasDocument) {
+          const laneCanvas = document.createElement("canvas");
+          laneCanvas.width = 768;
+          laneCanvas.height = 384;
+          const lCtx = laneCanvas.getContext("2d");
+          const hasLaneCtx = Boolean(lCtx);
+          if (hasLaneCtx) {
+            lCtx!.fillStyle = "#0052ac";
+            lCtx!.fillRect(0, 0, 768, 384);
 
-          lCtx!.strokeStyle = "#ffffff";
-          lCtx!.lineWidth = 12;
-          lCtx!.beginPath();
-          lCtx!.roundRect(14, 14, 740, 356, 20);
-          lCtx!.stroke();
-
-          const isTwoLanePortal = (options.lanesPerDirection ?? 3) === 2;
-          if (isTwoLanePortal) {
-            lCtx!.setLineDash([24, 16]);
-            lCtx!.lineWidth = 8;
+            lCtx!.strokeStyle = "#ffffff";
+            lCtx!.lineWidth = 12;
             lCtx!.beginPath();
-            lCtx!.moveTo(384, 30);
-            lCtx!.lineTo(384, 354);
+            lCtx!.roundRect(14, 14, 740, 356, 20);
             lCtx!.stroke();
-            lCtx!.setLineDash([]);
 
-            lCtx!.fillStyle = "#ffffff";
-            lCtx!.textAlign = "center";
-            lCtx!.font = "bold 34px sans-serif";
-            lCtx!.fillText(options.leftText ?? "左折・直進", 192, 78, 340);
-            lCtx!.fillText(options.straightText ?? "直進・右折", 576, 78, 340);
-
-            lCtx!.font = "bold 20px sans-serif";
-            lCtx!.fillText(options.leftEn ?? "Left / Straight", 192, 114, 340);
-            lCtx!.fillText(options.straightEn ?? "Straight / Right", 576, 114, 340);
-
-            // 左車線: 直進＋左折
-            this.drawArrow(lCtx!, 214, 332, 214, 162, "#ffffff", 22);
-            this.drawTurnArrowLeft(lCtx!, 214, 268, 118, 210, "#ffffff");
-
-            // 右車線: 直進＋右折 + 路線バッジ
-            this.drawArrow(lCtx!, 554, 332, 554, 162, "#ffffff", 22);
-            this.drawTurnArrow(lCtx!, 554, 268, 650, 210, "#ffffff");
-            this.drawRouteBadge(
-              lCtx!,
-              472,
-              286,
-              options.subRoadNumber ?? options.roadNumber ?? "1",
-            );
-          } else {
-            lCtx!.setLineDash([24, 16]);
-            lCtx!.lineWidth = 8;
-            for (const divX of [256, 512]) {
+            const isTwoLanePortal = (options.lanesPerDirection ?? 3) === 2;
+            if (isTwoLanePortal) {
+              lCtx!.setLineDash([24, 16]);
+              lCtx!.lineWidth = 8;
               lCtx!.beginPath();
-              lCtx!.moveTo(divX, 30);
-              lCtx!.lineTo(divX, 354);
+              lCtx!.moveTo(384, 30);
+              lCtx!.lineTo(384, 354);
               lCtx!.stroke();
+              lCtx!.setLineDash([]);
+
+              lCtx!.fillStyle = "#ffffff";
+              lCtx!.textAlign = "center";
+              lCtx!.font = "bold 34px sans-serif";
+              lCtx!.fillText(options.leftText ?? "左折・直進", 192, 78, 340);
+              lCtx!.fillText(options.straightText ?? "直進・右折", 576, 78, 340);
+
+              lCtx!.font = "bold 20px sans-serif";
+              lCtx!.fillText(options.leftEn ?? "Left / Straight", 192, 114, 340);
+              lCtx!.fillText(options.straightEn ?? "Straight / Right", 576, 114, 340);
+
+              // 左車線: 直進＋左折
+              this.drawArrow(lCtx!, 214, 332, 214, 162, "#ffffff", 22);
+              this.drawTurnArrowLeft(lCtx!, 214, 268, 118, 210, "#ffffff");
+
+              // 右車線: 直進＋右折 + 路線バッジ
+              this.drawArrow(lCtx!, 554, 332, 554, 162, "#ffffff", 22);
+              this.drawTurnArrow(lCtx!, 554, 268, 650, 210, "#ffffff");
+              this.drawRouteBadge(
+                lCtx!,
+                472,
+                286,
+                options.subRoadNumber ?? options.roadNumber ?? "1",
+              );
+            } else {
+              lCtx!.setLineDash([24, 16]);
+              lCtx!.lineWidth = 8;
+              for (const divX of [256, 512]) {
+                lCtx!.beginPath();
+                lCtx!.moveTo(divX, 30);
+                lCtx!.lineTo(divX, 354);
+                lCtx!.stroke();
+              }
+              lCtx!.setLineDash([]);
+
+              lCtx!.fillStyle = "#ffffff";
+              lCtx!.textAlign = "center";
+              lCtx!.font = "bold 31px sans-serif";
+              lCtx!.fillText(options.leftText ?? "日比谷・霞が関", 128, 78, 224);
+              lCtx!.fillText(options.straightText ?? "皇居・内堀通", 384, 78, 224);
+              lCtx!.fillText(options.rightText ?? "大手町・東京駅", 640, 78, 224);
+
+              lCtx!.font = "bold 19px sans-serif";
+              lCtx!.fillText(options.leftEn ?? "Hibiya", 128, 112, 224);
+              lCtx!.fillText(options.straightEn ?? "Uchibori-dori", 384, 112, 224);
+              lCtx!.fillText(options.rightEn ?? "Otemachi", 640, 112, 224);
+
+              this.drawArrow(lCtx!, 142, 330, 142, 165, "#ffffff", 20);
+              this.drawTurnArrowLeft(lCtx!, 142, 265, 68, 205, "#ffffff");
+              this.drawArrow(lCtx!, 384, 330, 384, 155, "#ffffff", 24);
+              this.drawRouteBadge(lCtx!, 384, 255, options.roadNumber ?? "1");
+              this.drawTurnArrow(lCtx!, 608, 330, 688, 205, "#ffffff");
             }
-            lCtx!.setLineDash([]);
-
-            lCtx!.fillStyle = "#ffffff";
-            lCtx!.textAlign = "center";
-            lCtx!.font = "bold 31px sans-serif";
-            lCtx!.fillText(options.leftText ?? "日比谷・霞が関", 128, 78, 224);
-            lCtx!.fillText(options.straightText ?? "皇居・内堀通", 384, 78, 224);
-            lCtx!.fillText(options.rightText ?? "大手町・東京駅", 640, 78, 224);
-
-            lCtx!.font = "bold 19px sans-serif";
-            lCtx!.fillText(options.leftEn ?? "Hibiya", 128, 112, 224);
-            lCtx!.fillText(options.straightEn ?? "Uchibori-dori", 384, 112, 224);
-            lCtx!.fillText(options.rightEn ?? "Otemachi", 640, 112, 224);
-
-            this.drawArrow(lCtx!, 142, 330, 142, 165, "#ffffff", 20);
-            this.drawTurnArrowLeft(lCtx!, 142, 265, 68, 205, "#ffffff");
-            this.drawArrow(lCtx!, 384, 330, 384, 155, "#ffffff", 24);
-            this.drawRouteBadge(lCtx!, 384, 255, options.roadNumber ?? "1");
-            this.drawTurnArrow(lCtx!, 608, 330, 688, 205, "#ffffff");
           }
+          laneTex = new THREE.CanvasTexture(laneCanvas);
+        } else {
+          const fallbackLanePixels = new Uint8Array([0, 82, 172, 255]);
+          laneTex = new THREE.DataTexture(fallbackLanePixels, 1, 1, THREE.RGBAFormat);
+          laneTex.needsUpdate = true;
         }
-        laneTex = new THREE.CanvasTexture(laneCanvas);
-      } else {
-        const fallbackLanePixels = new Uint8Array([0, 82, 172, 255]);
-        laneTex = new THREE.DataTexture(fallbackLanePixels, 1, 1, THREE.RGBAFormat);
-        laneTex.needsUpdate = true;
-      }
 
-      laneTex.colorSpace = THREE.SRGBColorSpace;
-      const laneMat = new THREE.MeshStandardMaterial({
-        map: laneTex,
-        emissive: new THREE.Color(0xffffff),
-        emissiveMap: laneTex,
-        emissiveIntensity: 0.22,
-        roughness: 0.36,
-        metalness: 0.05,
+        laneTex.colorSpace = THREE.SRGBColorSpace;
+        const mat = new THREE.MeshStandardMaterial({
+          map: laneTex,
+          emissive: new THREE.Color(0xffffff),
+          emissiveMap: laneTex,
+          emissiveIntensity: 0.22,
+          roughness: 0.36,
+          metalness: 0.05,
+        });
+        this.applyRoadSign3DTexture(mat, "sign-face");
+        return { material: mat, texture: laneTex };
       });
-      this.applyRoadSign3DTexture(laneMat, "sign-face");
 
       const companionFrontMesh = new THREE.Mesh(
         new THREE.PlaneGeometry(companionBoardWidth * 0.98, companionBoardHeight * 0.98),
@@ -757,44 +833,47 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 444; // 三角比率 (sqrt(3)/2)
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        // 赤地逆三角形
-        ctx!.fillStyle = "#dc2626";
-        ctx!.beginPath();
-        ctx!.moveTo(16, 20);
-        ctx!.lineTo(496, 20);
-        ctx!.lineTo(256, 424);
-        ctx!.closePath();
-        ctx!.fill();
+      const mat = this.getOrCreateCachedSignMaterial("stop", () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 444; // 三角比率 (sqrt(3)/2)
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          // 赤地逆三角形
+          ctx!.fillStyle = "#dc2626";
+          ctx!.beginPath();
+          ctx!.moveTo(16, 20);
+          ctx!.lineTo(496, 20);
+          ctx!.lineTo(256, 424);
+          ctx!.closePath();
+          ctx!.fill();
 
-        // 白フチ線
-        ctx!.strokeStyle = "#ffffff";
-        ctx!.lineWidth = 16;
-        ctx!.stroke();
+          // 白フチ線
+          ctx!.strokeStyle = "#ffffff";
+          ctx!.lineWidth = 16;
+          ctx!.stroke();
 
-        // 文字「止まれ」 & 「STOP」
-        ctx!.fillStyle = "#ffffff";
-        ctx!.textAlign = "center";
-        ctx!.font = "bold 96px sans-serif";
-        ctx!.fillText("止まれ", 256, 175);
-        ctx!.font = "bold 64px sans-serif";
-        ctx!.fillText("STOP", 256, 280);
-      }
+          // 文字「止まれ」 & 「STOP」
+          ctx!.fillStyle = "#ffffff";
+          ctx!.textAlign = "center";
+          ctx!.font = "bold 96px sans-serif";
+          ctx!.fillText("止まれ", 256, 175);
+          ctx!.font = "bold 64px sans-serif";
+          ctx!.fillText("STOP", 256, 280);
+        }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({
-        map: tex,
-        transparent: true,
-        alphaTest: 0.5,
-        roughness: 0.5,
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.5,
+          roughness: 0.5,
+        });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex };
       });
-      this.applyRoadSign3DTexture(mat, "sign-face");
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.74), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -839,37 +918,40 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        // 赤丸
-        ctx!.fillStyle = "#dc2626";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 120, 0, Math.PI * 2);
-        ctx!.fill();
+      const mat = this.getOrCreateCachedSignMaterial("no-entry", () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          // 赤丸
+          ctx!.fillStyle = "#dc2626";
+          ctx!.beginPath();
+          ctx!.arc(128, 128, 120, 0, Math.PI * 2);
+          ctx!.fill();
 
-        // 白フチ
-        ctx!.strokeStyle = "#ffffff";
-        ctx!.lineWidth = 8;
-        ctx!.stroke();
+          // 白フチ
+          ctx!.strokeStyle = "#ffffff";
+          ctx!.lineWidth = 8;
+          ctx!.stroke();
 
-        // 中央の白長方形バー
-        ctx!.fillStyle = "#ffffff";
-        ctx!.fillRect(36, 104, 184, 48);
-      }
+          // 中央の白長方形バー
+          ctx!.fillStyle = "#ffffff";
+          ctx!.fillRect(36, 104, 184, 48);
+        }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({
-        map: tex,
-        transparent: true,
-        alphaTest: 0.5,
-        roughness: 0.5,
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.5,
+          roughness: 0.5,
+        });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex };
       });
-      this.applyRoadSign3DTexture(mat, "sign-face");
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.72), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -906,45 +988,48 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        // 青丸
-        ctx!.fillStyle = "#1d4ed8";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 120, 0, Math.PI * 2);
-        ctx!.fill();
+      const mat = this.getOrCreateCachedSignMaterial(`direction:${direction}`, () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          // 青丸
+          ctx!.fillStyle = "#1d4ed8";
+          ctx!.beginPath();
+          ctx!.arc(128, 128, 120, 0, Math.PI * 2);
+          ctx!.fill();
 
-        ctx!.strokeStyle = "#ffffff";
-        ctx!.lineWidth = 8;
-        ctx!.stroke();
+          ctx!.strokeStyle = "#ffffff";
+          ctx!.lineWidth = 8;
+          ctx!.stroke();
 
-        // 白矢印
-        const isStraightOnly = direction === "straight-only";
-        const isStraightLeft = direction === "straight-left";
-        if (isStraightOnly) {
-          this.drawArrow(ctx!, 128, 200, 128, 50, "#ffffff", 22);
-        } else if (isStraightLeft) {
-          this.drawArrow(ctx!, 140, 200, 140, 60, "#ffffff", 18);
-          this.drawTurnArrowLeft(ctx!, 140, 160, 50, 100, "#ffffff");
-        } else {
-          this.drawArrow(ctx!, 116, 200, 116, 60, "#ffffff", 18);
-          this.drawTurnArrow(ctx!, 116, 160, 206, 100, "#ffffff");
+          // 白矢印
+          const isStraightOnly = direction === "straight-only";
+          const isStraightLeft = direction === "straight-left";
+          if (isStraightOnly) {
+            this.drawArrow(ctx!, 128, 200, 128, 50, "#ffffff", 22);
+          } else if (isStraightLeft) {
+            this.drawArrow(ctx!, 140, 200, 140, 60, "#ffffff", 18);
+            this.drawTurnArrowLeft(ctx!, 140, 160, 50, 100, "#ffffff");
+          } else {
+            this.drawArrow(ctx!, 116, 200, 116, 60, "#ffffff", 18);
+            this.drawTurnArrow(ctx!, 116, 160, 206, 100, "#ffffff");
+          }
         }
-      }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({
-        map: tex,
-        transparent: true,
-        alphaTest: 0.5,
-        roughness: 0.5,
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.5,
+          roughness: 0.5,
+        });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex };
       });
-      this.applyRoadSign3DTexture(mat, "sign-face");
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.72), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -976,67 +1061,70 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        // 黄色ひし形（45度回転した正方形）
-        ctx!.save();
-        ctx!.translate(128, 128);
-        ctx!.rotate(Math.PI / 4);
+      const mat = this.getOrCreateCachedSignMaterial("warning-signal", () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          // 黄色ひし形（45度回転した正方形）
+          ctx!.save();
+          ctx!.translate(128, 128);
+          ctx!.rotate(Math.PI / 4);
 
-        ctx!.fillStyle = "#facc15"; // 警戒黄色
-        ctx!.fillRect(-80, -80, 160, 160);
+          ctx!.fillStyle = "#facc15"; // 警戒黄色
+          ctx!.fillRect(-80, -80, 160, 160);
 
-        ctx!.strokeStyle = "#18181b";
-        ctx!.lineWidth = 10;
-        ctx!.strokeRect(-76, -76, 152, 152);
+          ctx!.strokeStyle = "#18181b";
+          ctx!.lineWidth = 10;
+          ctx!.strokeRect(-76, -76, 152, 152);
 
-        ctx!.restore();
+          ctx!.restore();
 
-        // 信号機ピクトグラム（日本の道路標識令 201-2 準拠：白縁付き黒カプセル筐体に左から青緑・黄・赤）
-        ctx!.fillStyle = "#ffffff";
-        ctx!.beginPath();
-        ctx!.arc(94, 128, 25, Math.PI * 0.5, Math.PI * 1.5);
-        ctx!.arc(162, 128, 25, -Math.PI * 0.5, Math.PI * 0.5);
-        ctx!.closePath();
-        ctx!.fill();
+          // 信号機ピクトグラム（日本の道路標識令 201-2 準拠：白縁付き黒カプセル筐体に左から青緑・黄・赤）
+          ctx!.fillStyle = "#ffffff";
+          ctx!.beginPath();
+          ctx!.arc(94, 128, 25, Math.PI * 0.5, Math.PI * 1.5);
+          ctx!.arc(162, 128, 25, -Math.PI * 0.5, Math.PI * 0.5);
+          ctx!.closePath();
+          ctx!.fill();
 
-        ctx!.fillStyle = "#18181b";
-        ctx!.beginPath();
-        ctx!.arc(94, 128, 21, Math.PI * 0.5, Math.PI * 1.5);
-        ctx!.arc(162, 128, 21, -Math.PI * 0.5, Math.PI * 0.5);
-        ctx!.closePath();
-        ctx!.fill();
+          ctx!.fillStyle = "#18181b";
+          ctx!.beginPath();
+          ctx!.arc(94, 128, 21, Math.PI * 0.5, Math.PI * 1.5);
+          ctx!.arc(162, 128, 21, -Math.PI * 0.5, Math.PI * 0.5);
+          ctx!.closePath();
+          ctx!.fill();
 
-        // 左：青（日本の青緑信号色）・中：黄・右：赤
-        ctx!.fillStyle = "#00b894";
-        ctx!.beginPath();
-        ctx!.arc(94, 128, 12, 0, Math.PI * 2);
-        ctx!.fill();
+          // 左：青（日本の青緑信号色）・中：黄・右：赤
+          ctx!.fillStyle = "#00b894";
+          ctx!.beginPath();
+          ctx!.arc(94, 128, 12, 0, Math.PI * 2);
+          ctx!.fill();
 
-        ctx!.fillStyle = "#facc15";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 12, 0, Math.PI * 2);
-        ctx!.fill();
+          ctx!.fillStyle = "#facc15";
+          ctx!.beginPath();
+          ctx!.arc(128, 128, 12, 0, Math.PI * 2);
+          ctx!.fill();
 
-        ctx!.fillStyle = "#ef4444";
-        ctx!.beginPath();
-        ctx!.arc(162, 128, 12, 0, Math.PI * 2);
-        ctx!.fill();
-      }
+          ctx!.fillStyle = "#ef4444";
+          ctx!.beginPath();
+          ctx!.arc(162, 128, 12, 0, Math.PI * 2);
+          ctx!.fill();
+        }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({
-        map: tex,
-        transparent: true,
-        alphaTest: 0.5,
-        roughness: 0.5,
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.5,
+          roughness: 0.5,
+        });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex };
       });
-      this.applyRoadSign3DTexture(mat, "sign-face");
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.72), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -1069,68 +1157,71 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        // 青色五角形（家型・屋根型）
-        ctx!.fillStyle = "#1d4ed8";
-        ctx!.beginPath();
-        ctx!.moveTo(128, 12);
-        ctx!.lineTo(240, 96);
-        ctx!.lineTo(240, 240);
-        ctx!.lineTo(16, 240);
-        ctx!.lineTo(16, 96);
-        ctx!.closePath();
-        ctx!.fill();
+      const mat = this.getOrCreateCachedSignMaterial("crosswalk", () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          // 青色五角形（家型・屋根型）
+          ctx!.fillStyle = "#1d4ed8";
+          ctx!.beginPath();
+          ctx!.moveTo(128, 12);
+          ctx!.lineTo(240, 96);
+          ctx!.lineTo(240, 240);
+          ctx!.lineTo(16, 240);
+          ctx!.lineTo(16, 96);
+          ctx!.closePath();
+          ctx!.fill();
 
-        ctx!.strokeStyle = "#ffffff";
-        ctx!.lineWidth = 8;
-        ctx!.stroke();
+          ctx!.strokeStyle = "#ffffff";
+          ctx!.lineWidth = 8;
+          ctx!.stroke();
 
-        // 内部白三角（横断歩道エリア）
-        ctx!.fillStyle = "#ffffff";
-        ctx!.beginPath();
-        ctx!.moveTo(128, 48);
-        ctx!.lineTo(218, 220);
-        ctx!.lineTo(38, 220);
-        ctx!.closePath();
-        ctx!.fill();
+          // 内部白三角（横断歩道エリア）
+          ctx!.fillStyle = "#ffffff";
+          ctx!.beginPath();
+          ctx!.moveTo(128, 48);
+          ctx!.lineTo(218, 220);
+          ctx!.lineTo(38, 220);
+          ctx!.closePath();
+          ctx!.fill();
 
-        // 歩行者シルエット（黒色）
-        ctx!.fillStyle = "#1e293b";
-        // 頭
-        ctx!.beginPath();
-        ctx!.arc(128, 92, 12, 0, Math.PI * 2);
-        ctx!.fill();
-        // 体・手足（簡易ピクトグラム）
-        ctx!.fillRect(122, 108, 12, 42);
-        ctx!.beginPath();
-        ctx!.moveTo(124, 150);
-        ctx!.lineTo(108, 195);
-        ctx!.lineTo(118, 195);
-        ctx!.lineTo(128, 155);
-        ctx!.lineTo(138, 195);
-        ctx!.lineTo(148, 195);
-        ctx!.lineTo(132, 150);
-        ctx!.fill();
+          // 歩行者シルエット（黒色）
+          ctx!.fillStyle = "#1e293b";
+          // 頭
+          ctx!.beginPath();
+          ctx!.arc(128, 92, 12, 0, Math.PI * 2);
+          ctx!.fill();
+          // 体・手足（簡易ピクトグラム）
+          ctx!.fillRect(122, 108, 12, 42);
+          ctx!.beginPath();
+          ctx!.moveTo(124, 150);
+          ctx!.lineTo(108, 195);
+          ctx!.lineTo(118, 195);
+          ctx!.lineTo(128, 155);
+          ctx!.lineTo(138, 195);
+          ctx!.lineTo(148, 195);
+          ctx!.lineTo(132, 150);
+          ctx!.fill();
 
-        // ゼブラ帯（横断歩道ストライプ）
-        ctx!.fillRect(75, 198, 106, 6);
-        ctx!.fillRect(65, 208, 126, 6);
-      }
+          // ゼブラ帯（横断歩道ストライプ）
+          ctx!.fillRect(75, 198, 106, 6);
+          ctx!.fillRect(65, 208, 126, 6);
+        }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({
-        map: tex,
-        transparent: true,
-        alphaTest: 0.5,
-        roughness: 0.5,
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.5,
+          roughness: 0.5,
+        });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex };
       });
-      this.applyRoadSign3DTexture(mat, "sign-face");
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.72), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -1180,31 +1271,34 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 160;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        ctx!.fillStyle = "#00428a"; // 道路標識ブルー
-        ctx!.fillRect(0, 0, 512, 160);
+      const mat = this.getOrCreateCachedSignMaterial(`street-name:${nameJa}|${nameEn}`, () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 160;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          ctx!.fillStyle = "#00428a"; // 道路標識ブルー
+          ctx!.fillRect(0, 0, 512, 160);
 
-        ctx!.strokeStyle = "#ffffff";
-        ctx!.lineWidth = 8;
-        ctx!.strokeRect(6, 6, 500, 148);
+          ctx!.strokeStyle = "#ffffff";
+          ctx!.lineWidth = 8;
+          ctx!.strokeRect(6, 6, 500, 148);
 
-        ctx!.fillStyle = "#ffffff";
-        ctx!.textAlign = "center";
-        ctx!.font = "bold 50px sans-serif";
-        ctx!.fillText(nameJa, 256, 68);
-        ctx!.font = "bold 24px sans-serif";
-        ctx!.fillText(nameEn, 256, 122);
-      }
+          ctx!.fillStyle = "#ffffff";
+          ctx!.textAlign = "center";
+          ctx!.font = "bold 50px sans-serif";
+          ctx!.fillText(nameJa, 256, 68);
+          ctx!.font = "bold 24px sans-serif";
+          ctx!.fillText(nameEn, 256, 122);
+        }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.4 });
-      this.applyRoadSign3DTexture(mat, "sign-face");
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.4 });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex };
+      });
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -1445,53 +1539,59 @@ if (signCamDist < 42.0) {
     // Three.js の CylinderGeometry キャップ UV は角度 θ=0 (+X/+Z) 起点の極座標展開になっているため、
     // rotateX(Math.PI / 2) で正面に向けると文字「40」「50」が 90度横倒し＆鏡文字に反転してしまう。
     // そのため他の丸型規制標識と同様に、正立 UV を持つ PlaneGeometry(0.72, 0.72) を z = +0.02 に配置して描画する。
-    let tex: THREE.Texture | undefined;
     const hasDocument = typeof document !== "undefined";
-    if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = ctx !== null;
-      if (hasCtx) {
-        // 白外縁
-        ctx!.fillStyle = "#ffffff";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 122, 0, Math.PI * 2);
-        ctx!.fill();
+    const faceMat = this.getOrCreateCachedSignMaterial(
+      `speed-limit:${limit}:${hasDocument}`,
+      () => {
+        let tex: THREE.Texture | undefined;
+        if (hasDocument) {
+          const canvas = document.createElement("canvas");
+          canvas.width = 256;
+          canvas.height = 256;
+          const ctx = canvas.getContext("2d");
+          const hasCtx = ctx !== null;
+          if (hasCtx) {
+            // 白外縁
+            ctx!.fillStyle = "#ffffff";
+            ctx!.beginPath();
+            ctx!.arc(128, 128, 122, 0, Math.PI * 2);
+            ctx!.fill();
 
-        // 赤規制リング
-        ctx!.fillStyle = "#dc2626";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 116, 0, Math.PI * 2);
-        ctx!.fill();
+            // 赤規制リング
+            ctx!.fillStyle = "#dc2626";
+            ctx!.beginPath();
+            ctx!.arc(128, 128, 116, 0, Math.PI * 2);
+            ctx!.fill();
 
-        // 中央の白円
-        ctx!.fillStyle = "#ffffff";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 86, 0, Math.PI * 2);
-        ctx!.fill();
+            // 中央の白円
+            ctx!.fillStyle = "#ffffff";
+            ctx!.beginPath();
+            ctx!.arc(128, 128, 86, 0, Math.PI * 2);
+            ctx!.fill();
 
-        // 最高速度の青数字（正立・水平）
-        ctx!.fillStyle = "#00428a";
-        ctx!.font = "bold 108px 'Helvetica Neue', Arial, sans-serif";
-        ctx!.textAlign = "center";
-        ctx!.textBaseline = "middle";
-        ctx!.fillText(`${limit}`, 128, 132);
+            // 最高速度の青数字（正立・水平）
+            ctx!.fillStyle = "#00428a";
+            ctx!.font = "bold 108px 'Helvetica Neue', Arial, sans-serif";
+            ctx!.textAlign = "center";
+            ctx!.textBaseline = "middle";
+            ctx!.fillText(`${limit}`, 128, 132);
 
-        tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-      }
-    }
+            tex = new THREE.CanvasTexture(canvas);
+            tex.colorSpace = THREE.SRGBColorSpace;
+          }
+        }
 
-    const faceMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: tex ?? null,
-      transparent: true,
-      alphaTest: 0.5,
-      roughness: 0.4,
-    });
-    this.applyRoadSign3DTexture(faceMat, "sign-face");
+        const m = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: tex ?? null,
+          transparent: true,
+          alphaTest: 0.5,
+          roughness: 0.4,
+        });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex ?? null };
+      },
+    );
     const facePlane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.72), faceMat);
     facePlane.name = "SpeedLimitSignFace";
     facePlane.position.z = 0.02;
@@ -1532,56 +1632,62 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        // 白外縁
-        ctx!.fillStyle = "#ffffff";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 122, 0, Math.PI * 2);
-        ctx!.fill();
+      const mat = this.getOrCreateCachedSignMaterial(
+        `no-parking:${isNoStopping ? "stopping" : "parking"}`,
+        () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 256;
+          canvas.height = 256;
+          const ctx = canvas.getContext("2d");
+          const hasCtx = Boolean(ctx);
+          if (hasCtx) {
+            // 白外縁
+            ctx!.fillStyle = "#ffffff";
+            ctx!.beginPath();
+            ctx!.arc(128, 128, 122, 0, Math.PI * 2);
+            ctx!.fill();
 
-        // 赤リング
-        ctx!.fillStyle = "#dc2626";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 116, 0, Math.PI * 2);
-        ctx!.fill();
+            // 赤リング
+            ctx!.fillStyle = "#dc2626";
+            ctx!.beginPath();
+            ctx!.arc(128, 128, 116, 0, Math.PI * 2);
+            ctx!.fill();
 
-        // 内部の青円
-        ctx!.fillStyle = "#1d4ed8";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 86, 0, Math.PI * 2);
-        ctx!.fill();
+            // 内部の青円
+            ctx!.fillStyle = "#1d4ed8";
+            ctx!.beginPath();
+            ctx!.arc(128, 128, 86, 0, Math.PI * 2);
+            ctx!.fill();
 
-        // 斜め赤スラッシュ（左上→右下）
-        ctx!.strokeStyle = "#dc2626";
-        ctx!.lineWidth = 24;
-        ctx!.beginPath();
-        ctx!.moveTo(56, 56);
-        ctx!.lineTo(200, 200);
-        ctx!.stroke();
+            // 斜め赤スラッシュ（左上→右下）
+            ctx!.strokeStyle = "#dc2626";
+            ctx!.lineWidth = 24;
+            ctx!.beginPath();
+            ctx!.moveTo(56, 56);
+            ctx!.lineTo(200, 200);
+            ctx!.stroke();
 
-        // 駐停車禁止（315）の場合は右上→左下の斜線も追加
-        if (isNoStopping) {
-          ctx!.beginPath();
-          ctx!.moveTo(200, 56);
-          ctx!.lineTo(56, 200);
-          ctx!.stroke();
-        }
-      }
+            // 駐停車禁止（315）の場合は右上→左下の斜線も追加
+            if (isNoStopping) {
+              ctx!.beginPath();
+              ctx!.moveTo(200, 56);
+              ctx!.lineTo(56, 200);
+              ctx!.stroke();
+            }
+          }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({
-        map: tex,
-        transparent: true,
-        alphaTest: 0.5,
-        roughness: 0.45,
-      });
-      this.applyRoadSign3DTexture(mat, "sign-face");
+          const tex = new THREE.CanvasTexture(canvas);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          const m = new THREE.MeshStandardMaterial({
+            map: tex,
+            transparent: true,
+            alphaTest: 0.5,
+            roughness: 0.45,
+          });
+          this.applyRoadSign3DTexture(m, "sign-face");
+          return { material: m, texture: tex };
+        },
+      );
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.72), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -1622,62 +1728,65 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        // 赤外枠
-        ctx!.fillStyle = "#dc2626";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 118, 0, Math.PI * 2);
-        ctx!.fill();
+      const mat = this.getOrCreateCachedSignMaterial("no-u-turn", () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          // 赤外枠
+          ctx!.fillStyle = "#dc2626";
+          ctx!.beginPath();
+          ctx!.arc(128, 128, 118, 0, Math.PI * 2);
+          ctx!.fill();
 
-        // 内部白円
-        ctx!.fillStyle = "#ffffff";
-        ctx!.beginPath();
-        ctx!.arc(128, 128, 90, 0, Math.PI * 2);
-        ctx!.fill();
+          // 内部白円
+          ctx!.fillStyle = "#ffffff";
+          ctx!.beginPath();
+          ctx!.arc(128, 128, 90, 0, Math.PI * 2);
+          ctx!.fill();
 
-        // 黒Uターン矢印
-        ctx!.strokeStyle = "#18181b";
-        ctx!.lineWidth = 18;
-        ctx!.lineCap = "round";
-        ctx!.beginPath();
-        ctx!.moveTo(156, 185);
-        ctx!.lineTo(156, 108);
-        ctx!.arc(128, 108, 28, 0, Math.PI, true);
-        ctx!.lineTo(100, 155);
-        ctx!.stroke();
+          // 黒Uターン矢印
+          ctx!.strokeStyle = "#18181b";
+          ctx!.lineWidth = 18;
+          ctx!.lineCap = "round";
+          ctx!.beginPath();
+          ctx!.moveTo(156, 185);
+          ctx!.lineTo(156, 108);
+          ctx!.arc(128, 108, 28, 0, Math.PI, true);
+          ctx!.lineTo(100, 155);
+          ctx!.stroke();
 
-        // 矢尻
-        ctx!.fillStyle = "#18181b";
-        ctx!.beginPath();
-        ctx!.moveTo(100, 185);
-        ctx!.lineTo(78, 148);
-        ctx!.lineTo(122, 148);
-        ctx!.closePath();
-        ctx!.fill();
+          // 矢尻
+          ctx!.fillStyle = "#18181b";
+          ctx!.beginPath();
+          ctx!.moveTo(100, 185);
+          ctx!.lineTo(78, 148);
+          ctx!.lineTo(122, 148);
+          ctx!.closePath();
+          ctx!.fill();
 
-        // 赤禁止スラッシュ
-        ctx!.strokeStyle = "#dc2626";
-        ctx!.lineWidth = 22;
-        ctx!.beginPath();
-        ctx!.moveTo(58, 58);
-        ctx!.lineTo(198, 198);
-        ctx!.stroke();
-      }
+          // 赤禁止スラッシュ
+          ctx!.strokeStyle = "#dc2626";
+          ctx!.lineWidth = 22;
+          ctx!.beginPath();
+          ctx!.moveTo(58, 58);
+          ctx!.lineTo(198, 198);
+          ctx!.stroke();
+        }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({
-        map: tex,
-        transparent: true,
-        alphaTest: 0.5,
-        roughness: 0.45,
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.5,
+          roughness: 0.45,
+        });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex };
       });
-      this.applyRoadSign3DTexture(mat, "sign-face");
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.72), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -1720,34 +1829,37 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 384;
-      canvas.height = 168;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        ctx!.fillStyle = "#1d4ed8";
-        ctx!.fillRect(0, 0, 384, 168);
+      const mat = this.getOrCreateCachedSignMaterial("one-way", () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 384;
+        canvas.height = 168;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          ctx!.fillStyle = "#1d4ed8";
+          ctx!.fillRect(0, 0, 384, 168);
 
-        ctx!.strokeStyle = "#ffffff";
-        ctx!.lineWidth = 10;
-        ctx!.strokeRect(6, 6, 372, 156);
+          ctx!.strokeStyle = "#ffffff";
+          ctx!.lineWidth = 10;
+          ctx!.strokeRect(6, 6, 372, 156);
 
-        // 左向き白太矢印
-        ctx!.fillStyle = "#ffffff";
-        ctx!.fillRect(110, 64, 220, 40);
-        ctx!.beginPath();
-        ctx!.moveTo(42, 84);
-        ctx!.lineTo(122, 34);
-        ctx!.lineTo(122, 134);
-        ctx!.closePath();
-        ctx!.fill();
-      }
+          // 左向き白太矢印
+          ctx!.fillStyle = "#ffffff";
+          ctx!.fillRect(110, 64, 220, 40);
+          ctx!.beginPath();
+          ctx!.moveTo(42, 84);
+          ctx!.lineTo(122, 34);
+          ctx!.lineTo(122, 134);
+          ctx!.closePath();
+          ctx!.fill();
+        }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 });
-      this.applyRoadSign3DTexture(mat, "sign-face");
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex };
+      });
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -1806,71 +1918,77 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = resolvedLanes >= 4 ? 640 : 512;
-      canvas.height = 360;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        const cw = canvas.width;
-        ctx!.fillStyle = "#00428a";
-        ctx!.fillRect(0, 0, cw, 360);
+      const mat = this.getOrCreateCachedSignMaterial(
+        `lane-direction:${resolvedArrows.join(",")}`,
+        () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = resolvedLanes >= 4 ? 640 : 512;
+          canvas.height = 360;
+          const ctx = canvas.getContext("2d");
+          const hasCtx = Boolean(ctx);
+          if (hasCtx) {
+            const cw = canvas.width;
+            ctx!.fillStyle = "#00428a";
+            ctx!.fillRect(0, 0, cw, 360);
 
-        ctx!.strokeStyle = "#ffffff";
-        ctx!.lineWidth = 10;
-        ctx!.strokeRect(8, 8, cw - 16, 344);
+            ctx!.strokeStyle = "#ffffff";
+            ctx!.lineWidth = 10;
+            ctx!.strokeRect(8, 8, cw - 16, 344);
 
-        const colW = cw / resolvedLanes;
-        ctx!.setLineDash([22, 16]);
-        ctx!.lineWidth = 8;
-        for (let i = 1; i < resolvedLanes; i++) {
-          const divX = Math.round(colW * i);
-          ctx!.beginPath();
-          ctx!.moveTo(divX, 24);
-          ctx!.lineTo(divX, 336);
-          ctx!.stroke();
-        }
-        ctx!.setLineDash([]);
+            const colW = cw / resolvedLanes;
+            ctx!.setLineDash([22, 16]);
+            ctx!.lineWidth = 8;
+            for (let i = 1; i < resolvedLanes; i++) {
+              const divX = Math.round(colW * i);
+              ctx!.beginPath();
+              ctx!.moveTo(divX, 24);
+              ctx!.lineTo(divX, 336);
+              ctx!.stroke();
+            }
+            ctx!.setLineDash([]);
 
-        const reach = Math.min(72, colW * 0.34);
-        const shaftW = resolvedLanes >= 3 ? 16 : 18;
-        for (let i = 0; i < resolvedLanes; i++) {
-          const arrow = resolvedArrows[i];
-          const cx = Math.round(colW * (i + 0.5));
-          const hasStraight =
-            arrow === "straight" ||
-            arrow === "straight-left" ||
-            arrow === "straight-right" ||
-            arrow === "straight-left-right";
-          const hasLeft =
-            arrow === "left" ||
-            arrow === "straight-left" ||
-            arrow === "left-right" ||
-            arrow === "straight-left-right";
-          const hasRight =
-            arrow === "right" ||
-            arrow === "straight-right" ||
-            arrow === "left-right" ||
-            arrow === "straight-left-right";
+            const reach = Math.min(72, colW * 0.34);
+            const shaftW = resolvedLanes >= 3 ? 16 : 18;
+            for (let i = 0; i < resolvedLanes; i++) {
+              const arrow = resolvedArrows[i];
+              const cx = Math.round(colW * (i + 0.5));
+              const hasStraight =
+                arrow === "straight" ||
+                arrow === "straight-left" ||
+                arrow === "straight-right" ||
+                arrow === "straight-left-right";
+              const hasLeft =
+                arrow === "left" ||
+                arrow === "straight-left" ||
+                arrow === "left-right" ||
+                arrow === "straight-left-right";
+              const hasRight =
+                arrow === "right" ||
+                arrow === "straight-right" ||
+                arrow === "left-right" ||
+                arrow === "straight-left-right";
 
-          if (hasStraight) {
-            this.drawArrow(ctx!, cx, 300, cx, 75, "#ffffff", shaftW);
+              if (hasStraight) {
+                this.drawArrow(ctx!, cx, 300, cx, 75, "#ffffff", shaftW);
+              }
+              if (hasLeft) {
+                const stemY = hasStraight ? 210 : 300;
+                this.drawTurnArrowLeft(ctx!, cx, stemY, cx - reach, 140, "#ffffff");
+              }
+              if (hasRight) {
+                const stemY = hasStraight ? 210 : 300;
+                this.drawTurnArrow(ctx!, cx, stemY, cx + reach, 145, "#ffffff");
+              }
+            }
           }
-          if (hasLeft) {
-            const stemY = hasStraight ? 210 : 300;
-            this.drawTurnArrowLeft(ctx!, cx, stemY, cx - reach, 140, "#ffffff");
-          }
-          if (hasRight) {
-            const stemY = hasStraight ? 210 : 300;
-            this.drawTurnArrow(ctx!, cx, stemY, cx + reach, 145, "#ffffff");
-          }
-        }
-      }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4 });
-      this.applyRoadSign3DTexture(mat, "sign-face");
+          const tex = new THREE.CanvasTexture(canvas);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4 });
+          this.applyRoadSign3DTexture(m, "sign-face");
+          return { material: m, texture: tex };
+        },
+      );
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
       plane.name = "LaneDirectionSignFace";
       plane.position.z = 0.02;
@@ -1925,31 +2043,37 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 172;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        ctx!.fillStyle = "#ffffff";
-        ctx!.fillRect(0, 0, 512, 172);
+      const mat = this.getOrCreateCachedSignMaterial(
+        `intersection-name:${nameJa}|${nameEn}`,
+        () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 512;
+          canvas.height = 172;
+          const ctx = canvas.getContext("2d");
+          const hasCtx = Boolean(ctx);
+          if (hasCtx) {
+            ctx!.fillStyle = "#ffffff";
+            ctx!.fillRect(0, 0, 512, 172);
 
-        ctx!.strokeStyle = "#00428a";
-        ctx!.lineWidth = 10;
-        ctx!.strokeRect(8, 8, 496, 156);
+            ctx!.strokeStyle = "#00428a";
+            ctx!.lineWidth = 10;
+            ctx!.strokeRect(8, 8, 496, 156);
 
-        ctx!.fillStyle = "#00428a";
-        ctx!.textAlign = "center";
-        ctx!.font = "bold 52px sans-serif";
-        ctx!.fillText(nameJa, 256, 76);
-        ctx!.font = "bold 28px sans-serif";
-        ctx!.fillText(nameEn, 256, 132);
-      }
+            ctx!.fillStyle = "#00428a";
+            ctx!.textAlign = "center";
+            ctx!.font = "bold 52px sans-serif";
+            ctx!.fillText(nameJa, 256, 76);
+            ctx!.font = "bold 28px sans-serif";
+            ctx!.fillText(nameEn, 256, 132);
+          }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4 });
-      this.applyRoadSign3DTexture(mat, "sign-face");
+          const tex = new THREE.CanvasTexture(canvas);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4 });
+          this.applyRoadSign3DTexture(m, "sign-face");
+          return { material: m, texture: tex };
+        },
+      );
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
       plane.position.z = 0.02;
       signGroup.add(plane);
@@ -2061,50 +2185,52 @@ if (signCamDist < 42.0) {
     group.add(zebraBack);
 
     const hasDocument = typeof document !== "undefined";
-    let zebraMat: THREE.MeshStandardMaterial;
-    if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 128;
-      canvas.height = 384;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        ctx!.fillStyle = "#facc15";
-        ctx!.fillRect(0, 0, 128, 384);
+    const zebraMat = this.getOrCreateCachedSignMaterial(`delineator-zebra:${hasDocument}`, () => {
+      if (hasDocument) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 128;
+        canvas.height = 384;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          ctx!.fillStyle = "#facc15";
+          ctx!.fillRect(0, 0, 128, 384);
 
-        ctx!.fillStyle = "#18181b";
-        for (let y = -128; y < 384; y += 64) {
-          ctx!.beginPath();
-          ctx!.moveTo(0, y);
-          ctx!.lineTo(128, y + 64);
-          ctx!.lineTo(128, y + 96);
-          ctx!.lineTo(0, y + 32);
-          ctx!.closePath();
-          ctx!.fill();
+          ctx!.fillStyle = "#18181b";
+          for (let y = -128; y < 384; y += 64) {
+            ctx!.beginPath();
+            ctx!.moveTo(0, y);
+            ctx!.lineTo(128, y + 64);
+            ctx!.lineTo(128, y + 96);
+            ctx!.lineTo(0, y + 32);
+            ctx!.closePath();
+            ctx!.fill();
+          }
         }
-      }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      zebraMat = new THREE.MeshStandardMaterial({
-        map: tex,
-        emissive: 0xd97706,
-        emissiveMap: tex,
-        emissiveIntensity: 0.45,
-        roughness: 0.16,
-        metalness: 0.32,
-      });
-      applyRoadProp3DTexture(zebraMat, "retroreflector");
-    } else {
-      zebraMat = new THREE.MeshStandardMaterial({
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({
+          map: tex,
+          emissive: 0xd97706,
+          emissiveMap: tex,
+          emissiveIntensity: 0.45,
+          roughness: 0.16,
+          metalness: 0.32,
+        });
+        applyRoadProp3DTexture(m, "retroreflector");
+        return { material: m, texture: tex };
+      }
+      const m = new THREE.MeshStandardMaterial({
         color: 0xfacc15,
         emissive: 0xd97706,
         emissiveIntensity: 0.45,
         roughness: 0.16,
         metalness: 0.32,
       });
-      applyRoadProp3DTexture(zebraMat, "retroreflector");
-    }
+      applyRoadProp3DTexture(m, "retroreflector");
+      return { material: m, texture: null };
+    });
 
     const front = new THREE.Mesh(new THREE.PlaneGeometry(zebraWidth, zebraHeight), zebraMat);
     front.name = "DelineatorZebraRetroPlate";
@@ -2153,30 +2279,33 @@ if (signCamDist < 42.0) {
 
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 96;
-      const ctx = canvas.getContext("2d");
-      const hasCtx = Boolean(ctx);
-      if (hasCtx) {
-        ctx!.fillStyle = "#ffffff";
-        ctx!.fillRect(0, 0, 256, 96);
+      const mat = this.getOrCreateCachedSignMaterial(`aux-plate:${text}`, () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 256;
+        canvas.height = 96;
+        const ctx = canvas.getContext("2d");
+        const hasCtx = Boolean(ctx);
+        if (hasCtx) {
+          ctx!.fillStyle = "#ffffff";
+          ctx!.fillRect(0, 0, 256, 96);
 
-        ctx!.strokeStyle = "#334155";
-        ctx!.lineWidth = 4;
-        ctx!.strokeRect(4, 4, 248, 88);
+          ctx!.strokeStyle = "#334155";
+          ctx!.lineWidth = 4;
+          ctx!.strokeRect(4, 4, 248, 88);
 
-        ctx!.fillStyle = "#1e293b";
-        ctx!.font = "bold 36px sans-serif";
-        ctx!.textAlign = "center";
-        ctx!.textBaseline = "middle";
-        ctx!.fillText(text, 128, 48);
-      }
+          ctx!.fillStyle = "#1e293b";
+          ctx!.font = "bold 36px sans-serif";
+          ctx!.textAlign = "center";
+          ctx!.textBaseline = "middle";
+          ctx!.fillText(text, 128, 48);
+        }
 
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 });
-      this.applyRoadSign3DTexture(mat, "sign-face");
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 });
+        this.applyRoadSign3DTexture(m, "sign-face");
+        return { material: m, texture: tex };
+      });
       const front = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
       front.position.z = 0.012;
       auxGroup.add(front);

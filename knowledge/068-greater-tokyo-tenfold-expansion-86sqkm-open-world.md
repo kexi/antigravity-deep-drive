@@ -1,5 +1,6 @@
 ---
 title: 大東京10倍大拡張（86.0km²・48空間チャンク・125km超幹線網・2,200棟ビル・7大ランドマーク）アーキテクチャ
+status: active
 tags:
   - architecture
   - roads

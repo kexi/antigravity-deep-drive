@@ -195,6 +195,29 @@ export class RoadLightingMaterialLibrary {
   public getCachedMaterialCount(): number {
     return 8;
   }
+
+  public dispose(): void {
+    const mats: THREE.Material[] = [
+      this.castIronPoleMat,
+      this.arterialSteelPoleMat,
+      this.shibuyaModernPoleMat,
+      this.warmGlobeMat,
+      this.cobraLedMat,
+      this.modernLedMat,
+      this.warmHaloMat,
+      this.coolHaloMat,
+    ];
+    for (const mat of mats) {
+      const m = mat as THREE.MeshStandardMaterial;
+      if (m.map) {
+        m.map.dispose();
+      }
+      mat.dispose();
+    }
+    for (const geo of Object.values(this.geometries)) {
+      geo.dispose();
+    }
+  }
 }
 
 /**
@@ -264,7 +287,11 @@ export interface RoadLightingAuditReport {
 export class RoadLightingSystem {
   public readonly materials: RoadLightingMaterialLibrary;
   private readonly placements: RoadLampPlacement[] = [];
+  private readonly placedGroups: THREE.Group[] = [];
   private readonly haloMeshes: THREE.Mesh[] = [];
+  private readonly haloInstancedMeshes: THREE.InstancedMesh[] = [];
+  private instancedBatchGroup: THREE.Group | null = null;
+  private instancedBatchStats = { originalMeshCount: 0, instancedDrawCalls: 0 };
   private lampCounter = 0;
   private currentNightFactor = 0;
 
@@ -418,6 +445,8 @@ export class RoadLightingSystem {
     });
     this.placements.push(placement);
 
+    this.placedGroups.push(group);
+
     return {
       group,
       placement,
@@ -432,8 +461,113 @@ export class RoadLightingSystem {
     this.materials.setNightFactor(f);
     const shouldShowHalos = f > 0.18;
     for (let i = 0; i < this.haloMeshes.length; i++) {
-      this.haloMeshes[i].visible = shouldShowHalos;
+      this.haloMeshes[i].visible = this.instancedBatchGroup === null && shouldShowHalos;
     }
+    for (let i = 0; i < this.haloInstancedMeshes.length; i++) {
+      this.haloInstancedMeshes[i].visible = shouldShowHalos;
+    }
+  }
+
+  /**
+   * 配置済みの全街灯メッシュを (geometry, material) ペア単位で THREE.InstancedMesh へバッチ結合し、
+   * ドローコール数を数百〜千台から十数本へ削減する。
+   */
+  public bakeInstancedBatches(): THREE.Group {
+    if (this.instancedBatchGroup) {
+      return this.instancedBatchGroup;
+    }
+    const batchGroup = new THREE.Group();
+    batchGroup.name = "RoadLightingInstancedBatch";
+    batchGroup.userData.isRoadInfrastructure = true;
+    batchGroup.userData.isRoadLightingBatch = true;
+
+    const buckets = new Map<
+      string,
+      {
+        geo: THREE.BufferGeometry;
+        mat: THREE.Material;
+        matrices: THREE.Matrix4[];
+        castShadow: boolean;
+        receiveShadow: boolean;
+        isHalo: boolean;
+      }
+    >();
+
+    let originalMeshCount = 0;
+    for (let i = 0; i < this.placedGroups.length; i++) {
+      const grp = this.placedGroups[i];
+      grp.updateMatrixWorld(true);
+      grp.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh || Array.isArray(mesh.material)) {
+          return;
+        }
+        originalMeshCount += 1;
+        const mat = mesh.material;
+        const isHalo = mat === this.materials.warmHaloMat || mat === this.materials.coolHaloMat;
+        const key = `${mesh.geometry.uuid}:${mat.uuid}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = {
+            geo: mesh.geometry,
+            mat,
+            matrices: [],
+            castShadow: mesh.castShadow,
+            receiveShadow: mesh.receiveShadow,
+            isHalo,
+          };
+          buckets.set(key, bucket);
+        }
+        bucket.matrices.push(mesh.matrixWorld.clone());
+        mesh.visible = false;
+      });
+    }
+
+    const shouldShowHalos = this.currentNightFactor > 0.18;
+    let drawCalls = 0;
+    for (const bucket of buckets.values()) {
+      const inst = new THREE.InstancedMesh(bucket.geo, bucket.mat, bucket.matrices.length);
+      inst.name = bucket.isHalo ? "RoadLightingHaloInstanced" : "RoadLightingPartInstanced";
+      inst.castShadow = bucket.castShadow;
+      inst.receiveShadow = bucket.receiveShadow;
+      inst.frustumCulled = false;
+      for (let i = 0; i < bucket.matrices.length; i++) {
+        inst.setMatrixAt(i, bucket.matrices[i]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (bucket.isHalo) {
+        inst.visible = shouldShowHalos;
+        this.haloInstancedMeshes.push(inst);
+      }
+      batchGroup.add(inst);
+      drawCalls += 1;
+    }
+
+    this.instancedBatchGroup = batchGroup;
+    this.instancedBatchStats = { originalMeshCount, instancedDrawCalls: drawCalls };
+    return batchGroup;
+  }
+
+  public getInstancedBatchStats(): { originalMeshCount: number; instancedDrawCalls: number } {
+    return { ...this.instancedBatchStats };
+  }
+
+  public dispose(): void {
+    if (this.instancedBatchGroup) {
+      this.instancedBatchGroup.traverse((node) => {
+        const inst = node as THREE.InstancedMesh;
+        if (inst.isInstancedMesh) {
+          inst.dispose();
+        }
+      });
+      this.instancedBatchGroup.clear();
+      this.instancedBatchGroup = null;
+    }
+    this.haloInstancedMeshes.length = 0;
+    this.haloMeshes.length = 0;
+    this.placedGroups.length = 0;
+    this.placements.length = 0;
+    this.materials.dispose();
   }
 
   public getAllPlacements(): ReadonlyArray<RoadLampPlacement> {

@@ -1,5 +1,6 @@
 ---
 title: 道路作成システム・歩道断面幾何学・交差点隅切りの統合刷新
+status: active
 tags:
   - architecture
   - graphics

@@ -53,6 +53,7 @@ export class WaterSurfaceMaterial extends THREE.MeshStandardMaterial {
     this.uWaterVolumeTex = {
       value: Procedural3DTextureGenerator.getSharedWaterCaustics3DTexture(),
     };
+    this.customProgramCacheKey = () => "water-surface-gerstner-3d-v2";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
@@ -88,17 +89,18 @@ export class WaterSurfaceMaterial extends THREE.MeshStandardMaterial {
           float c = sqrt(9.8 / k);
           vec2 d = normalize(dir);
           float f = k * (dot(d, p.xz) - c * uTime * uWaveSpeed);
-          float a = steepness / k * uWaveHeight;
+          float effectiveSteepness = steepness * uWaveHeight;
+          float a = effectiveSteepness / k;
 
           tangent += vec3(
-            -d.x * d.x * (steepness * sin(f)),
-            d.x * (steepness * cos(f)),
-            -d.x * d.y * (steepness * sin(f))
+            -d.x * d.x * (effectiveSteepness * sin(f)),
+            d.x * (effectiveSteepness * cos(f)),
+            -d.x * d.y * (effectiveSteepness * sin(f))
           );
           binormal += vec3(
-            -d.x * d.y * (steepness * sin(f)),
-            d.y * (steepness * cos(f)),
-            -d.y * d.y * (steepness * sin(f))
+            -d.x * d.y * (effectiveSteepness * sin(f)),
+            d.y * (effectiveSteepness * cos(f)),
+            -d.y * d.y * (effectiveSteepness * sin(f))
           );
 
           return vec3(

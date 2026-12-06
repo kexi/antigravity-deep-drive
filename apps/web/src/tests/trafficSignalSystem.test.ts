@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { useSilentTestLogger } from "./testHelpers";
 import {
   IntersectionTimingConfigSchema,
   TrafficSignalController,
@@ -16,6 +17,7 @@ import { TokyoStationMap } from "../city/tokyoStationMap";
 import { sampleShibuyaTerrainY } from "../openData/gsiPlateauLoader";
 
 describe("Unified Traffic Signal System（統一信号作成・排他フェーズ制御・都市全体監査）", () => {
+  useSilentTestLogger();
   it("2軸交差点とスクランブル交差点のフェーズサイクルが排他インターロック（全赤クリアランス・歩行者青点滅・赤＋右折矢印）を厳密に満たすことを保証する", () => {
     const standardTiming = IntersectionTimingConfigSchema.parse({
       greenSec: 16,

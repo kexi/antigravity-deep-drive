@@ -1,5 +1,6 @@
 ---
 title: Three.js フラグメントシェーダーにおける normalMatrix と metalnessFactor コンパイル不整合の解決
+status: active
 tags:
   - graphics
 trust_signals:

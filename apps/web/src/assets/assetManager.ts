@@ -59,7 +59,42 @@ export type AssetChangeListener = (event: AssetChangeEvent) => void;
 export class AssetManager {
   private manifest: AssetManifest | null = null;
   private texture3dCache = new Map<string, THREE.Data3DTexture>();
+  private ownedTextures = new Set<THREE.Data3DTexture>();
   private readonly listeners = new Set<AssetChangeListener>();
+
+  /**
+   * AssetManager が独自生成した 3D テクスチャのみを安全に VRAM から解放する。
+   * Why not 共有ジェネレーター由来のテクスチャまで dispose() しないか:
+   * `roughnessScale === 1.0` で共有参照したテクスチャは他モジュールからも使用中のため、
+   * 独自に複製・スケーリングしたインスタンスだけを `ownedTextures` で追跡して破棄する。
+   */
+  private disposeCachedTexture(id: string): void {
+    const existing = this.texture3dCache.get(id);
+    const hasExisting = existing !== undefined;
+    if (hasExisting) {
+      if (this.ownedTextures.has(existing)) {
+        existing.dispose();
+        this.ownedTextures.delete(existing);
+      }
+      this.texture3dCache.delete(id);
+    }
+  }
+
+  private clearTexture3DCache(): void {
+    for (const tex of this.ownedTextures) {
+      tex.dispose();
+    }
+    this.ownedTextures.clear();
+    this.texture3dCache.clear();
+  }
+
+  /**
+   * 保持している独自生成 3D テクスチャを解放する。
+   */
+  public dispose(): void {
+    this.clearTexture3DCache();
+    this.listeners.clear();
+  }
 
   /**
    * アセット変更イベントのリスナーを登録する。解除関数を返す。
@@ -132,7 +167,7 @@ export class AssetManager {
     const rawParsed = parseYaml(yamlContent);
     const validatedManifest = AssetManifestSchema.parse(rawParsed);
     this.manifest = validatedManifest;
-    this.texture3dCache.clear();
+    this.clearTexture3DCache();
     this.emitChange({ type: "manifest.reload", manifest: validatedManifest });
     return validatedManifest;
   }
@@ -145,7 +180,7 @@ export class AssetManager {
       const rawParsed = parseYaml(DEFAULT_ASSETS_YAML);
       const validatedManifest = AssetManifestSchema.parse(rawParsed);
       this.manifest = validatedManifest;
-      this.texture3dCache.clear();
+      this.clearTexture3DCache();
       this.emitChange({ type: "manifest.reset", manifest: validatedManifest });
       return validatedManifest;
     });
@@ -507,7 +542,7 @@ export class AssetManager {
           id,
         });
         manifest.textures3d[index] = validated;
-        this.texture3dCache.delete(id);
+        this.disposeCachedTexture(id);
         this.emitChange({ type: "texture3d.update", id, texture3d: validated });
         return validated;
       },
@@ -564,18 +599,26 @@ export class AssetManager {
         break;
     }
 
+    const isScaledRoughness = Math.abs(roughnessScale - 1.0) > 1e-4;
+    if (!isScaledRoughness) {
+      baseTexture.userData = {
+        ...baseTexture.userData,
+        id,
+        type: texType,
+        resolution: res,
+        roughnessScale,
+      };
+      this.texture3dCache.set(id, baseTexture);
+      return baseTexture;
+    }
+
     const srcData = baseTexture.image.data as Uint8Array;
     const dstData = new Uint8Array(srcData.length);
-    const isScaledRoughness = Math.abs(roughnessScale - 1.0) > 1e-4;
-    if (isScaledRoughness) {
-      for (let i = 0; i < srcData.length; i += 4) {
-        dstData[i] = srcData[i]!;
-        dstData[i + 1] = Math.min(255, Math.max(0, Math.round(srcData[i + 1]! * roughnessScale)));
-        dstData[i + 2] = Math.min(255, Math.max(0, Math.round(srcData[i + 2]! * roughnessScale)));
-        dstData[i + 3] = srcData[i + 3]!;
-      }
-    } else {
-      dstData.set(srcData);
+    for (let i = 0; i < srcData.length; i += 4) {
+      dstData[i] = srcData[i]!;
+      dstData[i + 1] = Math.min(255, Math.max(0, Math.round(srcData[i + 1]! * roughnessScale)));
+      dstData[i + 2] = Math.min(255, Math.max(0, Math.round(srcData[i + 2]! * roughnessScale)));
+      dstData[i + 3] = srcData[i + 3]!;
     }
 
     const texture = new THREE.Data3DTexture(
@@ -600,6 +643,7 @@ export class AssetManager {
     };
     texture.needsUpdate = true;
 
+    this.ownedTextures.add(texture);
     this.texture3dCache.set(id, texture);
     return texture;
   }

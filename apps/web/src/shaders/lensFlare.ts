@@ -1,4 +1,8 @@
 import * as THREE from "three";
+import {
+  POST_PROCESS_SCREEN_OUTPUT_GLSL,
+  resolvePostProcessRenderTargetType,
+} from "./postProcessUtils";
 
 export interface LensFlareOptions {
   enabled?: boolean;
@@ -8,6 +12,7 @@ export interface LensFlareOptions {
   streakIntensity?: number;
   ghostIntensity?: number;
   haloIntensity?: number;
+  renderer?: THREE.WebGLRenderer;
 }
 
 /**
@@ -39,13 +44,17 @@ export class LensFlarePass {
 
   private sunScreenPos = new THREE.Vector3();
   private sunWorldPos = new THREE.Vector3(120, 35, -80);
+  private readonly scratchSunDir = new THREE.Vector3();
+  private readonly scratchProjectedPos = new THREE.Vector3();
+  private readonly scratchCameraForward = new THREE.Vector3();
 
   constructor(width: number, height: number, options: LensFlareOptions = {}) {
+    const rtType = resolvePostProcessRenderTargetType(options.renderer);
     this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
-      type: THREE.HalfFloatType,
+      type: rtType,
     });
 
     const uniforms = {
@@ -62,12 +71,68 @@ export class LensFlarePass {
       uCameraNear: { value: 0.1 },
       uCameraFar: { value: 1000.0 },
       uEnabled: { value: (options.enabled ?? true) ? 1.0 : 0.0 },
+      uOutputToScreen: { value: 0.0 },
+      uToneMappingExposure: { value: 1.1 },
     };
 
     const vertexShader = /* glsl */ `
+      uniform sampler2D tDepth;
+      uniform vec3 uSunScreenPos;
+      uniform float uAspectRatio;
+      uniform float uCameraNear;
+      uniform float uCameraFar;
+      uniform float uEnabled;
+      uniform float uIntensity;
+
       varying vec2 vUv;
+      varying float vOcclusion;
+
+      float linearizeDepthVertex(float d) {
+        float zNdc = d * 2.0 - 1.0;
+        return (2.0 * uCameraNear * uCameraFar) / max(0.0001, uCameraFar + uCameraNear - zNdc * (uCameraFar - uCameraNear));
+      }
+
+      float isSkySampleVertex(vec2 sampleUv) {
+        if (sampleUv.x < 0.001 || sampleUv.x > 0.999 || sampleUv.y < 0.001 || sampleUv.y > 0.999) {
+          return 0.0;
+        }
+        float d = texture2D(tDepth, sampleUv).r;
+        float linearDepth = linearizeDepthVertex(d);
+        return (d >= 0.99995 && linearDepth >= uCameraFar * 0.95) ? 1.0 : 0.0;
+      }
+
+      // Why 頂点シェーダーで太陽オクルージョンを評価するか:
+      // 太陽UV周辺の 5x5+中心=26 深度フェッチは画面全ピクセルで同一結果となるため、
+      // フラグメントシェーダーで数百万回重複実行せず、フルスクリーンクアッドの 4 頂点のみで評価して vOcclusion で補間渡しする。
+      float calculateVertexOcclusion(vec2 sunUv) {
+        if (uEnabled < 0.5 || uIntensity <= 0.001) {
+          return 0.0;
+        }
+        if (sunUv.x <= 0.0 || sunUv.x >= 1.0 || sunUv.y <= 0.0 || sunUv.y >= 1.0 || uSunScreenPos.z <= 0.0) {
+          return 0.0;
+        }
+
+        float centerVisible = isSkySampleVertex(sunUv);
+        float visibleSamples = 0.0;
+        float totalSamples = 25.0;
+        vec2 offsetStep = vec2(0.0025, 0.0025 * uAspectRatio);
+
+        for (int y = -2; y <= 2; y++) {
+          for (int x = -2; x <= 2; x++) {
+            vec2 sampleUv = sunUv + vec2(float(x), float(y)) * offsetStep;
+            visibleSamples += isSkySampleVertex(sampleUv);
+          }
+        }
+
+        float diskVisibility = visibleSamples / totalSamples;
+        float edgeFadeX = smoothstep(0.0, 0.04, sunUv.x) * smoothstep(1.0, 0.96, sunUv.x);
+        float edgeFadeY = smoothstep(0.0, 0.04, sunUv.y) * smoothstep(1.0, 0.96, sunUv.y);
+        return diskVisibility * mix(0.25, 1.0, centerVisible) * smoothstep(0.15, 0.65, diskVisibility) * edgeFadeX * edgeFadeY;
+      }
+
       void main() {
         vUv = uv;
+        vOcclusion = calculateVertexOcclusion(uSunScreenPos.xy);
         gl_Position = vec4(position.xy, 0.0, 1.0);
       }
     `;
@@ -86,8 +151,10 @@ export class LensFlarePass {
       uniform float uCameraNear;
       uniform float uCameraFar;
       uniform float uEnabled;
+      ${POST_PROCESS_SCREEN_OUTPUT_GLSL}
 
       varying vec2 vUv;
+      varying float vOcclusion;
 
       // 非線形デプスバッファ値 (0~1) を線形アイスペース深度 (m) へ復元
       // Why not: camera.near = 0.1, camera.far = 1000.0 の透視投影では、距離 100m のビルでも
@@ -161,15 +228,16 @@ export class LensFlarePass {
         vec4 sceneColor = texture2D(tColor, vUv);
 
         if (uEnabled < 0.5 || uIntensity <= 0.001) {
-          gl_FragColor = sceneColor;
+          gl_FragColor = vec4(applyScreenOutput(sceneColor.rgb), sceneColor.a);
           return;
         }
 
         vec2 sunUv = uSunScreenPos.xy;
-        float occlusion = calculateOcclusion(sunUv);
+        // 頂点シェーダーで事前算出したオクルージョン係数を使用（フラグメント側での 26 深度フェッチを完全排除）
+        float occlusion = vOcclusion;
 
         if (occlusion <= 0.001) {
-          gl_FragColor = sceneColor;
+          gl_FragColor = vec4(applyScreenOutput(sceneColor.rgb), sceneColor.a);
           return;
         }
 
@@ -223,8 +291,9 @@ export class LensFlarePass {
         // 全フレアエレメントの合成（過度な白飛びを防ぐため上限クランプ）
         vec3 totalFlare = clamp((sunBurst + streakColor + ghosts + haloColor) * occlusion * uIntensity, vec3(0.0), vec3(1.5));
 
-        // 加算合成（シーン色 + フレア）
-        gl_FragColor = vec4(clamp(sceneColor.rgb, vec3(0.0), vec3(4.0)) + totalFlare, sceneColor.a);
+        // 加算合成（シーン色 + フレア。画面直接出力時は ACESFilmic トーンマップ + sRGB 変換を適用）
+        vec3 combinedRgb = clamp(sceneColor.rgb, vec3(0.0), vec3(4.0)) + totalFlare;
+        gl_FragColor = vec4(applyScreenOutput(combinedRgb), sceneColor.a);
       }
     `;
 
@@ -247,6 +316,20 @@ export class LensFlarePass {
     this.material.uniforms.uAspectRatio.value = width / height;
   }
 
+  public setOutputToScreen(enabled: boolean, exposure?: number): void {
+    this.material.uniforms.uOutputToScreen.value = enabled ? 1.0 : 0.0;
+    const hasExposure = exposure !== undefined && Number.isFinite(exposure);
+    if (hasExposure) {
+      this.material.uniforms.uToneMappingExposure.value = exposure!;
+    }
+  }
+
+  public dispose(): void {
+    this.renderTarget.dispose();
+    this.material.dispose();
+    this.quadMesh.geometry.dispose();
+  }
+
   public setSunWorldPosition(pos: THREE.Vector3): void {
     this.sunWorldPos.copy(pos);
   }
@@ -263,7 +346,7 @@ export class LensFlarePass {
     this.material.uniforms.uCameraNear.value = camera.near;
     this.material.uniforms.uCameraFar.value = camera.far;
 
-    const sunDir = this.sunWorldPos.clone();
+    const sunDir = this.scratchSunDir.copy(this.sunWorldPos);
     const hasLength = sunDir.lengthSq() > 0.0001;
     if (hasLength) {
       sunDir.normalize();
@@ -273,13 +356,17 @@ export class LensFlarePass {
 
     // カメラ位置を起点に太陽方向ベクトル上の遠方点（スカイドーム半径相当）を算出
     const farDistance = Math.max(100.0, camera.far * 0.9);
-    const tempPos = camera.position.clone().addScaledVector(sunDir, farDistance);
+    const tempPos = this.scratchProjectedPos
+      .copy(camera.position)
+      .addScaledVector(sunDir, farDistance);
 
     // カメラのクリップ空間へ射影
     tempPos.project(camera);
 
     // カメラの前方ベクトルと太陽方向ベクトルの内積で前方/背後を厳密判定
-    const cameraForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    const cameraForward = this.scratchCameraForward
+      .set(0, 0, -1)
+      .applyQuaternion(camera.quaternion);
     const isForward = cameraForward.dot(sunDir) > 0.0 && tempPos.z < 1.0;
 
     // NDC (-1~1) から スクリーンUV (0~1) へ変換

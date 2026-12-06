@@ -6,19 +6,20 @@ import {
   type WorldChunkId,
 } from "./openWorldStreaming";
 import { shibuyaTextureManager } from "../textures/shibuyaTextureManager";
+import { GREATER_TOKYO_LANDMARK_COORDS } from "../openData/geoCoords";
 
 /**
- * 大東京 10倍拡張オープンワールドの全体空間境界 (東西 10.0 km × 南北 8.6 km = 86.0 km²)
- * 従来の20チャンク領域 (3.0 km × 2.6 km = 7.8 km²) と比較して面積比 11.03 倍。
+ * 大東京 10倍拡張オープンワールドの全体空間境界 (東西 15.4 km × 南北 10.6 km = 163.2 km²)
+ * 単一右手法線 GIS 座標系 (+X = 東, -Z = 北) に統一し、渋谷〜丸の内〜新宿〜お台場〜スカイツリーを実寸 1:1 で包含する。
  */
 export const GREATER_TOKYO_WORLD_BOUNDS = {
   minX: -5600,
-  maxX: 4400,
-  minZ: -4200,
-  maxZ: 4400,
-  widthMeters: 10000,
-  depthMeters: 8600,
-  areaSqKm: 86.0,
+  maxX: 9800,
+  minZ: -6000,
+  maxZ: 4600,
+  widthMeters: 15400,
+  depthMeters: 10600,
+  areaSqKm: 163.2,
 } as const;
 
 export interface GreaterTokyoRoadSegmentSpec {
@@ -386,98 +387,127 @@ export const GREATER_TOKYO_ARTERIAL_ROADS: ReadonlyArray<GreaterTokyoRoadSegment
       { x: 3600, z: 3650 },
     ],
   },
-  // === 5. 大東京 東西メガ横断環状道路（4本 × 9.6 km ノンストップハイウェイ） ===
+  // === 5. 大東京 東西メガ横断環状道路（4本 × 最大 14.8 km ノンストップハイウェイ、単一座標系 +X=東, -Z=北） ===
   {
-    id: "gt-road-shinjuku-rainbow-belt",
-    displayName:
-      "新宿通り・レインボーブリッジ大横断線（中野〜西新宿都庁〜新宿〜田町〜お台場〜有明）",
-    routeCode: "都道302号・臨港道路",
+    id: "gt-road-shinjuku-ryogoku-belt",
+    displayName: "新宿通り・京葉道路大横断線（中野〜西新宿都庁〜新宿〜四谷〜上野〜両国〜門前仲町）",
+    routeCode: "都道302号・国道14号",
     widthMeters: 24.0,
     sidewalkWidthMeters: 4.5,
     lanesPerDirection: 3,
     hasYellowCenterLine: false,
     isBridge: true,
     points: [
-      { x: -5400, z: -1850 },
-      { x: -4600, z: -1850 },
-      { x: -3100, z: -1850 },
-      { x: -1640, z: -1850 },
-      { x: -920, z: -1850 },
-      { x: -380, z: -1850 },
-      { x: 0, z: -1850 },
-      { x: 650, z: -1850 },
-      { x: 1400, z: -1850 },
-      { x: 2650, z: -1850 },
-      { x: 3600, z: -1850 },
-      { x: 4250, z: -1850 },
+      { x: -5400, z: -2850 },
+      { x: -4600, z: -2850 },
+      { x: -3100, z: -2850 },
+      { x: -1810, z: -2850 },
+      { x: -920, z: -2850 },
+      { x: -380, z: -2850 },
+      { x: 650, z: -2850 },
+      { x: 3300, z: -2850 },
+      { x: 5400, z: -2850 },
+      { x: 7600, z: -2850 },
+      { x: 9400, z: -2850 },
     ],
   },
   {
-    id: "gt-road-outer-north-bay-rim",
+    id: "gt-road-outer-north-skytree-rim",
     displayName:
-      "青梅街道・湾岸国道357号外周線（中野〜新宿歌舞伎町〜市ヶ谷〜品川〜お台場〜東京ビッグサイト）",
-    routeCode: "国道357号・都道4号",
+      "青梅街道・浅草通り北外周線（中野〜新宿歌舞伎町〜市ヶ谷〜後楽園東京ドーム〜浅草〜押上東京スカイツリー）",
+    routeCode: "東京都道463号・都道4号",
     widthMeters: 24.0,
     sidewalkWidthMeters: 4.5,
     lanesPerDirection: 3,
     hasYellowCenterLine: false,
     isBridge: true,
     points: [
-      { x: -5400, z: -3400 },
-      { x: -4600, z: -3400 },
-      { x: -3100, z: -3400 },
-      { x: -1640, z: -3400 },
-      { x: -920, z: -3400 },
-      { x: -380, z: -3400 },
-      { x: 0, z: -3400 },
-      { x: 650, z: -3400 },
-      { x: 2650, z: -3400 },
-      { x: 3600, z: -3400 },
-      { x: 4250, z: -3400 },
+      { x: -5400, z: -5150 },
+      { x: -3100, z: -5150 },
+      { x: -1200, z: -5150 },
+      { x: 650, z: -5150 },
+      { x: 3690, z: -5150 },
+      { x: 6200, z: -5150 },
+      { x: 7750, z: -5150 },
+      { x: 8820, z: -5150 },
+      { x: 9400, z: -5150 },
     ],
   },
   {
-    id: "gt-road-meguro-ueno-ryogoku-belt",
+    id: "gt-road-sangenjaya-tsukiji-belt",
     displayName:
-      "駒沢通り・京葉道路大横断線（世田谷〜中目黒〜麻布十番・東京タワー〜上野〜両国〜錦糸町）",
-    routeCode: "国道14号・都道416号",
+      "玉川通り・駒沢通り・晴海通り大横断線（世田谷〜三軒茶屋〜中目黒〜広尾〜築地〜豊洲・晴海）",
+    routeCode: "国道246号・都道416号",
     widthMeters: 22.0,
     sidewalkWidthMeters: 4.5,
     lanesPerDirection: 3,
     hasYellowCenterLine: false,
     isBridge: true,
     points: [
-      { x: -5400, z: 2150 },
-      { x: -4600, z: 2150 },
-      { x: -3100, z: 2150 },
-      { x: -1620, z: 2150 },
-      { x: -390, z: 2150 },
-      { x: 650, z: 2150 },
-      { x: 2100, z: 2150 },
-      { x: 3600, z: 2150 },
-      { x: 4250, z: 2150 },
+      { x: -5400, z: 2050 },
+      { x: -3580, z: 2050 },
+      { x: -1620, z: 2050 },
+      { x: -390, z: 2050 },
+      { x: 650, z: 2050 },
+      { x: 3100, z: 2050 },
+      { x: 5400, z: 2050 },
+      { x: 7600, z: 2050 },
+      { x: 9400, z: 2050 },
     ],
   },
   {
-    id: "gt-road-gotanda-asakusa-skytree-rim",
+    id: "gt-road-gotanda-rainbow-odaiba-rim",
     displayName:
-      "目黒通り・浅草通り外周線（自由が丘〜五反田〜後楽園ドーム〜浅草〜隅田川〜東京スカイツリー）",
-    routeCode: "東京都道312号・463号",
-    widthMeters: 22.0,
+      "目黒通り・レインボーブリッジ湾岸国道357号外周線（自由が丘〜五反田〜品川〜レインボーブリッジ〜お台場〜有明）",
+    routeCode: "国道357号・臨港道路",
+    widthMeters: 24.0,
     sidewalkWidthMeters: 4.5,
     lanesPerDirection: 3,
     hasYellowCenterLine: false,
     isBridge: true,
     points: [
-      { x: -5400, z: 3650 },
-      { x: -4600, z: 3650 },
-      { x: -3100, z: 3650 },
-      { x: -1620, z: 3650 },
-      { x: -390, z: 3650 },
-      { x: 650, z: 3650 },
-      { x: 2100, z: 3650 },
-      { x: 3600, z: 3650 },
-      { x: 4250, z: 3650 },
+      { x: -5400, z: 2820 },
+      { x: -3100, z: 2820 },
+      { x: -1200, z: 2820 },
+      { x: 650, z: 2820 },
+      { x: 3100, z: 2820 },
+      { x: 4480, z: 2820 },
+      { x: 5730, z: 2820 },
+      { x: 7600, z: 2820 },
+      { x: 9400, z: 2820 },
+    ],
+  },
+  {
+    id: "gt-road-east-sumida-corridor",
+    displayName: "三ツ目通り・押上〜お台場南北縦貫線（東京スカイツリー〜門前仲町〜晴海〜有明）",
+    routeCode: "東京都道319号",
+    widthMeters: 22.0,
+    sidewalkWidthMeters: 4.0,
+    lanesPerDirection: 2,
+    hasYellowCenterLine: false,
+    isBridge: true,
+    points: [
+      { x: 8820, z: -5150 },
+      { x: 8820, z: -2850 },
+      { x: 8820, z: 2050 },
+      { x: 8820, z: 2820 },
+    ],
+  },
+  {
+    id: "gt-road-central-east-corridor",
+    displayName: "清澄・臨海縦貫線（後楽園〜両国〜東京タワー東〜レインボーブリッジ）",
+    routeCode: "東京都道463号・臨海線",
+    widthMeters: 22.0,
+    sidewalkWidthMeters: 4.0,
+    lanesPerDirection: 2,
+    hasYellowCenterLine: false,
+    isBridge: true,
+    points: [
+      { x: 3690, z: -5150 },
+      { x: 3690, z: -2850 },
+      { x: 3690, z: 380 },
+      { x: 3690, z: 2050 },
+      { x: 3690, z: 2820 },
     ],
   },
 ];
@@ -777,8 +807,8 @@ export const GREATER_TOKYO_LANDMARKS: ReadonlyArray<GreaterTokyoLandmarkSpec> = 
     nameEn: "Tokyo Metropolitan Government Building",
     usage: "官公庁・超高層タワー",
     chunkId: "shinjuku-west-tocho",
-    x: -2450,
-    z: -2450,
+    x: GREATER_TOKYO_LANDMARK_COORDS.tocho.local.x,
+    z: GREATER_TOKYO_LANDMARK_COORDS.tocho.local.z,
     width: 112,
     depth: 74,
     height: 243,
@@ -790,9 +820,9 @@ export const GREATER_TOKYO_LANDMARKS: ReadonlyArray<GreaterTokyoLandmarkSpec> = 
     nameJa: "東京タワー（芝公園・麻布）",
     nameEn: "Tokyo Tower",
     usage: "電波塔・ランドマーク",
-    chunkId: "hiroo-azabu-juban",
-    x: -45,
-    z: 1780,
+    chunkId: "kiba-toyosu-east",
+    x: GREATER_TOKYO_LANDMARK_COORDS.tokyoTower.local.x,
+    z: GREATER_TOKYO_LANDMARK_COORDS.tokyoTower.local.z,
     width: 68,
     depth: 68,
     height: 333,
@@ -805,8 +835,8 @@ export const GREATER_TOKYO_LANDMARKS: ReadonlyArray<GreaterTokyoLandmarkSpec> = 
     nameEn: "Tokyo Skytree",
     usage: "自立式電波塔（634m）",
     chunkId: "kinshicho-skytree",
-    x: 3860,
-    z: 3360,
+    x: GREATER_TOKYO_LANDMARK_COORDS.skytree.local.x,
+    z: GREATER_TOKYO_LANDMARK_COORDS.skytree.local.z,
     width: 78,
     depth: 78,
     height: 634,
@@ -819,8 +849,8 @@ export const GREATER_TOKYO_LANDMARKS: ReadonlyArray<GreaterTokyoLandmarkSpec> = 
     nameEn: "Rainbow Bridge",
     usage: "吊り橋・臨海幹線",
     chunkId: "odaiba-rainbow-bridge",
-    x: 1900,
-    z: -1850,
+    x: GREATER_TOKYO_LANDMARK_COORDS.rainbowBridge.local.x,
+    z: GREATER_TOKYO_LANDMARK_COORDS.rainbowBridge.local.z,
     width: 960,
     depth: 36,
     height: 126,
@@ -833,8 +863,8 @@ export const GREATER_TOKYO_LANDMARKS: ReadonlyArray<GreaterTokyoLandmarkSpec> = 
     nameEn: "Carrot Tower Sangenjaya",
     usage: "業務・商業・展望施設",
     chunkId: "sangenjaya-ikejiri",
-    x: -3280,
-    z: 1180,
+    x: GREATER_TOKYO_LANDMARK_COORDS.carrotTower.local.x,
+    z: GREATER_TOKYO_LANDMARK_COORDS.carrotTower.local.z,
     width: 58,
     depth: 52,
     height: 124,
@@ -847,8 +877,8 @@ export const GREATER_TOKYO_LANDMARKS: ReadonlyArray<GreaterTokyoLandmarkSpec> = 
     nameEn: "Tokyo Dome",
     usage: "ドームスタジアム",
     chunkId: "korakuen-bunkyo",
-    x: -160,
-    z: 3180,
+    x: GREATER_TOKYO_LANDMARK_COORDS.tokyoDome.local.x,
+    z: GREATER_TOKYO_LANDMARK_COORDS.tokyoDome.local.z,
     width: 210,
     depth: 210,
     height: 56,
@@ -860,9 +890,9 @@ export const GREATER_TOKYO_LANDMARKS: ReadonlyArray<GreaterTokyoLandmarkSpec> = 
     nameJa: "フジテレビ本社ビル（お台場）",
     nameEn: "Fuji TV Headquarters Odaiba",
     usage: "放送局・球体展望室",
-    chunkId: "odaiba-rainbow-bridge",
-    x: 2920,
-    z: -2360,
+    chunkId: "ariake-tokyo-bigsight",
+    x: GREATER_TOKYO_LANDMARK_COORDS.fujiTv.local.x,
+    z: GREATER_TOKYO_LANDMARK_COORDS.fujiTv.local.z,
     width: 146,
     depth: 64,
     height: 123,
@@ -983,12 +1013,12 @@ export function findNearestGreaterTokyoLandmark(
 }
 
 function isInsideWaterBody(x: number, z: number, marginM = 28): boolean {
-  // 隅田川本流 (x ∈ [1650, 1920], z ∈ [-1200, 4400])
+  // 隅田川本流 (単一座標系 +X=東, -Z=北: 浅草〜両国〜東京湾 x ∈ [7200, 7480], z ∈ [-5600, 1800])
   const inSumida =
-    x >= 1650 - marginM && x <= 1920 + marginM && z >= -1200 - marginM && z <= 4400 + marginM;
-  // 東京湾・お台場海域 (x ∈ [1350, 2450], z ∈ [-4200, -1200])
+    x >= 7200 - marginM && x <= 7480 + marginM && z >= -5600 - marginM && z <= 1800 + marginM;
+  // 東京湾・レインボーブリッジ海域 (南東側: x ∈ [4100, 5350], z ∈ [1800, 4600])
   const inTokyoBay =
-    x >= 1350 - marginM && x <= 2450 + marginM && z >= -4200 - marginM && z <= -1200 + marginM;
+    x >= 4100 - marginM && x <= 5350 + marginM && z >= 1800 - marginM && z <= 4600 + marginM;
   return inSumida || inTokyoBay;
 }
 
@@ -1623,16 +1653,16 @@ export function buildGreaterTokyoExpansion(params: {
     roughness: 0.16,
     metalness: 0.42,
   });
-  const sumidaWater = new THREE.Mesh(new THREE.PlaneGeometry(270, 5600), waterMat);
+  const sumidaWater = new THREE.Mesh(new THREE.PlaneGeometry(280, 7400), waterMat);
   sumidaWater.name = "SumidaRiverWaterSurface";
   sumidaWater.rotation.x = -Math.PI / 2;
-  sumidaWater.position.set(1785, -0.004, 1600);
+  sumidaWater.position.set(7340, -0.004, -1900);
   waterGroup.add(sumidaWater);
 
-  const bayWater = new THREE.Mesh(new THREE.PlaneGeometry(1100, 3000), waterMat);
+  const bayWater = new THREE.Mesh(new THREE.PlaneGeometry(1250, 2800), waterMat);
   bayWater.name = "TokyoBayWaterSurface";
   bayWater.rotation.x = -Math.PI / 2;
-  bayWater.position.set(1900, -0.004, -2700);
+  bayWater.position.set(4725, -0.004, 3200);
   waterGroup.add(bayWater);
 
   // 3. 28外周チャンクの高密度ビル街（Blender ベイク済み LOD テクスチャ＋夜間窓専用発光マスク共用）
