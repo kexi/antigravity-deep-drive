@@ -16,6 +16,7 @@ import {
   type RoadFrame,
 } from "./roadCrossSection";
 import {
+  JAPANESE_ROAD_LAW_SPEC,
   MARKING_Y_LAYERS,
   MarkingGeometryBatcher,
   addChevronZebraZone,
@@ -33,6 +34,8 @@ import {
   lookupRoadLaneCatalogEntry,
   resolveDriverLeftToRightArrows,
   resolveJunctionTopology,
+  resolveNoLaneChangeSolidLength,
+  resolveStopLineWidth,
   type JunctionConnectionArc,
   type JunctionTopology,
   type LaneGraphEdge,
@@ -671,6 +674,17 @@ export class JapaneseRoadBuilder {
       if (isInsideCrosswalkOrEndExclusion) {
         return false;
       }
+      // 中央導流帯（幅0.75m: |x|<=0.375m）隣接の内側車線では、右折矢印先端（最大±1.48m）等が
+      // 導流帯と2D XZで重ならないよう導流帯Z区間も除外する
+      const isNearCenterZebra = Math.abs(x) < 2.0;
+      const isInsideZebraExclusion =
+        isNearCenterZebra &&
+        zebraZoneZRanges.some(
+          ([minZ, maxZ]) => zCenter + halfSpanZ > minZ - 0.5 && zCenter - halfSpanZ < maxZ + 0.5,
+        );
+      if (isInsideZebraExclusion) {
+        return false;
+      }
       const key = laneKey(x);
       const list = occupiedByLane.get(key) ?? [];
       const hasCollision = list.some(
@@ -686,13 +700,18 @@ export class JapaneseRoadBuilder {
 
     // 4. 横断歩道（白ゼブラ + 停止線：中央線・路肩線・車線境界線とは重ならないクリアランス付き）
     if (hasCrosswalks) {
-      const crosswalk = this.markings.createCrosswalk(laneLayout.carriagewayWidth, crossZ);
+      const crosswalk = this.markings.createCrosswalk(
+        laneLayout.carriagewayWidth,
+        crossZ,
+        config.lanesPerDirection,
+      );
       group.add(crosswalk);
 
       if (hasSouthCrosswalk) {
         const southCrosswalk = this.markings.createCrosswalk(
           laneLayout.carriagewayWidth,
           southCrossZ,
+          config.lanesPerDirection,
         );
         group.add(southCrosswalk);
       }
@@ -704,14 +723,14 @@ export class JapaneseRoadBuilder {
       group.add(zebra);
     }
 
-    // 6. 全車線（1〜3+車線すべて）への進行方向矢印・細街路「止まれ」標示・横断歩道予告ダイヤ（◇）・最高速度標示の非重複配置
+    // 6. 全車線（1〜3+車線すべて）への進行方向矢印（停止線手前 10m / 22m の2連配置、短区間は1連縮退）・細街路「止まれ」標示
     // Why not rotationY = 0 for inbound (+Z) lanes:
     // RoadMarkings の Plane は rotateX(-Math.PI / 2) で地面に寝かせるため、rotationY = 0 だと上端が -Z（対向側）を向く。
     // +Z 方向へ走る自車車線（x > 0）から正立して見え、かつ「直進＋左折」が左（+X）へ分岐するよう rotationY = Math.PI とする。
-    const arrowZ = crossZ - 9.5;
-    const oncomingArrowZ = crossZ + 9.5;
-    const southArrowZ = southCrossZ - 9.5;
-    const southOncomingArrowZ = southCrossZ + 9.5;
+    const stopOffsetFromCrossCenter =
+      JAPANESE_ROAD_LAW_SPEC.crosswalk.segmentDepthM * 0.5 +
+      JAPANESE_ROAD_LAW_SPEC.stopLine.distanceBeforeCrosswalkEdgeM +
+      resolveStopLineWidth(config.lanesPerDirection) * 0.5;
     const hasStopTextApproaches = Boolean(
       config.hasStopText ||
       laneProfile?.sections.some(
@@ -723,7 +742,6 @@ export class JapaneseRoadBuilder {
 
     for (const lane of laneLayout.lanes) {
       const isInbound = lane.direction === "inbound";
-      const primaryArrowZ = isInbound ? arrowZ : oncomingArrowZ;
       if (hasStopTextApproaches && hasCrosswalks) {
         const stopTextZ = isInbound ? crossZ - 7.8 : crossZ + 7.8;
         if (registerLaneSpan(lane.centerX, stopTextZ, 1.8)) {
@@ -732,42 +750,50 @@ export class JapaneseRoadBuilder {
           );
         }
       }
-      if (registerLaneSpan(lane.centerX, primaryArrowZ, 3.6)) {
-        group.add(
-          this.markings.createLaneArrowMarking(
-            lane.centerX,
-            primaryArrowZ,
-            lane.arrowType,
-            lane.rotationY,
-          ),
-        );
-      }
-
-      if (hasSouthCrosswalk) {
-        const secondaryArrowZ = isInbound ? southArrowZ : southOncomingArrowZ;
-        // 第2横断歩道では中央寄り車線は直進（straight）、最外車線は直進＋左折とする
-        const secondaryArrowType =
-          lane.laneIndex === config.lanesPerDirection - 1 && config.lanesPerDirection >= 2
-            ? "straight-left"
-            : "straight";
-        if (registerLaneSpan(lane.centerX, secondaryArrowZ, 3.6)) {
+      for (const distBeforeStop of JAPANESE_ROAD_LAW_SPEC.laneArrow.distancesBeforeStopLineM) {
+        const totalDist = stopOffsetFromCrossCenter + distBeforeStop;
+        const arrowTargetZ = isInbound ? crossZ - totalDist : crossZ + totalDist;
+        if (registerLaneSpan(lane.centerX, arrowTargetZ, 3.6)) {
           group.add(
             this.markings.createLaneArrowMarking(
               lane.centerX,
-              secondaryArrowZ,
-              secondaryArrowType,
+              arrowTargetZ,
+              lane.arrowType,
               lane.rotationY,
             ),
           );
         }
       }
+
+      if (hasSouthCrosswalk) {
+        const secondaryArrowType =
+          lane.laneIndex === config.lanesPerDirection - 1 && config.lanesPerDirection >= 2
+            ? "straight-left"
+            : "straight";
+        for (const distBeforeStop of JAPANESE_ROAD_LAW_SPEC.laneArrow.distancesBeforeStopLineM) {
+          const totalDist = stopOffsetFromCrossCenter + distBeforeStop;
+          const secondaryArrowZ = isInbound ? southCrossZ - totalDist : southCrossZ + totalDist;
+          if (registerLaneSpan(lane.centerX, secondaryArrowZ, 3.6)) {
+            group.add(
+              this.markings.createLaneArrowMarking(
+                lane.centerX,
+                secondaryArrowZ,
+                secondaryArrowType,
+                lane.rotationY,
+              ),
+            );
+          }
+        }
+      }
     }
 
-    // 7. 横断歩道予告ダイヤマーク（◇）：横断歩道手前 18.5m & 34.5m（占有半径 3.4m で衝突チェック）
-    if (hasCrosswalks) {
+    // 7. 横断歩道予告ダイヤマーク（210: ◇）：標識令に基づき「信号機のない横断歩道」の手前 30m・50m のみに配置
+    const shouldAddCrosswalkDiamonds = hasCrosswalks && !config.hasTrafficLights;
+    if (shouldAddCrosswalkDiamonds) {
       for (const lane of laneLayout.lanes) {
         const isInbound = lane.direction === "inbound";
-        for (const distFromCrosswalk of [18.5, 34.5]) {
+        for (const distFromCrosswalk of JAPANESE_ROAD_LAW_SPEC.crosswalkDiamond
+          .distancesBeforeCrosswalkM) {
           const targetZ = isInbound ? crossZ - distFromCrosswalk : crossZ + distFromCrosswalk;
           if (registerLaneSpan(lane.centerX, targetZ, 3.4)) {
             group.add(this.markings.createCrosswalkDiamondMarking(lane.centerX, targetZ));
@@ -775,7 +801,8 @@ export class JapaneseRoadBuilder {
         }
 
         if (hasSouthCrosswalk && isInbound) {
-          for (const southDist of [18.5, 31.5]) {
+          for (const southDist of JAPANESE_ROAD_LAW_SPEC.crosswalkDiamond
+            .distancesBeforeCrosswalkM) {
             const targetSouthZ = southCrossZ - southDist;
             if (registerLaneSpan(lane.centerX, targetSouthZ, 3.4)) {
               group.add(this.markings.createCrosswalkDiamondMarking(lane.centerX, targetSouthZ));
@@ -1855,6 +1882,15 @@ export class JapaneseRoadBuilder {
     );
     const shouldAddCrosswalks = Boolean(config.hasCrosswalk || config.hasCrosswalks);
     const shouldAddStopLinesForSpan = config.hasStopLines ?? true;
+    const lanesPerDir = config.lanesPerDirection;
+    const curvedStopWidth = resolveStopLineWidth(lanesPerDir);
+    const curvedStopOffsetFromCross =
+      JAPANESE_ROAD_LAW_SPEC.crosswalk.curvedDepthM * 0.5 +
+      JAPANESE_ROAD_LAW_SPEC.stopLine.distanceBeforeCrosswalkEdgeM +
+      curvedStopWidth * 0.5;
+    const curvedStopArcOffset = 3.5 + curvedStopOffsetFromCross;
+    const curvedLongitudinalTrimOffset = curvedStopArcOffset + curvedStopWidth * 0.5 + 0.55;
+
     const getLongitudinalMarkingSpan = (
       iv: { start: number; end: number },
       ivIdx: number,
@@ -1868,7 +1904,7 @@ export class JapaneseRoadBuilder {
       const shouldSkipEnd =
         ivIdx === activeRoadIntervals.length - 1 && Boolean(config.skipEndCrosswalk);
       const fStartCross = getInterpolatedFrame(iv.start + 3.5);
-      const fStartStop = getInterpolatedFrame(iv.start + 6.3);
+      const fStartStop = getInterpolatedFrame(iv.start + curvedStopArcOffset);
       const hasStartMarking =
         !shouldSkipStart &&
         ((shouldAddCrosswalks &&
@@ -1876,20 +1912,19 @@ export class JapaneseRoadBuilder {
           (shouldAddStopLinesForSpan &&
             !isPointInExclusion(fStartStop.pos.x, fStartStop.pos.z, markingExclusions, 2.0)));
       const fEndCross = getInterpolatedFrame(iv.end - 3.5);
-      const fEndStop = getInterpolatedFrame(iv.end - 6.3);
+      const fEndStop = getInterpolatedFrame(iv.end - curvedStopArcOffset);
       const hasEndMarking =
         !shouldSkipEnd &&
         ((shouldAddCrosswalks &&
           !isPointInExclusion(fEndCross.pos.x, fEndCross.pos.z, markingExclusions, 2.0)) ||
           (shouldAddStopLinesForSpan &&
             !isPointInExclusion(fEndStop.pos.x, fEndStop.pos.z, markingExclusions, 2.0)));
-      const trimmedStart = hasStartMarking ? iv.start + 6.8 : iv.start;
-      const trimmedEnd = hasEndMarking ? iv.end - 6.8 : iv.end;
+      const trimmedStart = hasStartMarking ? iv.start + curvedLongitudinalTrimOffset : iv.start;
+      const trimmedEnd = hasEndMarking ? iv.end - curvedLongitudinalTrimOffset : iv.end;
       return trimmedEnd - trimmedStart >= 4.0 ? { start: trimmedStart, end: trimmedEnd } : iv;
     };
 
     // 横断歩道・停止線・進路変更禁止黄色実線の配置対象を先に収集し、中央分離帯・白破線重複・歩道切下げスロープ・点字ブロック・ガードレール開口と 100% 同期させる
-    const lanesPerDir = config.lanesPerDirection;
     const shouldAddStopLines = config.hasStopLines ?? true;
     interface CurvedApproachSpec {
       ivIdx: number;
@@ -1916,8 +1951,18 @@ export class JapaneseRoadBuilder {
       }
 
       const rawApproaches = [
-        { name: "Start", sCross: iv.start + 3.5, sStop: iv.start + 6.3, isStart: true },
-        { name: "End", sCross: iv.end - 3.5, sStop: iv.end - 6.3, isStart: false },
+        {
+          name: "Start",
+          sCross: iv.start + 3.5,
+          sStop: iv.start + curvedStopArcOffset,
+          isStart: true,
+        },
+        {
+          name: "End",
+          sCross: iv.end - 3.5,
+          sStop: iv.end - curvedStopArcOffset,
+          isStart: false,
+        },
       ];
       for (const app of rawApproaches) {
         const shouldSkipStart = app.isStart && ivIdx === 0 && Boolean(config.skipStartCrosswalk);
@@ -1950,9 +1995,14 @@ export class JapaneseRoadBuilder {
           curvedCrosswalkArcs.push(app.sCross);
         }
 
-        if (hasStopLine && lanesPerDir >= 2 && ivLen >= 40.0) {
-          const sYellowStart = app.isStart ? app.sStop : Math.max(iv.start, app.sStop - 18.0);
-          const sYellowEnd = app.isStart ? Math.min(iv.end, app.sStop + 18.0) : app.sStop;
+        const noLaneChangeLen = resolveNoLaneChangeSolidLength(ivLen);
+        if (hasStopLine && lanesPerDir >= 2 && noLaneChangeLen > 0) {
+          const sYellowStart = app.isStart
+            ? app.sStop
+            : Math.max(iv.start, app.sStop - noLaneChangeLen);
+          const sYellowEnd = app.isStart
+            ? Math.min(iv.end, app.sStop + noLaneChangeLen)
+            : app.sStop;
           const yellowDirSign = app.isStart ? -1 : 1;
           for (let lane = 1; lane < lanesPerDir; lane++) {
             const key = `${yellowDirSign}_${lane}`;
@@ -1978,14 +2028,15 @@ export class JapaneseRoadBuilder {
     }
 
     const approachCutRanges: Array<[number, number]> = [];
+    const curvedMedianCutOffset = curvedLongitudinalTrimOffset + 0.2;
     for (const app of validCurvedApproaches) {
       if (!app.hasCrosswalk && !app.hasStopLine) {
         continue;
       }
       if (app.isStart) {
-        approachCutRanges.push([app.ivStart - 0.5, app.ivStart + 7.2]);
+        approachCutRanges.push([app.ivStart - 0.5, app.ivStart + curvedMedianCutOffset]);
       } else {
-        approachCutRanges.push([app.ivEnd - 7.2, app.ivEnd + 0.5]);
+        approachCutRanges.push([app.ivEnd - curvedMedianCutOffset, app.ivEnd + 0.5]);
       }
     }
 
@@ -2199,6 +2250,7 @@ export class JapaneseRoadBuilder {
       const baseCenterFeature = laneProfile.sections[0]?.centerFeature ?? "none";
       const hasCenterLine = (config.hasCenterLine ?? true) && baseCenterFeature !== "none";
       const isDoubleYellow = baseCenterFeature === "double_yellow";
+      const isDoubleWhite = baseCenterFeature === "double_white";
       const isMultiLaneCurved = baseCenterFeature === "white_solid";
       const isSingleLaneYellow = baseCenterFeature === "yellow_solid";
       const isSingleLaneDashed = baseCenterFeature === "white_dashed";
@@ -2208,10 +2260,10 @@ export class JapaneseRoadBuilder {
           const iv = getLongitudinalMarkingSpan(activeRoadIntervals[ivIdx], ivIdx);
           const centerDashGeom = buildDashedRibbonGeometry(
             0,
-            0.14,
+            JAPANESE_ROAD_LAW_SPEC.centerLine.standardWidthM,
             baseY + MARKING_Y_LAYERS.longitudinal,
-            4.0,
-            4.0,
+            JAPANESE_ROAD_LAW_SPEC.centerLine.dashLengthM,
+            JAPANESE_ROAD_LAW_SPEC.centerLine.gapLengthM,
             iv.start,
             iv.end,
             centerLineCutRanges,
@@ -2226,7 +2278,36 @@ export class JapaneseRoadBuilder {
           }
         }
       }
-      if (hasCenterLine && isDoubleYellow) {
+      if (hasCenterLine && isDoubleWhite) {
+        const lw = JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteLineWidthM;
+        const halfGap = JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteGapM * 0.5;
+        for (let ivIdx = 0; ivIdx < activeRoadIntervals.length; ivIdx++) {
+          const baseSpan = getLongitudinalMarkingSpan(activeRoadIntervals[ivIdx], ivIdx);
+          const subSpans = subtractArcRanges([baseSpan], centerLineCutRanges, 3.0);
+          for (const iv of subSpans) {
+            for (const [tag, offL, offR] of [
+              ["L", -(halfGap + lw), -halfGap],
+              ["R", halfGap, halfGap + lw],
+            ] as const) {
+              const dwGeom = buildArcRibbonGeometry(
+                offL,
+                offR,
+                baseY + MARKING_Y_LAYERS.longitudinal,
+                iv.start,
+                iv.end,
+                1,
+                0.2,
+              );
+              const dwMesh = new THREE.Mesh(dwGeom, whiteLineMat);
+              dwMesh.name = `CurvedMarking_DoubleWhiteCenter_${tag}_${ivIdx}`;
+              dwMesh.userData.markingType = "CenterLine";
+              dwMesh.userData.paintColor = "white";
+              dwMesh.receiveShadow = true;
+              group.add(dwMesh);
+            }
+          }
+        }
+      } else if (hasCenterLine && isDoubleYellow) {
         for (let ivIdx = 0; ivIdx < activeRoadIntervals.length; ivIdx++) {
           const baseSpan = getLongitudinalMarkingSpan(activeRoadIntervals[ivIdx], ivIdx);
           const subSpans = subtractArcRanges([baseSpan], centerLineCutRanges, 3.0);
@@ -2433,13 +2514,14 @@ export class JapaneseRoadBuilder {
         const isStartApproach = app.isStart;
         const stopOffLeft = isStartApproach ? -halfDriveable + 0.5 : Math.max(0.1, medianW * 0.5);
         const stopOffRight = isStartApproach ? -Math.max(0.1, medianW * 0.5) : halfDriveable - 0.5;
+        const curvedStopHalfW = resolveStopLineWidth(lanesPerDir) * 0.5;
 
         const stopGeom = buildArcRibbonGeometry(
           stopOffLeft,
           stopOffRight,
           baseY + MARKING_Y_LAYERS.transverseAndSymbols,
-          app.sStop - 0.2,
-          app.sStop + 0.2,
+          app.sStop - curvedStopHalfW,
+          app.sStop + curvedStopHalfW,
           1,
           0.2,
         );
@@ -2475,7 +2557,7 @@ export class JapaneseRoadBuilder {
 
         const canAddArrows = lanesPerDir >= 2 && app.ivLen >= 42.0;
         if (canAddArrows) {
-          const arrowOffsets = [8.0, 20.0];
+          const arrowOffsets = JAPANESE_ROAD_LAW_SPEC.laneArrow.distancesBeforeStopLineM;
           for (const arrDist of arrowOffsets) {
             const sArrow = isStartApproach ? app.sStop + arrDist : app.sStop - arrDist;
             const isArrowInSpan = sArrow >= app.ivStart && sArrow <= app.ivEnd;
@@ -2520,12 +2602,15 @@ export class JapaneseRoadBuilder {
           }
         }
 
-        const canAddYellowSolid = lanesPerDir >= 2 && app.ivLen >= 40.0;
+        const yellowSolidLen = resolveNoLaneChangeSolidLength(app.ivLen);
+        const canAddYellowSolid = lanesPerDir >= 2 && yellowSolidLen > 0;
         if (canAddYellowSolid) {
           const sYellowStart = isStartApproach
             ? app.sStop
-            : Math.max(app.ivStart, app.sStop - 18.0);
-          const sYellowEnd = isStartApproach ? Math.min(app.ivEnd, app.sStop + 18.0) : app.sStop;
+            : Math.max(app.ivStart, app.sStop - yellowSolidLen);
+          const sYellowEnd = isStartApproach
+            ? Math.min(app.ivEnd, app.sStop + yellowSolidLen)
+            : app.sStop;
           const yellowSubSpans = subtractArcRanges(
             [{ start: sYellowStart, end: sYellowEnd }],
             pocketArcRanges,

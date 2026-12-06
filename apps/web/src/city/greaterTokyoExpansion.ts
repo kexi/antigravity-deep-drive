@@ -7,6 +7,12 @@ import {
 } from "./openWorldStreaming";
 import { shibuyaTextureManager } from "../textures/shibuyaTextureManager";
 import { GREATER_TOKYO_LANDMARK_COORDS } from "../openData/geoCoords";
+import {
+  JAPANESE_ROAD_LAW_SPEC,
+  resolveCompliantLaneWidth,
+  resolveNoLaneChangeSolidLength,
+  resolveStopLineWidth,
+} from "../roads/lanes";
 
 /**
  * 大東京 10倍拡張オープンワールドの全体空間境界 (東西 15.4 km × 南北 10.6 km = 163.2 km²)
@@ -110,7 +116,7 @@ export const GREATER_TOKYO_ARTERIAL_ROADS: ReadonlyArray<GreaterTokyoRoadSegment
     widthMeters: 22.0,
     sidewalkWidthMeters: 4.5,
     lanesPerDirection: 3,
-    hasYellowCenterLine: true,
+    hasYellowCenterLine: false,
     points: [
       { x: -1625, z: 740 },
       { x: -1950, z: 805 },
@@ -128,7 +134,7 @@ export const GREATER_TOKYO_ARTERIAL_ROADS: ReadonlyArray<GreaterTokyoRoadSegment
     widthMeters: 22.0,
     sidewalkWidthMeters: 4.5,
     lanesPerDirection: 3,
-    hasYellowCenterLine: true,
+    hasYellowCenterLine: false,
     points: [
       { x: -1640, z: -350 },
       { x: -1950, z: -350 },
@@ -331,7 +337,7 @@ export const GREATER_TOKYO_ARTERIAL_ROADS: ReadonlyArray<GreaterTokyoRoadSegment
     widthMeters: 20.0,
     sidewalkWidthMeters: 4.0,
     lanesPerDirection: 2,
-    hasYellowCenterLine: true,
+    hasYellowCenterLine: false,
     points: [
       { x: -3100, z: -3400 },
       { x: -3100, z: -1850 },
@@ -1391,7 +1397,8 @@ export function buildGreaterTokyoExpansion(params: {
           subLen / 8,
         );
 
-        // 外側線（白実線）
+        // 外側線（区画線 201: 幅 15cm 白実線）
+        const shoulderW = JAPANESE_ROAD_LAW_SPEC.shoulderLine.widthM;
         whiteMarkingBatch.addRibbonQuad(
           p0x,
           y0,
@@ -1401,8 +1408,8 @@ export function buildGreaterTokyoExpansion(params: {
           p1z,
           rightX,
           rightZ,
-          -halfRoadW + 0.35,
-          -halfRoadW + 0.55,
+          -halfRoadW + 0.45,
+          -halfRoadW + 0.45 + shoulderW,
           0.032,
         );
         whiteMarkingBatch.addRibbonQuad(
@@ -1414,13 +1421,14 @@ export function buildGreaterTokyoExpansion(params: {
           p1z,
           rightX,
           rightZ,
-          halfRoadW - 0.55,
-          halfRoadW - 0.35,
+          halfRoadW - 0.45 - shoulderW,
+          halfRoadW - 0.45,
           0.032,
         );
 
-        // 中央線（オレンジ黄線または複線白線）
-        if (road.hasYellowCenterLine) {
+        // 中央線（標識令 205 / 102の2: 片側2車線以上は白複線 double_white 各15cm・間隔15cm、1車線黄実線は15cm）
+        if (road.hasYellowCenterLine && road.lanesPerDirection === 1) {
+          const hw = JAPANESE_ROAD_LAW_SPEC.centerLine.standardWidthM * 0.5;
           yellowMarkingBatch.addRibbonQuad(
             p0x,
             y0,
@@ -1430,11 +1438,13 @@ export function buildGreaterTokyoExpansion(params: {
             p1z,
             rightX,
             rightZ,
-            -0.22,
-            0.22,
+            -hw,
+            hw,
             0.034,
           );
         } else {
+          const dwW = JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteLineWidthM;
+          const dwHalfGap = JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteGapM * 0.5;
           whiteMarkingBatch.addRibbonQuad(
             p0x,
             y0,
@@ -1444,8 +1454,8 @@ export function buildGreaterTokyoExpansion(params: {
             p1z,
             rightX,
             rightZ,
-            -0.32,
-            -0.12,
+            -(dwHalfGap + dwW),
+            -dwHalfGap,
             0.034,
           );
           whiteMarkingBatch.addRibbonQuad(
@@ -1457,8 +1467,8 @@ export function buildGreaterTokyoExpansion(params: {
             p1z,
             rightX,
             rightZ,
-            0.12,
-            0.32,
+            dwHalfGap,
+            dwHalfGap + dwW,
             0.034,
           );
         }
@@ -1482,32 +1492,221 @@ export function buildGreaterTokyoExpansion(params: {
         }
       }
 
-      // 車線境界破線（8m 描線 / 12m 空白、片側複数車線時）
-      const laneW = (halfRoadW - 0.8) / Math.max(1, road.lanesPerDirection);
+      // 車線幅員（道路構造令 第5条準拠: 上限 3.50m、余剰は路肩へ配分）
+      const centerHalfClear =
+        JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteGapM * 0.5 +
+        JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteLineWidthM;
+      const laneW = resolveCompliantLaneWidth(
+        halfRoadW - 0.65 - centerHalfClear,
+        road.lanesPerDirection,
+      );
+      const laneDivHalfW = JAPANESE_ROAD_LAW_SPEC.laneDivider.widthM * 0.5;
+      const dashLen = JAPANESE_ROAD_LAW_SPEC.laneDivider.urbanDashLengthM; // 5.0m
+      const gapLen = JAPANESE_ROAD_LAW_SPEC.laneDivider.urbanGapLengthM; // 5.0m
+      const dashCycle = dashLen + gapLen; // 10.0m
+      const cwDepth = JAPANESE_ROAD_LAW_SPEC.crosswalk.curvedDepthM; // 3.6m
+      const stopW = resolveStopLineWidth(road.lanesPerDirection); // 0.45m / 0.30m
+      const approachMargin = 20.0; // 交差点パッド外縁クリアランス
+      const stopDistFromEnd =
+        approachMargin +
+        cwDepth +
+        JAPANESE_ROAD_LAW_SPEC.stopLine.distanceBeforeCrosswalkEdgeM +
+        stopW * 0.5;
+      const availableInteriorLen = Math.max(0, segLen - stopDistFromEnd * 2);
+      const yellowNoChangeLen =
+        road.lanesPerDirection >= 2 ? resolveNoLaneChangeSolidLength(availableInteriorLen) : 0;
+
+      const evalGroundY = (px: number, pz: number): number =>
+        px < -395 ? sampleTerrainY(px, pz) : 0;
+
+      // 車両通行帯境界線（一般道白破線 15cm / 5m-5m）＋交差点アプローチ 30m 進路変更禁止黄色実線（102の2）
       for (let lane = 1; lane < road.lanesPerDirection; lane++) {
         for (const side of [-1, 1] as const) {
-          const laneOffset = side * (lane * laneW);
-          for (let d = 22; d < segLen - 22; d += 22) {
-            const dEnd = Math.min(d + 8.5, segLen - 18);
+          // 日本の左側通行: +dir 進行（終点へ向かう）は side = -1、-dir 進行（始点へ向かう）は side = +1
+          const laneOffset = side * (centerHalfClear + lane * laneW);
+          const yellowStart =
+            side > 0
+              ? stopDistFromEnd
+              : Math.max(stopDistFromEnd, segLen - stopDistFromEnd - yellowNoChangeLen);
+          const yellowEnd =
+            side > 0
+              ? Math.min(segLen - stopDistFromEnd, stopDistFromEnd + yellowNoChangeLen)
+              : segLen - stopDistFromEnd;
+
+          if (yellowNoChangeLen > 0 && yellowEnd - yellowStart >= 4.0) {
+            const ysx = a.x + dirX * yellowStart;
+            const ysz = a.z + dirZ * yellowStart;
+            const yex = a.x + dirX * yellowEnd;
+            const yez = a.z + dirZ * yellowEnd;
+            yellowMarkingBatch.addRibbonQuad(
+              ysx,
+              evalGroundY(ysx, ysz),
+              ysz,
+              yex,
+              evalGroundY(yex, yez),
+              yez,
+              rightX,
+              rightZ,
+              laneOffset - laneDivHalfW,
+              laneOffset + laneDivHalfW,
+              0.034,
+            );
+          }
+
+          const dashRangeStart =
+            side > 0 && yellowNoChangeLen > 0 ? yellowEnd + 0.6 : stopDistFromEnd;
+          const dashRangeEnd =
+            side < 0 && yellowNoChangeLen > 0 ? yellowStart - 0.6 : segLen - stopDistFromEnd;
+          for (let d = dashRangeStart; d < dashRangeEnd - 1.0; d += dashCycle) {
+            const dEnd = Math.min(d + dashLen, dashRangeEnd);
             const sx = a.x + dirX * d;
             const sz = a.z + dirZ * d;
             const ex = a.x + dirX * dEnd;
             const ez = a.z + dirZ * dEnd;
-            const sy = sx < -395 ? sampleTerrainY(sx, sz) : 0;
-            const ey = ex < -395 ? sampleTerrainY(ex, ez) : 0;
             whiteMarkingBatch.addRibbonQuad(
               sx,
-              sy,
+              evalGroundY(sx, sz),
               sz,
               ex,
-              ey,
+              evalGroundY(ex, ez),
               ez,
               rightX,
               rightZ,
-              laneOffset - 0.09,
-              laneOffset + 0.09,
+              laneOffset - laneDivHalfW,
+              laneOffset + laneDivHalfW,
               0.033,
             );
+          }
+        }
+      }
+
+      // 始点・終点アプローチの横断歩道（201: 45cm/45cm）・停止線（203: 45cm, 左側進入車線のみ）・進行方向矢印（110: 10m/22m 2連）
+      if (segLen >= 90.0) {
+        const cwStripeW = JAPANESE_ROAD_LAW_SPEC.crosswalk.stripeWidthM;
+        const cwStep = cwStripeW + JAPANESE_ROAD_LAW_SPEC.crosswalk.stripeGapM;
+        const cwUsableHalf = Math.max(1.5, halfRoadW - 0.9);
+        for (const isEndApproach of [false, true]) {
+          const cwCenterD = isEndApproach
+            ? segLen - approachMargin - cwDepth * 0.5
+            : approachMargin + cwDepth * 0.5;
+          const cwD0 = cwCenterD - cwDepth * 0.5;
+          const cwD1 = cwCenterD + cwDepth * 0.5;
+          const cw0x = a.x + dirX * cwD0;
+          const cw0z = a.z + dirZ * cwD0;
+          const cw1x = a.x + dirX * cwD1;
+          const cw1z = a.z + dirZ * cwD1;
+          const cwY0 = evalGroundY(cw0x, cw0z);
+          const cwY1 = evalGroundY(cw1x, cw1z);
+          for (
+            let off = -cwUsableHalf + cwStripeW * 0.5;
+            off <= cwUsableHalf - cwStripeW * 0.5;
+            off += cwStep
+          ) {
+            whiteMarkingBatch.addRibbonQuad(
+              cw0x,
+              cwY0,
+              cw0z,
+              cw1x,
+              cwY1,
+              cw1z,
+              rightX,
+              rightZ,
+              off - cwStripeW * 0.5,
+              off + cwStripeW * 0.5,
+              0.034,
+            );
+          }
+
+          // 停止線（左側進入車線のみ: 終点アプローチは side=-1、始点アプローチは side=+1）
+          const stopCenterD = isEndApproach ? segLen - stopDistFromEnd : stopDistFromEnd;
+          const stD0 = stopCenterD - stopW * 0.5;
+          const stD1 = stopCenterD + stopW * 0.5;
+          const st0x = a.x + dirX * stD0;
+          const st0z = a.z + dirZ * stD0;
+          const st1x = a.x + dirX * stD1;
+          const st1z = a.z + dirZ * stD1;
+          const sideSign = isEndApproach ? -1 : 1;
+          const stOffInner = sideSign * (centerHalfClear + 0.25);
+          const stOffOuter = sideSign * (halfRoadW - 0.65);
+          whiteMarkingBatch.addRibbonQuad(
+            st0x,
+            evalGroundY(st0x, st0z),
+            st0z,
+            st1x,
+            evalGroundY(st1x, st1z),
+            st1z,
+            rightX,
+            rightZ,
+            Math.min(stOffInner, stOffOuter),
+            Math.max(stOffInner, stOffOuter),
+            0.035,
+          );
+
+          // 進行方向矢印（110: 停止線手前 10m / 22m の2連、左側進入車線中央に直進矢印をバッチ描画）
+          for (const distBeforeStop of JAPANESE_ROAD_LAW_SPEC.laneArrow.distancesBeforeStopLineM) {
+            const arrD = isEndApproach
+              ? stopCenterD - distBeforeStop
+              : stopCenterD + distBeforeStop;
+            if (arrD <= stopDistFromEnd + 2.0 || arrD >= segLen - stopDistFromEnd - 2.0) {
+              continue;
+            }
+            const fwdSign = isEndApproach ? 1 : -1;
+            const tailD = arrD - fwdSign * 1.9;
+            const neckD = arrD + fwdSign * 0.5;
+            const tipD = arrD + fwdSign * 2.1;
+            const t0x = a.x + dirX * tailD;
+            const t0z = a.z + dirZ * tailD;
+            const n0x = a.x + dirX * neckD;
+            const n0z = a.z + dirZ * neckD;
+            const p0x = a.x + dirX * tipD;
+            const p0z = a.z + dirZ * tipD;
+            const yTail = evalGroundY(t0x, t0z);
+            const yNeck = evalGroundY(n0x, n0z);
+            const yTip = evalGroundY(p0x, p0z);
+
+            for (let laneIdx = 0; laneIdx < road.lanesPerDirection; laneIdx++) {
+              const laneCenter = sideSign * (centerHalfClear + (laneIdx + 0.5) * laneW);
+              // 矢印シャフト（幅 0.36m × 長さ 2.4m）
+              whiteMarkingBatch.addRibbonQuad(
+                t0x,
+                yTail,
+                t0z,
+                n0x,
+                yNeck,
+                n0z,
+                rightX,
+                rightZ,
+                laneCenter - 0.18,
+                laneCenter + 0.18,
+                0.035,
+              );
+              // 矢印ヘッド（幅 1.1m → 先端 0.06m）
+              const headBaseL: [number, number, number] = [
+                n0x + rightX * (laneCenter - 0.55),
+                yNeck + 0.035,
+                n0z + rightZ * (laneCenter - 0.55),
+              ];
+              const headBaseR: [number, number, number] = [
+                n0x + rightX * (laneCenter + 0.55),
+                yNeck + 0.035,
+                n0z + rightZ * (laneCenter + 0.55),
+              ];
+              const headTipL: [number, number, number] = [
+                p0x + rightX * (laneCenter - 0.03),
+                yTip + 0.035,
+                p0z + rightZ * (laneCenter - 0.03),
+              ];
+              const headTipR: [number, number, number] = [
+                p0x + rightX * (laneCenter + 0.03),
+                yTip + 0.035,
+                p0z + rightZ * (laneCenter + 0.03),
+              ];
+              if (fwdSign > 0) {
+                whiteMarkingBatch.addQuad(headBaseL, headBaseR, headTipR, headTipL, 0, 1, 0);
+              } else {
+                whiteMarkingBatch.addQuad(headBaseR, headBaseL, headTipL, headTipR, 0, 1, 0);
+              }
+            }
           }
         }
       }

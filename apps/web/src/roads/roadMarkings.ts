@@ -1,5 +1,10 @@
 import * as THREE from "three";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
+import {
+  JAPANESE_ROAD_LAW_SPEC,
+  resolveNoLaneChangeSolidLength,
+  resolveStopLineWidth,
+} from "./lanes/japaneseRoadLawSpec";
 import { resolveDefaultLaneArrow } from "./lanes/laneProfile";
 import type { LaneArrowType } from "./lanes/laneSchema";
 
@@ -126,34 +131,46 @@ export function computeRoadLaneLayout(config: {
   }
 
   // 規制標示（102の2）「進路変更禁止」（道路交通法第26条の2第2項・第30条）：
-  // 複数車線道路（lanesPerDirection >= 2）において、横断歩道・停止線の直前アプローチ区間（約12〜14m）のみ
-  // 車線境界線（車両通行帯境界線）を白破線から黄色実線（進路変更禁止線）へ切り替える。
-  // Why not 30m 等の過大な区間にするか:
-  // 100〜164m の道路セグメントに北側・南側の2箇所の横断歩道がある都市街区では、30m ずつ黄色実線を引くと
-  // 道路の大半が黄色い車線境界線で埋まり、通常の白破線区間や中央導流帯との区別がつきにくくなるため。
+  // 複数車線道路（lanesPerDirection >= 2）において、横断歩道・停止線および交差点アプローチ手前 30.0m
+  // （短区間セグメントでは利用可能長の 45% へ安全縮退）の車線境界線を白破線から黄色実線へ切り替える。
   const inboundNoLaneChangeZRanges: Array<[number, number]> = [];
   const oncomingNoLaneChangeZRanges: Array<[number, number]> = [];
   const isMultiLane = lanesPerDirection >= 2;
   if (isMultiLane) {
-    const approachSolidLength = Math.min(14.0, Math.max(10.0, config.length * 0.1));
+    const approachSolidLength = resolveNoLaneChangeSolidLength(config.length);
     const minValidZ = -halfLen + endBuffer;
     const maxValidZ = halfLen - endBuffer;
 
-    for (const cwZ of config.crosswalkZPositions ?? []) {
-      // 自車方向（inbound: +Z 進行、x > 0）：横断歩道除外区間の手前 [cwZ - cwHalfSpan - approachSolidLength, cwZ - cwHalfSpan]
-      const inboundEnd = Math.min(maxValidZ, cwZ - cwHalfSpan);
-      const inboundStart = Math.max(minValidZ, inboundEnd - approachSolidLength);
-      const isValidInboundSpan = inboundEnd - inboundStart >= 4.0;
-      if (isValidInboundSpan) {
-        inboundNoLaneChangeZRanges.push([inboundStart, inboundEnd]);
+    if (approachSolidLength > 0) {
+      const explicitCrosswalkPositions = config.crosswalkZPositions ?? [];
+      for (const cwZ of explicitCrosswalkPositions) {
+        // 自車方向（inbound: +Z 進行、x > 0）：横断歩道除外区間の手前 [cwZ - cwHalfSpan - approachSolidLength, cwZ - cwHalfSpan]
+        const inboundEnd = Math.min(maxValidZ, cwZ - cwHalfSpan);
+        const inboundStart = Math.max(minValidZ, inboundEnd - approachSolidLength);
+        if (inboundEnd - inboundStart >= JAPANESE_ROAD_LAW_SPEC.noLaneChange.minRenderLengthM) {
+          inboundNoLaneChangeZRanges.push([inboundStart, inboundEnd]);
+        }
+
+        // 対向方向（oncoming: -Z 進行、x < 0）：横断歩道除外区間の手前 [cwZ + cwHalfSpan, cwZ + cwHalfSpan + approachSolidLength]
+        const oncomingStart = Math.max(minValidZ, cwZ + cwHalfSpan);
+        const oncomingEnd = Math.min(maxValidZ, oncomingStart + approachSolidLength);
+        if (oncomingEnd - oncomingStart >= JAPANESE_ROAD_LAW_SPEC.noLaneChange.minRenderLengthM) {
+          oncomingNoLaneChangeZRanges.push([oncomingStart, oncomingEnd]);
+        }
       }
 
-      // 対向方向（oncoming: -Z 進行、x < 0）：横断歩道除外区間の手前 [cwZ + cwHalfSpan, cwZ + cwHalfSpan + approachSolidLength]
-      const oncomingStart = Math.max(minValidZ, cwZ + cwHalfSpan);
-      const oncomingEnd = Math.min(maxValidZ, oncomingStart + approachSolidLength);
-      const isValidOncomingSpan = oncomingEnd - oncomingStart >= 4.0;
-      if (isValidOncomingSpan) {
-        oncomingNoLaneChangeZRanges.push([oncomingStart, oncomingEnd]);
+      // 横断歩道が明示指定されない区間でも、両端の交差点直前アプローチへ 30m 縮退ルールの進路変更禁止区間を付与する
+      // （明示横断歩道がある場合は各横断歩道手前区間を正とし、重複レンジ生成を避ける）
+      const hasExplicitCrosswalks = explicitCrosswalkPositions.length > 0;
+      if (!hasExplicitCrosswalks) {
+        const endApproachStart = Math.max(minValidZ, maxValidZ - approachSolidLength);
+        if (maxValidZ - endApproachStart >= JAPANESE_ROAD_LAW_SPEC.noLaneChange.minRenderLengthM) {
+          inboundNoLaneChangeZRanges.push([endApproachStart, maxValidZ]);
+        }
+        const startApproachEnd = Math.min(maxValidZ, minValidZ + approachSolidLength);
+        if (startApproachEnd - minValidZ >= JAPANESE_ROAD_LAW_SPEC.noLaneChange.minRenderLengthM) {
+          oncomingNoLaneChangeZRanges.push([minValidZ, startApproachEnd]);
+        }
       }
     }
   }
@@ -455,28 +472,48 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
     isNoPassing = true,
     excludeZRanges: ReadonlyArray<readonly [number, number]> = [],
     lanesPerDirection = 1,
+    options?: { doubleWhite?: boolean },
   ): THREE.Group {
     const group = new THREE.Group();
     group.name = "CenterLineGroup";
     group.userData.markingType = "CenterLine";
-    const width = 0.2; // 20cm幅
+    const width = JAPANESE_ROAD_LAW_SPEC.centerLine.arterialWidthM; // 20cm幅
     const isMultiLaneRoad = lanesPerDirection >= 2;
 
     if (isMultiLaneRoad) {
-      // 片側2車線以上（4車線・6車線等）：道路交通法第17条第4項・警察庁交通規制基準に基づき「白実線」の中央線
+      // 片側2車線以上（4車線・6車線等）：道路交通法第17条第4項・標識令205に基づき白実線または白複線（double_white）
+      const useDoubleWhite = Boolean(options?.doubleWhite);
       group.userData.paintColor = "white";
-      group.userData.lineStyle = "solid_white";
+      group.userData.lineStyle = useDoubleWhite ? "double_white" : "solid_white";
       const spans = this.computeIncludedZSpans(length, excludeZRanges);
-      for (const [zStart, zEnd] of spans) {
-        const spanLen = zEnd - zStart;
-        const geo = new THREE.PlaneGeometry(width, spanLen);
-        geo.rotateX(-Math.PI / 2);
-        const mesh = new THREE.Mesh(geo, this.whitePaintMat);
-        mesh.name = "CenterLine_SolidWhite";
-        mesh.userData.markingType = "CenterLine";
-        mesh.userData.paintColor = "white";
-        mesh.position.set(0, 0.02, (zStart + zEnd) * 0.5);
-        group.add(mesh);
+      if (useDoubleWhite) {
+        const lw = JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteLineWidthM;
+        const offset = (JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteGapM + lw) * 0.5;
+        for (const [zStart, zEnd] of spans) {
+          const spanLen = zEnd - zStart;
+          for (const side of [-1, 1] as const) {
+            const geo = new THREE.PlaneGeometry(lw, spanLen);
+            geo.rotateX(-Math.PI / 2);
+            const mesh = new THREE.Mesh(geo, this.whitePaintMat);
+            mesh.name = `CenterLine_DoubleWhite_${side > 0 ? "R" : "L"}`;
+            mesh.userData.markingType = "CenterLine";
+            mesh.userData.paintColor = "white";
+            mesh.position.set(side * offset, 0.02, (zStart + zEnd) * 0.5);
+            group.add(mesh);
+          }
+        }
+      } else {
+        for (const [zStart, zEnd] of spans) {
+          const spanLen = zEnd - zStart;
+          const geo = new THREE.PlaneGeometry(width, spanLen);
+          geo.rotateX(-Math.PI / 2);
+          const mesh = new THREE.Mesh(geo, this.whitePaintMat);
+          mesh.name = "CenterLine_SolidWhite";
+          mesh.userData.markingType = "CenterLine";
+          mesh.userData.paintColor = "white";
+          mesh.position.set(0, 0.02, (zStart + zEnd) * 0.5);
+          group.add(mesh);
+        }
       }
       return group;
     }
@@ -662,15 +699,15 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
    * -Z 方向へ進行する対向車（x < 0 車線）は反対側手前（z = +3.8m, x < 0）で停止するため、
    * 対向車線側まで貫通する全幅停止線を廃止し、さらに中央線（|x| <= 0.10m）や路肩外側線（|x| = roadWidth * 0.5）と接触・交差しないようにする。
    */
-  public createCrosswalk(roadWidth: number, zPosition: number): THREE.Group {
+  public createCrosswalk(roadWidth: number, zPosition: number, lanesPerDirection = 2): THREE.Group {
     const group = new THREE.Group();
     group.name = "CrosswalkGroup";
     group.userData.markingType = "Crosswalk";
     group.position.set(0, 0.025, zPosition);
 
-    const stripeWidth = 0.45; // 45cm
-    const stripeGap = 0.45;
-    const stripeLength = 4.0; // 奥行き4m
+    const stripeWidth = JAPANESE_ROAD_LAW_SPEC.crosswalk.stripeWidthM; // 45cm
+    const stripeGap = JAPANESE_ROAD_LAW_SPEC.crosswalk.stripeGapM; // 45cm
+    const stripeLength = JAPANESE_ROAD_LAW_SPEC.crosswalk.segmentDepthM; // 奥行き4m
     const step = stripeWidth + stripeGap;
 
     // 外側線（|x| = roadWidth * 0.5）の内側 0.45m 以内に収まるよう対称配置
@@ -690,30 +727,35 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
       group.add(mesh);
     }
 
-    // 停止線（横断歩道の手前側、進行方向車線の半分幅のみに配置する幅45cmの白実線）
+    // 停止線（指示標示 203: 片側2車線以上 45cm / 1車線 30cm、横断歩道外縁から手前 1.5m、左側車線のみ）
     // 中央線（|x| <= 0.10m）から 0.25m、路肩外側線（|x| = roadWidth * 0.5）から 0.25m のクリアランスを確保
     const innerMargin = 0.25;
     const outerMargin = 0.25;
     const halfCarriageway = roadWidth * 0.5;
     const halfLaneSpan = Math.max(1.8, halfCarriageway - innerMargin - outerMargin);
     const stopLineCenterX = innerMargin + halfLaneSpan * 0.5;
+    const stopLineWidth = resolveStopLineWidth(lanesPerDirection);
+    const stopLineOffsetZ =
+      stripeLength * 0.5 +
+      JAPANESE_ROAD_LAW_SPEC.stopLine.distanceBeforeCrosswalkEdgeM +
+      stopLineWidth * 0.5;
 
     // 対向車線（-Z 進行, x < 0）の停止線：横断歩道の +Z 側手前
-    const stopLineNorthGeo = new THREE.PlaneGeometry(halfLaneSpan, 0.45);
+    const stopLineNorthGeo = new THREE.PlaneGeometry(halfLaneSpan, stopLineWidth);
     stopLineNorthGeo.rotateX(-Math.PI / 2);
     const stopLineNorth = new THREE.Mesh(stopLineNorthGeo, this.whitePaintMat);
     stopLineNorth.name = "StopLine_Oncoming";
     stopLineNorth.userData.markingType = "StopLine";
-    stopLineNorth.position.set(-stopLineCenterX, 0, 3.8);
+    stopLineNorth.position.set(-stopLineCenterX, 0, stopLineOffsetZ);
     group.add(stopLineNorth);
 
     // 自車車線（+Z 進行, x > 0）の停止線：横断歩道の -Z 側手前
-    const stopLineSouthGeo = new THREE.PlaneGeometry(halfLaneSpan, 0.45);
+    const stopLineSouthGeo = new THREE.PlaneGeometry(halfLaneSpan, stopLineWidth);
     stopLineSouthGeo.rotateX(-Math.PI / 2);
     const stopLineSouth = new THREE.Mesh(stopLineSouthGeo, this.whitePaintMat);
     stopLineSouth.name = "StopLine_Inbound";
     stopLineSouth.userData.markingType = "StopLine";
-    stopLineSouth.position.set(stopLineCenterX, 0, -3.8);
+    stopLineSouth.position.set(stopLineCenterX, 0, -stopLineOffsetZ);
     group.add(stopLineSouth);
 
     return group;
@@ -1029,7 +1071,7 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
     group.userData.markingType = "ZebraZone";
     group.position.set(0, 0.023, zPosition);
 
-    const frameWidth = 0.14;
+    const frameWidth = JAPANESE_ROAD_LAW_SPEC.zebraZone.borderWidthM; // 15cm
     const halfSpan = Math.max(0.22, width * 0.5 - frameWidth * 0.5);
     for (const sideSign of [-1, 1]) {
       const borderGeo = new THREE.PlaneGeometry(frameWidth, length);
@@ -1041,19 +1083,22 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
       group.add(borderMesh);
     }
 
-    const stripeStep = 1.6;
+    const stripeStep = JAPANESE_ROAD_LAW_SPEC.zebraZone.stripePitchM; // 1.5m
     const stripeCount = Math.max(2, Math.floor((length - 0.8) / stripeStep));
     const startZ = -((stripeCount - 1) * stripeStep) * 0.5;
     const stripeSpan = Math.max(0.32, width * 0.78);
     for (let i = 0; i < stripeCount; i++) {
       const z = startZ + i * stripeStep;
-      const stripeGeo = new THREE.PlaneGeometry(stripeSpan, 0.26);
+      const stripeGeo = new THREE.PlaneGeometry(
+        stripeSpan,
+        JAPANESE_ROAD_LAW_SPEC.zebraZone.stripeWidthM,
+      );
       stripeGeo.rotateX(-Math.PI / 2);
       const stripe = new THREE.Mesh(stripeGeo, this.whitePaintMat);
       stripe.name = "ZebraZone_Stripe";
       stripe.userData.markingType = "ZebraZone";
       stripe.position.set(0, 0, z);
-      stripe.rotation.y = Math.PI / 6;
+      stripe.rotation.y = JAPANESE_ROAD_LAW_SPEC.zebraZone.stripeAngleRad;
       group.add(stripe);
     }
 
@@ -1261,19 +1306,28 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
 
     const halfW = widthX * 0.5;
     const halfD = depthZ * 0.5;
-    const cwDepth = 3.0; // 横断歩道奥行き 3.0m
-    const stripeW = 0.45;
-    const stripeGap = 0.45;
+    const cwDepth = JAPANESE_ROAD_LAW_SPEC.crosswalk.intersectionDepthM; // 横断歩道奥行き 3.5m
+    const stripeW = JAPANESE_ROAD_LAW_SPEC.crosswalk.stripeWidthM; // 45cm
+    const stripeGap = JAPANESE_ROAD_LAW_SPEC.crosswalk.stripeGapM; // 45cm
     const step = stripeW + stripeGap;
+    const nsStopWidth = resolveStopLineWidth(lanesX);
+    const ewStopWidth = resolveStopLineWidth(lanesZ);
+    const stopGapFromCrosswalk = JAPANESE_ROAD_LAW_SPEC.stopLine.distanceBeforeCrosswalkEdgeM; // 1.5m
 
     const laneWidthX = lanesX >= 2 ? 3.5 : 3.25;
     const laneWidthZ = lanesZ >= 2 ? 3.5 : 3.25;
     const carriagewayWidthX = lanesX * 2 * laneWidthX;
     const carriagewayWidthZ = lanesZ * 2 * laneWidthZ;
 
-    // 横断歩道中心の交差点端からの配置位置（外側に左側通行の停止線 + クリアランスが収まるよう端から余裕を確保）
-    const zEdgeOffset = Math.max(3.2, halfD - cwDepth * 0.5 - 1.35);
-    const xEdgeOffset = Math.max(3.2, halfW - cwDepth * 0.5 - 1.35);
+    // 横断歩道中心の交差点端からの配置位置（外側に法定 1.5m 離隔＋停止線全幅がパッド内に収まるよう配置）
+    const zEdgeOffset = Math.max(
+      3.2,
+      halfD - cwDepth * 0.5 - stopGapFromCrosswalk - nsStopWidth - 0.15,
+    );
+    const xEdgeOffset = Math.max(
+      3.2,
+      halfW - cwDepth * 0.5 - stopGapFromCrosswalk - ewStopWidth - 0.15,
+    );
 
     // 東西横断歩道の内側縁（|x| = xEdgeOffset - cwDepth * 0.5）および南北車道幅の両方から 0.65m 以上のクリアランスを確保
     const maxSafeNsHalfSpan = Math.min(
@@ -1316,12 +1370,13 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
           group.add(mesh);
         }
 
-        // 左側通行の交差点停止線（指示標示 203：幅 0.35m）
+        // 左側通行の交差点停止線（指示標示 203：2車線以上 45cm / 1車線 30cm、横断歩道外縁から手前 1.5m）
         // 南側横断歩道（zSign < 0）には +Z 進行（x > 0）、北側横断歩道（zSign > 0）には -Z 進行（x < 0）の進入車線手前に配置
-        const stopLineZ = zSign * (zEdgeOffset + cwDepth * 0.5 + 0.65);
-        const isStopWithinPadZ = Math.abs(stopLineZ) + 0.22 <= halfD;
+        const stopLineZ =
+          zSign * (zEdgeOffset + cwDepth * 0.5 + stopGapFromCrosswalk + nsStopWidth * 0.5);
+        const isStopWithinPadZ = Math.abs(stopLineZ) + nsStopWidth * 0.5 <= halfD + 0.05;
         if (isStopWithinPadZ) {
-          const stopGeo = new THREE.PlaneGeometry(nsHalfStopSpan, 0.35);
+          const stopGeo = new THREE.PlaneGeometry(nsHalfStopSpan, nsStopWidth);
           stopGeo.rotateX(-Math.PI / 2);
           const stopMesh = new THREE.Mesh(stopGeo, this.whitePaintMat);
           stopMesh.name = `IntersectionStopLine_NS_${zSign > 0 ? "NorthOncoming" : "SouthInbound"}`;
@@ -1362,10 +1417,11 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
         }
 
         // 左側通行の東西進入停止線：西側横断歩道（xSign < 0, +X 進行）は左側（z < 0）、東側横断歩道（xSign > 0, -X 進行）は左側（z > 0）
-        const stopLineX = xSign * (xEdgeOffset + cwDepth * 0.5 + 0.65);
-        const isStopWithinPadX = Math.abs(stopLineX) + 0.22 <= halfW;
+        const stopLineX =
+          xSign * (xEdgeOffset + cwDepth * 0.5 + stopGapFromCrosswalk + ewStopWidth * 0.5);
+        const isStopWithinPadX = Math.abs(stopLineX) + ewStopWidth * 0.5 <= halfW + 0.05;
         if (isStopWithinPadX) {
-          const stopGeo = new THREE.PlaneGeometry(0.35, ewHalfStopSpan);
+          const stopGeo = new THREE.PlaneGeometry(ewStopWidth, ewHalfStopSpan);
           stopGeo.rotateX(-Math.PI / 2);
           const stopMesh = new THREE.Mesh(stopGeo, this.whitePaintMat);
           stopMesh.name = `IntersectionStopLine_EW_${xSign > 0 ? "EastWestbound" : "WestEastbound"}`;

@@ -1,3 +1,4 @@
+export * from "./japaneseRoadLawSpec";
 export * from "./laneSchema";
 export * from "./laneProfile";
 export * from "./roadLaneCatalog";

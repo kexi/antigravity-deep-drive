@@ -34,6 +34,7 @@ export type BoundaryLineStyle = z.infer<typeof BoundaryLineStyleSchema>;
 export const CenterFeatureTypeSchema = z.enum([
   "none",
   "white_solid",
+  "double_white",
   "white_dashed",
   "yellow_solid",
   "double_yellow",
