@@ -1,0 +1,126 @@
+#!/bin/bash
+set -euo pipefail
+
+KEYCHAIN_SERVICE="antigravity-deep-drive-google-maps-api-key"
+KEYCHAIN_ACCOUNT="${USER}"
+
+save_api_key_to_keychain() {
+    local op_item="${1:-${GOOGLE_MAPS_OP_ITEM:-}}"
+    local op_vault="${2:-${GOOGLE_MAPS_OP_VAULT:-}}"
+    local op_account="${3:-${GOOGLE_MAPS_OP_ACCOUNT:-}}"
+    local api_key=""
+
+    if [[ -n "$op_item" ]]; then
+        local -a op_args=("item" "get" "$op_item" "--reveal" "--format" "json")
+        if [[ -n "$op_vault" ]]; then
+            op_args+=("--vault" "$op_vault")
+        fi
+        if [[ -n "$op_account" ]]; then
+            op_args+=("--account" "$op_account")
+        fi
+
+        echo "1Password から Google Maps API キーを取得し、macOS Keychain へ保存します..." >&2
+        api_key="$(
+            op "${op_args[@]}" \
+                | jq -r '
+                    .fields[]
+                    | select((.value // "") != "")
+                    | select(.type == "CONCEALED" or (.label | test("key|token|credential|secret|password"; "i")))
+                    | .value
+                ' \
+                | head -n 1
+        )"
+    else
+        read -r -s -p "Google Maps API Key: " api_key
+        echo "" >&2
+    fi
+
+    if [[ -z "$api_key" ]]; then
+        echo "エラー: API キーを取得できませんでした。" >&2
+        exit 1
+    fi
+
+    security add-generic-password \
+        -U \
+        -s "$KEYCHAIN_SERVICE" \
+        -a "$KEYCHAIN_ACCOUNT" \
+        -w "$api_key"
+
+    echo "macOS Keychain (${KEYCHAIN_SERVICE}) への保存が完了しました。" >&2
+}
+
+load_api_key_from_keychain() {
+    local api_key
+    if ! api_key="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null)" || [[ -z "$api_key" ]]; then
+        echo "エラー: Keychain (${KEYCHAIN_SERVICE}) に API キーが保存されていません。" >&2
+        echo "先に \`just save-maps-key <item> <vault> <account>\` を実行してください。" >&2
+        exit 1
+    fi
+    printf '%s' "$api_key"
+}
+
+fetch_streetview_point() {
+    local out_dir="$1"
+    local name="$2"
+    local lat="$3"
+    local lon="$4"
+    local heading="$5"
+    local api_key="$6"
+    local out_path="${out_dir}/${name}.jpg"
+    local meta_path="${out_dir}/${name}.meta.json"
+
+    curl -fsS \
+        --get \
+        --data-urlencode "location=${lat},${lon}" \
+        --data-urlencode "source=outdoor" \
+        --data-urlencode "key=${api_key}" \
+        "https://maps.googleapis.com/maps/api/streetview/metadata" \
+        -o "$meta_path"
+
+    curl -fsS \
+        --get \
+        --data-urlencode "size=1280x720" \
+        --data-urlencode "location=${lat},${lon}" \
+        --data-urlencode "heading=${heading}" \
+        --data-urlencode "pitch=0" \
+        --data-urlencode "fov=75" \
+        --data-urlencode "source=outdoor" \
+        --data-urlencode "key=${api_key}" \
+        "https://maps.googleapis.com/maps/api/streetview" \
+        -o "$out_path"
+
+    echo "保存完了: ${out_path}"
+}
+
+main() {
+    local command="${1:-fetch}"
+    shift || true
+
+    if [[ "$command" == "save-key" ]]; then
+        save_api_key_to_keychain "${1:-}" "${2:-}" "${3:-}"
+        return 0
+    fi
+
+    local out_dir="${1:-.cache/streetview}"
+    mkdir -p "$out_dir"
+
+    local api_key
+    api_key="$(load_api_key_from_keychain)"
+
+    # 1. 東京駅丸の内・行幸通り（西向き・皇居方向）
+    fetch_streetview_point "$out_dir" "01_marunouchi_gyoko" "35.68158" "139.76525" "285" "$api_key"
+    # 2. 内堀通り（皇居前・北向き）
+    fetch_streetview_point "$out_dir" "02_uchibori_dori" "35.68010" "139.75950" "15" "$api_key"
+    # 3. 渋谷スクランブル交差点（ハチ公前→109方向）
+    fetch_streetview_point "$out_dir" "03_shibuya_scramble" "35.65948" "139.70055" "285" "$api_key"
+    # 4. 渋谷ストリーム前（明治通り・北北西向き）
+    fetch_streetview_point "$out_dir" "04_shibuya_stream" "35.65722" "139.70319" "340" "$api_key"
+    # 5. 道玄坂（109前→道玄坂上）
+    fetch_streetview_point "$out_dir" "05_dogenzaka" "35.65938" "139.69870" "255" "$api_key"
+    # 6. 宮益坂下（渋谷駅東口→宮益坂上）
+    fetch_streetview_point "$out_dir" "06_miyamasuzaka" "35.66010" "139.70240" "65" "$api_key"
+
+    echo "全 6 地点の Street View 画像取得が完了しました: ${out_dir}"
+}
+
+main "$@"

@@ -96,6 +96,7 @@ export interface JapaneseRoadSegmentConfig {
   hasManholes?: boolean; // マンホールの有無
   hasGuardrails?: boolean; // ガードレールの有無
   hasStreetLights?: boolean; // 街灯の有無
+  hasNoParkingCurbPaint?: boolean; // 縁石上面に駐車禁止の黄色破線ペイント（規制標示 109-2 相当）を描画するか（都心商業幹線向け）
   hasTrafficLights?: boolean; // 信号機の有無
   speedLimitSign?: number; // 速度制限標識値
   startTrimMeters?: number; // 曲線道路の始端白線トリム長（交差点パッド手前での白線停止長、m）

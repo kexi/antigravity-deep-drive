@@ -1973,6 +1973,14 @@ export class TokyoStationMap {
       const isShibuyaCorridor = curvedCorridor.points.some((p) => p.x < -395);
       const isDogenzaka = curvedCorridor.id === "nav-road-shibuya-dogenzaka";
       const isArterialCategory = curvedCorridor.category !== "local_street";
+      // 実写（Street View 道玄坂）で確認された縁石の駐車禁止黄色破線ペイントを都心商業幹線へ適用
+      const isNoParkingCurbPaintCorridor =
+        isShibuyaCorridor &&
+        (isDogenzaka ||
+          curvedCorridor.id === "nav-road-shibuya-miyamasuzaka" ||
+          curvedCorridor.id === "nav-road-shibuya-roppongi-dori" ||
+          curvedCorridor.id === "nav-road-route246" ||
+          curvedCorridor.id.includes("meiji-dori"));
 
       let medianExclusionZones: Array<{ x: number; z: number; radius: number }> | undefined;
       let startTrimMeters: number | undefined;
@@ -2174,6 +2182,8 @@ export class TokyoStationMap {
             isArterialCategory &&
             !spec.isScrambleLink &&
             !spec.isCenterGai &&
+            // 実写の道玄坂には白い連続ガードパイプが無い（縁石＋植栽枡＋街路灯のみ）ため除外
+            !isDogenzaka &&
             curvedCorridor.id !== "nav-road-shibuya-tamagawa-west",
           hasManholes: !spec.isScrambleLink && !spec.isCenterGai,
           hasTrafficLights: false,
@@ -2185,6 +2195,7 @@ export class TokyoStationMap {
             curvedCorridor.category === "national_highway"
               ? 50
               : 40,
+          hasNoParkingCurbPaint: isNoParkingCurbPaintCorridor,
           points: curvedCorridor.points,
         },
         curvedCorridor.points,

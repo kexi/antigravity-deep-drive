@@ -93,6 +93,14 @@ clean-cache:
 fetch-open-data:
     pnpm --filter web run fetch-open-data
 
+# 1Passwordまたは標準入力からGoogle Maps APIキーをmacOS Keychainへ保存する
+save-maps-key op_item="" op_vault="" op_account="":
+    bash scripts/fetch-streetview-refs.sh save-key "{{ op_item }}" "{{ op_vault }}" "{{ op_account }}"
+
+# macOS KeychainのGoogle Maps APIキーを使って主要6地点の実写Street View画像を取得する
+fetch-streetview out_dir=".cache/streetview":
+    bash scripts/fetch-streetview-refs.sh fetch "{{ out_dir }}"
+
 # GitHub Pagesデプロイワークフローを起動する
 deploy-pages:
     gh workflow run deploy.yml

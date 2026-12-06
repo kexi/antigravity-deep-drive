@@ -188,7 +188,8 @@ export class SidewalkMaterialLibrary {
 
     const baseColorByStyle: Record<SidewalkPavingStyle, number> = {
       granite_slab: 0xaaa8a2,
-      interlocking_brick: 0xa6a39c,
+      // 実写（渋谷・道玄坂 Street View）の灰茶レンガ調インターロッキングに合わせ、冷灰色 0xa6a39c から暖灰褐色へ変更
+      interlocking_brick: 0x8c7f75,
       concrete_tile: 0xa0a09c,
     };
 

@@ -438,6 +438,97 @@ export class SidewalkSystem {
     };
   }
 
+  private noParkingCurbPaintMaterial: THREE.MeshStandardMaterial | null = null;
+
+  /**
+   * 縁石上面の駐車禁止ペイント用の共有黄色マテリアル（全曲線道路で 1 インスタンスを共有する）。
+   * Why polygonOffset: 縁石上面と同一高さ近傍に貼るため Z-fighting を避ける。
+   */
+  private getNoParkingCurbPaintMaterial(): THREE.MeshStandardMaterial {
+    if (!this.noParkingCurbPaintMaterial) {
+      this.noParkingCurbPaintMaterial = new THREE.MeshStandardMaterial({
+        name: "CurbNoParkingYellowPaint",
+        color: 0xe8b414,
+        roughness: 0.7,
+        metalness: 0.0,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+    }
+    return this.noParkingCurbPaintMaterial;
+  }
+
+  /**
+   * 縁石上面の黄色破線（駐車禁止: 黄 1.0m / 空白 1.0m、幅 約 0.12m）を 1 本の BufferGeometry へバッチ生成する。
+   * How: 縁石内縁（curbInner）から面取り幅 0.04m 内側へ寄せたストリップを、横断歩道切下げ区間を除いて 2.0m ピッチで並べる。
+   * Why not 縁石ミッドの別メッシュ化: 1 インターバルあたり 1 ドローコールに抑えるため単一ジオメトリへ結合する。
+   */
+  private buildNoParkingCurbPaintGeometry(params: {
+    start: number;
+    end: number;
+    sideSign: -1 | 1;
+    curbInner: number;
+    curbWidth: number;
+    curbHeight: number;
+    baseY: number;
+    evalY: (x: number, z: number, offsetY: number) => number;
+    getInterpolatedFrame: CurvedSidewalkBuildParams["getInterpolatedFrame"];
+    rampZones: ReadonlyArray<CrosswalkRampZone>;
+  }): THREE.BufferGeometry | null {
+    const { start, end, sideSign, curbInner, curbWidth, curbHeight, baseY, evalY } = params;
+    const hasCurbTop = curbWidth >= 0.14;
+    if (!hasCurbTop) {
+      return null;
+    }
+    const bevel = 0.04;
+    const paintWidth = Math.min(0.12, curbWidth - bevel * 2);
+    const latInner = sideSign * (curbInner + bevel);
+    const latOuter = sideSign * (curbInner + bevel + paintWidth);
+    const dashLen = 1.0;
+    const pitch = 2.0;
+    const paintLift = 0.004;
+
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const pushVertex = (arc: number, lat: number): void => {
+      const f = params.getInterpolatedFrame(arc);
+      const x = f.pos.x + f.normal.x * lat;
+      const z = f.pos.z + f.normal.z * lat;
+      positions.push(x, evalY(x, z, baseY + curbHeight) + paintLift, z);
+    };
+
+    for (let s = start + 1.0; s + dashLen <= end - 1.0; s += pitch) {
+      const isInRamp = params.rampZones.some((rz) => {
+        const reach = (rz.halfWidth ?? 2.2) + (rz.transitionLength ?? 1.2);
+        return s + dashLen > rz.center - reach && s < rz.center + reach;
+      });
+      if (isInRamp) {
+        continue;
+      }
+      const base = positions.length / 3;
+      pushVertex(s, latInner);
+      pushVertex(s, latOuter);
+      pushVertex(s + dashLen, latOuter);
+      pushVertex(s + dashLen, latInner);
+      // 左側 (+1) / 右側 (-1) で巻き方向を反転し、常に上向き法線で描画する
+      if (sideSign > 0) {
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      } else {
+        indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+      }
+    }
+
+    if (positions.length === 0) {
+      return null;
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geom.setIndex(indices);
+    geom.computeVertexNormals();
+    return geom;
+  }
+
   /**
    * 曲線道路セグメントの片側独立クリッピング・地形追従歩道・切下げ縁石・L型側溝・
    * 斜面密着点字ブロック・バッチ雨水集水桝・横断歩道開口バッチ防護柵を一括構築する。
@@ -571,6 +662,31 @@ export class SidewalkSystem {
           curbMesh.castShadow = true;
           curbMesh.receiveShadow = true;
           group.add(curbMesh);
+
+          // 2b. 縁石上面の駐車禁止黄色破線ペイント（実写: 道玄坂・宮益坂等の都心商業幹線）
+          if (config.hasNoParkingCurbPaint) {
+            const paintGeom = this.buildNoParkingCurbPaintGeometry({
+              start: iv.start,
+              end: iv.end,
+              sideSign: sc.sideSign,
+              curbInner: sideSpec.curbInner,
+              curbWidth: sideSpec.curbWidth,
+              curbHeight: cross.curbHeight,
+              baseY,
+              evalY,
+              getInterpolatedFrame,
+              rampZones,
+            });
+            if (paintGeom) {
+              const paintMesh = new THREE.Mesh(paintGeom, this.getNoParkingCurbPaintMaterial());
+              paintMesh.name = `CurvedCurbNoParkingPaint_${sideTag}_${ivIdx}`;
+              paintMesh.userData.markingType = "CurbNoParking";
+              paintMesh.userData.paintColor = "yellow";
+              paintMesh.userData.lodDetailTier = "high";
+              paintMesh.receiveShadow = true;
+              group.add(paintMesh);
+            }
+          }
 
           // 3. 1.5%排水勾配＆切下げスロープ歩道スラブ
           const walkGeom = buildProfiledSidewalkRibbonGeometry(
