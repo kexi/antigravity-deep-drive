@@ -166,7 +166,8 @@ export const GREATER_TOKYO_ARTERIAL_ROADS: ReadonlyArray<GreaterTokyoRoadSegment
     hasYellowCenterLine: false,
     isBridge: true,
     points: [
-      { x: 650, z: 250 },
+      // Why x = 671: 昭和通り・永代通り交差点 (650, 250, width=42) の東端外縁から開始し、交差点内部への歩道貫通を防ぐ
+      { x: 671, z: 250 },
       { x: 1400, z: 250 },
       { x: 2100, z: 250 },
       { x: 2850, z: 250 },
@@ -249,7 +250,8 @@ export const GREATER_TOKYO_ARTERIAL_ROADS: ReadonlyArray<GreaterTokyoRoadSegment
     lanesPerDirection: 2,
     hasYellowCenterLine: false,
     points: [
-      { x: -380, z: -350 },
+      // Why z = -366: 六本木交差点 (-380, -350, depth=32) の -Z 外縁から開始し、交差点内部への歩道貫通を防ぐ
+      { x: -380, z: -366 },
       { x: -380, z: -1100 },
       { x: -380, z: -1850 },
       { x: -380, z: -2650 },
@@ -280,7 +282,8 @@ export const GREATER_TOKYO_ARTERIAL_ROADS: ReadonlyArray<GreaterTokyoRoadSegment
     lanesPerDirection: 3,
     hasYellowCenterLine: false,
     points: [
-      { x: 650, z: -750 },
+      // Why z = -766: 汐留交差点 (650, -750, depth=32) の -Z 外縁から開始し、交差点内部への歩道貫通を防ぐ
+      { x: 650, z: -766 },
       { x: 650, z: -1300 },
       { x: 650, z: -1850 },
       { x: 650, z: -2650 },

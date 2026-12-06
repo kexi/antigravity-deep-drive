@@ -1259,4 +1259,93 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
     cityMap.evictWorldChunk("shinjuku-west-tocho");
     expect(cityMap.colliders.length).toBe(beforeCols);
   });
+
+  it("大東京拡張幹線道路の端点がコア交差点パッド内部へ侵入せず、六本木(-380,-350)・永代×昭和(650,250)・汐留(650,-750)の接続辺に車道閉鎖歩道が生成されないことを保証する", () => {
+    const cityMap = sharedActiveCityMap;
+    cityMap.group.updateMatrixWorld(true);
+
+    const targetCoreIntersections = [
+      {
+        name: "Intersection_-380_-350",
+        label: "六本木交差点(-Z辺)",
+        ix: -380,
+        iz: -350,
+        halfW: 16,
+        halfD: 16,
+        openProbe: { x: -380, z: -368 },
+      },
+      {
+        name: "Intersection_650_250",
+        label: "永代×昭和交差点(+X辺)",
+        ix: 650,
+        iz: 250,
+        halfW: 21,
+        halfD: 16,
+        openProbe: { x: 673, z: 250 },
+      },
+      {
+        name: "Intersection_650_-750",
+        label: "汐留交差点(-Z辺)",
+        ix: 650,
+        iz: -750,
+        halfW: 16,
+        halfD: 16,
+        openProbe: { x: 650, z: -768 },
+      },
+    ] as const;
+
+    // 1. GREATER_TOKYO_ARTERIAL_ROADS の全端点が対象コア交差点パッド内部へ厳密侵入していないこと
+    for (const road of GREATER_TOKYO_ARTERIAL_ROADS) {
+      const endpoints = [road.points[0], road.points[road.points.length - 1]];
+      for (const ep of endpoints) {
+        for (const inter of targetCoreIntersections) {
+          const isStrictlyInsidePad =
+            Math.abs(ep.x - inter.ix) < inter.halfW - 0.1 &&
+            Math.abs(ep.z - inter.iz) < inter.halfD - 0.1;
+          expect(
+            isStrictlyInsidePad,
+            `${road.id} endpoint (${ep.x}, ${ep.z}) must not penetrate ${inter.name}`,
+          ).toBe(false);
+        }
+      }
+    }
+
+    // 2. 各交差点の該当接続辺が開口アームとなっており、車道中央を塞ぐ閉鎖辺歩道/縁石メッシュが存在しないこと
+    const box = new THREE.Box3();
+    for (const inter of targetCoreIntersections) {
+      const interGroup = cityMap.group.getObjectByName(inter.name);
+      expect(interGroup, `${inter.name} exists`).toBeDefined();
+
+      const blockingMeshes: string[] = [];
+      interGroup!.traverse((node) => {
+        const isMesh = (node as THREE.Mesh).isMesh === true;
+        if (!isMesh || !node.visible) {
+          return;
+        }
+        const lowerName = node.name.toLowerCase();
+        const isSidewalkOrCurb =
+          lowerName.includes("sidewalk") ||
+          lowerName.includes("curb") ||
+          lowerName.includes("tactile") ||
+          lowerName.includes("closededge");
+        if (!isSidewalkOrCurb) {
+          return;
+        }
+        box.setFromObject(node);
+        const blocksOpenLane =
+          inter.openProbe.x >= box.min.x &&
+          inter.openProbe.x <= box.max.x &&
+          inter.openProbe.z >= box.min.z &&
+          inter.openProbe.z <= box.max.z;
+        if (blocksOpenLane) {
+          blockingMeshes.push(node.name);
+        }
+      });
+
+      expect(
+        blockingMeshes,
+        `${inter.label} (${inter.name}) open arm at (${inter.openProbe.x}, ${inter.openProbe.z}) must not be blocked by sidewalk/curb`,
+      ).toEqual([]);
+    }
+  });
 });

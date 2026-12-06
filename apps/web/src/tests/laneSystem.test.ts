@@ -345,4 +345,90 @@ describe("Unified Lane System（統一車線プロファイル・交差点トポ
     const whiteMatB = polyB.group.getObjectByName("CurvedMarking_Shoulder_L_0") as THREE.Mesh;
     expect(whiteMatA.material).toBe(whiteMatB.material);
   }, 45_000);
+
+  it("斜交する曲線道路の車線標示・外側線が junctionPolygons 内部へ侵入せず、交差点外縁 9.0m 以内に二重 CurvedCrosswalk が生成されないことを保証する", async () => {
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const builder = new JapaneseRoadBuilder();
+
+    // 中心 (0, 0) の 24m × 24m 交差点ポリゴン（内堀通り×中央通り交差点と同サイズ）
+    const junctionHalf = 12;
+    const junctionPoly = buildRectanglePolygon(0, 0, junctionHalf * 2, junctionHalf * 2);
+
+    // 交差点を斜め（約35°）に横断する2車線曲線道路
+    const diagonalRoad = builder.buildPolylineSegment(
+      {
+        name: "DiagonalJunctionRegressionRoad",
+        lanesPerDirection: 2,
+        laneWidth: 3.4,
+        shoulderWidth: 1.0,
+        sidewalkWidth: 0,
+        curbHeight: 0.15,
+        length: 140,
+        hasWhiteDashedLines: true,
+        hasCrosswalks: true,
+        junctionPolygons: [junctionPoly],
+      },
+      [
+        { x: -60, z: -42 },
+        { x: -30, z: -21 },
+        { x: 0, z: 0 },
+        { x: 30, z: 21 },
+        { x: 60, z: 42 },
+      ],
+      world,
+      RAPIER,
+    );
+    diagonalRoad.group.updateMatrixWorld(true);
+
+    const vTmp = new THREE.Vector3();
+    let checkedMarkingVertices = 0;
+    const intrudingMarkings: string[] = [];
+    const nearJunctionCrosswalks: string[] = [];
+
+    diagonalRoad.group.traverse((node) => {
+      const isMesh = (node as THREE.Mesh).isMesh === true;
+      if (!isMesh) {
+        return;
+      }
+      const mesh = node as THREE.Mesh;
+      const posAttr = mesh.geometry.getAttribute("position");
+      if (!posAttr) {
+        return;
+      }
+
+      const isLaneMarking =
+        mesh.name.startsWith("CurvedMarking_") || mesh.name.startsWith("CurvedCentralMedian_");
+      const isCrosswalk = mesh.name.startsWith("CurvedCrosswalk_");
+
+      for (let i = 0; i < posAttr.count; i += 1) {
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+        if (isLaneMarking) {
+          checkedMarkingVertices += 1;
+          // 交差点パッド内部（マージン0.5m内側）への侵入がないこと
+          const isInsideJunction =
+            Math.abs(vTmp.x) < junctionHalf - 0.5 && Math.abs(vTmp.z) < junctionHalf - 0.5;
+          if (isInsideJunction) {
+            intrudingMarkings.push(`${mesh.name}@(${vTmp.x.toFixed(1)},${vTmp.z.toFixed(1)})`);
+            break;
+          }
+        } else if (isCrosswalk) {
+          // 交差点外縁から 9.0m 以内に二重 CurvedCrosswalk が生成されないこと（境界 8.0m 内側で検証）
+          const isWithinExclusionMargin =
+            Math.abs(vTmp.x) < junctionHalf + 8.0 && Math.abs(vTmp.z) < junctionHalf + 8.0;
+          if (isWithinExclusionMargin) {
+            nearJunctionCrosswalks.push(`${mesh.name}@(${vTmp.x.toFixed(1)},${vTmp.z.toFixed(1)})`);
+            break;
+          }
+        }
+      }
+    });
+
+    // 交差点外には正常に車線標示が生成されていること
+    expect(checkedMarkingVertices).toBeGreaterThan(20);
+    // 斜交交差点内部への車線・外側線侵入がゼロであること
+    expect(intrudingMarkings).toEqual([]);
+    // 交差点外縁 9.0m 以内の二重横断歩道がゼロであること
+    expect(nearJunctionCrosswalks).toEqual([]);
+  });
 });

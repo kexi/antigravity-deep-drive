@@ -1755,6 +1755,37 @@ export class JapaneseRoadBuilder {
       config.markingExclusionZones ?? config.medianExclusionZones ?? [];
     const junctionPolygons = config.junctionPolygons ?? [];
     const crossingCorridors = config.crossingCorridors ?? [];
+    const isPointNearPolygonEdgeOrInside = (
+      px: number,
+      pz: number,
+      poly: ReadonlyArray<{ x: number; z: number }>,
+      margin: number,
+    ): boolean => {
+      if (isPointInPolygon2D(px, pz, poly)) {
+        return true;
+      }
+      if (margin <= 0 || poly.length < 2) {
+        return false;
+      }
+      const marginSq = margin * margin;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const lenSq = dx * dx + dz * dz;
+        const t =
+          lenSq > 1e-8 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (pz - a.z) * dz) / lenSq)) : 0;
+        const projX = a.x + dx * t;
+        const projZ = a.z + dz * t;
+        const dSq = (px - projX) * (px - projX) + (pz - projZ) * (pz - projZ);
+        if (dSq <= marginSq) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     const isPointInExclusion = (
       px: number,
       pz: number,
@@ -1762,7 +1793,7 @@ export class JapaneseRoadBuilder {
       padding = 0,
     ): boolean =>
       zones.some((ex) => Math.hypot(px - ex.x, pz - ex.z) < ex.radius + padding) ||
-      junctionPolygons.some((poly) => isPointInPolygon2D(px, pz, poly));
+      junctionPolygons.some((poly) => isPointNearPolygonEdgeOrInside(px, pz, poly, padding));
 
     const computeActiveArcIntervals = (
       trimStart: number,
@@ -1770,18 +1801,23 @@ export class JapaneseRoadBuilder {
       minSpanLength: number,
       zones: ReadonlyArray<ExclusionZoneSpec>,
       includeCorridorClip = false,
-    ): Array<{ start: number; end: number }> =>
-      computeClippedMarkingIntervals({
+    ): Array<{ start: number; end: number }> => {
+      // Why 3点プローブ ([-halfDriveable * 0.85, 0, +halfDriveable * 0.85]) を使うか:
+      // 中心線 (0) だけで交差点ポリゴン判定すると、斜交進入する曲線道路の左右外側線・車線境界線・中央分離帯が
+      // 交差点パッドの角に数メートル突き刺さり、交差点標示と衝突・乱立するため。
+      const edgeProbe = Math.max(1.0, halfDriveable * 0.85);
+      return computeClippedMarkingIntervals({
         frames,
         startArc: trimStart,
         endArc: totalSplineLength - trimEnd,
         minSpanLength,
-        lateralProbeOffsets: [0],
+        lateralProbeOffsets: [-edgeProbe, 0, edgeProbe],
         junctionPolygons,
         crossingCorridors: includeCorridorClip ? crossingCorridors : [],
         exclusionZones: zones,
         junctionPaddingM: 0.35,
       });
+    };
 
     const subtractArcRanges = (
       baseIntervals: ReadonlyArray<{ start: number; end: number }>,
@@ -1895,8 +1931,16 @@ export class JapaneseRoadBuilder {
 
         const fCross = getInterpolatedFrame(app.sCross);
         const fStop = getInterpolatedFrame(app.sStop);
+        // Why junctionPolygons 境界から 9.0m 以内の CurvedCrosswalk を抑止するか:
+        // pendingIntersections 側（buildIntersection）が既に交差点外縁に横断歩道を描画しており、
+        // 曲線道路側も iv.start+3.5 / iv.end-3.5 に横断歩道を描くと、斜交交差点の直近に
+        // 軸平行と斜めの二重横断歩道（ハの字衝突）が発生するため。
+        const isAdjacentToJunctionCrosswalk = junctionPolygons.some((poly) =>
+          isPointNearPolygonEdgeOrInside(fCross.pos.x, fCross.pos.z, poly, 9.0),
+        );
         const hasCrosswalk =
           shouldAddCrosswalks &&
+          !isAdjacentToJunctionCrosswalk &&
           !isPointInExclusion(fCross.pos.x, fCross.pos.z, markingExclusions, 2.0);
         const hasStopLine =
           shouldAddStopLines &&

@@ -66,6 +66,7 @@ import {
 } from "./openWorldStreaming";
 import {
   buildGreaterTokyoExpansion,
+  GREATER_TOKYO_ARTERIAL_ROADS,
   OUTER_GREATER_TOKYO_CHUNK_IDS,
   type GreaterTokyoExpansionBundle,
 } from "./greaterTokyoExpansion";
@@ -2085,7 +2086,10 @@ export class TokyoStationMap {
         endTrimMeters = 14.0;
         medianExclusionZones = [{ x: -672.0, z: 413.0, radius: 14 }];
       } else if (curvedCorridor.id === "nav-road-uchibori-dori") {
-        medianExclusionZones = [{ x: 156, z: 379, radius: 14 }];
+        medianExclusionZones = [
+          { x: 156, z: 379, radius: 14 },
+          { x: 0, z: 390, radius: 15 },
+        ];
       }
 
       const isTamagawaWest = curvedCorridor.id === "nav-road-shibuya-tamagawa-west";
@@ -2310,6 +2314,47 @@ export class TokyoStationMap {
       const isKokyoUchiboriApproach = spec.ix === 0 && spec.iz === 365;
       if (isKokyoUchiboriApproach && !arms.north) {
         arms.north = { carriagewayWidth: 17.0, sidewalkLeft: 4.0, sidewalkRight: 4.0 };
+      }
+
+      // 5. 大東京拡張幹線道路（GREATER_TOKYO_ARTERIAL_ROADS）の端点接続を自動補完
+      // Why: 外苑東通り北進 (-380, -366)・永代通り東 (671, 250)・第一京浜 (650, -766) 等が接続する辺を
+      //      閉鎖辺と誤判定して「車道を直角に塞ぐ L字/T字外周歩道」を生成してしまう不具合を防ぐため。
+      for (const gtRoad of GREATER_TOKYO_ARTERIAL_ROADS) {
+        if (gtRoad.points.length < 2) {
+          continue;
+        }
+        const gtArmSpec = {
+          carriagewayWidth: gtRoad.widthMeters,
+          sidewalkLeft: gtRoad.sidewalkWidthMeters,
+          sidewalkRight: gtRoad.sidewalkWidthMeters,
+        };
+        const endpoints = [
+          { p: gtRoad.points[0], next: gtRoad.points[1] },
+          {
+            p: gtRoad.points[gtRoad.points.length - 1],
+            next: gtRoad.points[gtRoad.points.length - 2],
+          },
+        ];
+        for (const ep of endpoints) {
+          const dx = ep.next.x - ep.p.x;
+          const dz = ep.next.z - ep.p.z;
+          const isVertical = Math.abs(dz) >= Math.abs(dx);
+          if (isVertical && Math.abs(ep.p.x - spec.ix) <= halfW * 0.65) {
+            if (!arms.north && dz > 0 && Math.abs(ep.p.z - (spec.iz + halfD)) <= 4.0) {
+              arms.north = gtArmSpec;
+            }
+            if (!arms.south && dz < 0 && Math.abs(ep.p.z - (spec.iz - halfD)) <= 4.0) {
+              arms.south = gtArmSpec;
+            }
+          } else if (!isVertical && Math.abs(ep.p.z - spec.iz) <= halfD * 0.65) {
+            if (!arms.east && dx > 0 && Math.abs(ep.p.x - (spec.ix + halfW)) <= 4.0) {
+              arms.east = gtArmSpec;
+            }
+            if (!arms.west && dx < 0 && Math.abs(ep.p.x - (spec.ix - halfW)) <= 4.0) {
+              arms.west = gtArmSpec;
+            }
+          }
+        }
       }
 
       const armCount = [arms.north, arms.south, arms.east, arms.west].filter(Boolean).length;
