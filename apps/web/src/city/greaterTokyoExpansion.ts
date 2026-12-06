@@ -9,9 +9,9 @@ import { shibuyaTextureManager } from "../textures/shibuyaTextureManager";
 import { GREATER_TOKYO_LANDMARK_COORDS } from "../openData/geoCoords";
 import {
   JAPANESE_ROAD_LAW_SPEC,
+  japaneseRoadRuleEngine,
   resolveCompliantLaneWidth,
   resolveNoLaneChangeSolidLength,
-  resolveStopLineWidth,
 } from "../roads/lanes";
 
 /**
@@ -1331,6 +1331,30 @@ export function buildGreaterTokyoExpansion(params: {
       const rightX = -dirZ;
       const rightZ = dirX;
 
+      // ルールエンジンで幹線セグメントの法定幅員・中央線・車線境界線・停止線・横断歩道計画を一元計算
+      const centerHalfClearEstimate =
+        JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteGapM * 0.5 +
+        JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteLineWidthM;
+      const nominalLaneW = resolveCompliantLaneWidth(
+        halfRoadW - 0.65 - centerHalfClearEstimate,
+        road.lanesPerDirection,
+      );
+      const { plan: segPlan } = japaneseRoadRuleEngine.evaluateRoad({
+        roadId: `${road.id}_seg_${sIdx}`,
+        roadName: road.displayName,
+        category: road.lanesPerDirection >= 2 ? "urban_arterial" : "local_street",
+        geometryKind: "arterial_polyline",
+        lengthM: segLen,
+        lanesPerDirection: road.lanesPerDirection,
+        laneWidthM: nominalLaneW,
+        shoulderWidthM: 0.65,
+        sidewalkWidthM: swW,
+        hasYellowCenterLine: road.hasYellowCenterLine,
+        hasCrosswalks: segLen >= 90.0,
+        hasTrafficLights: true,
+        autoNormalize: true,
+      });
+
       // 渋谷起伏テーパー区間（x < -395）は 40m ごとに分割して地形標高へ滑らかに追従
       const needsSubdiv = a.x < -395 || b.x < -395;
       const subSteps = needsSubdiv
@@ -1397,8 +1421,8 @@ export function buildGreaterTokyoExpansion(params: {
           subLen / 8,
         );
 
-        // 外側線（区画線 201: 幅 15cm 白実線）
-        const shoulderW = JAPANESE_ROAD_LAW_SPEC.shoulderLine.widthM;
+        // 外側線（区画線 201: ルールエンジン計算幅 15cm 白実線）
+        const shoulderW = segPlan.shoulderLine.lineWidthM;
         whiteMarkingBatch.addRibbonQuad(
           p0x,
           y0,
@@ -1426,10 +1450,12 @@ export function buildGreaterTokyoExpansion(params: {
           0.032,
         );
 
-        // 中央線（標識令 205 / 102の2: 片側2車線以上は白複線 double_white 各15cm・間隔15cm、1車線黄実線は15cm）
-        if (road.hasYellowCenterLine && road.lanesPerDirection === 1) {
-          const hw = JAPANESE_ROAD_LAW_SPEC.centerLine.standardWidthM * 0.5;
-          yellowMarkingBatch.addRibbonQuad(
+        // 中央線（ルールエンジン解決済み: 白複線 double_white / 黄実線 / 白実線を stripeOffsetsM から自動描画）
+        const centerBatch =
+          segPlan.centerLine.color === "yellow" ? yellowMarkingBatch : whiteMarkingBatch;
+        const centerHalfW = segPlan.centerLine.lineWidthM * 0.5;
+        for (const stripeOff of segPlan.centerLine.stripeOffsetsM) {
+          centerBatch.addRibbonQuad(
             p0x,
             y0,
             p0z,
@@ -1438,37 +1464,8 @@ export function buildGreaterTokyoExpansion(params: {
             p1z,
             rightX,
             rightZ,
-            -hw,
-            hw,
-            0.034,
-          );
-        } else {
-          const dwW = JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteLineWidthM;
-          const dwHalfGap = JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteGapM * 0.5;
-          whiteMarkingBatch.addRibbonQuad(
-            p0x,
-            y0,
-            p0z,
-            p1x,
-            y1,
-            p1z,
-            rightX,
-            rightZ,
-            -(dwHalfGap + dwW),
-            -dwHalfGap,
-            0.034,
-          );
-          whiteMarkingBatch.addRibbonQuad(
-            p0x,
-            y0,
-            p0z,
-            p1x,
-            y1,
-            p1z,
-            rightX,
-            rightZ,
-            dwHalfGap,
-            dwHalfGap + dwW,
+            stripeOff - centerHalfW,
+            stripeOff + centerHalfW,
             0.034,
           );
         }
@@ -1492,20 +1489,21 @@ export function buildGreaterTokyoExpansion(params: {
         }
       }
 
-      // 車線幅員（道路構造令 第5条準拠: 上限 3.50m、余剰は路肩へ配分）
-      const centerHalfClear =
-        JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteGapM * 0.5 +
-        JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteLineWidthM;
-      const laneW = resolveCompliantLaneWidth(
-        halfRoadW - 0.65 - centerHalfClear,
-        road.lanesPerDirection,
-      );
-      const laneDivHalfW = JAPANESE_ROAD_LAW_SPEC.laneDivider.widthM * 0.5;
-      const dashLen = JAPANESE_ROAD_LAW_SPEC.laneDivider.urbanDashLengthM; // 5.0m
-      const gapLen = JAPANESE_ROAD_LAW_SPEC.laneDivider.urbanGapLengthM; // 5.0m
-      const dashCycle = dashLen + gapLen; // 10.0m
-      const cwDepth = JAPANESE_ROAD_LAW_SPEC.crosswalk.curvedDepthM; // 3.6m
-      const stopW = resolveStopLineWidth(road.lanesPerDirection); // 0.45m / 0.30m
+      // ルールエンジン計画（segPlan）から車線幅・境界線ピッチ・停止線幅・横断歩道奥行・進路変更禁止長を取得
+      const centerHalfClear = segPlan.centerLine.doubleGapM * 0.5 + segPlan.centerLine.lineWidthM;
+      const laneW = segPlan.laneWidthM;
+      const laneDivHalfW =
+        (segPlan.laneDivider.lineWidthM || JAPANESE_ROAD_LAW_SPEC.laneDivider.widthM) * 0.5;
+      const dashLen =
+        segPlan.laneDivider.dashLengthM || JAPANESE_ROAD_LAW_SPEC.laneDivider.urbanDashLengthM;
+      const gapLen =
+        segPlan.laneDivider.gapLengthM || JAPANESE_ROAD_LAW_SPEC.laneDivider.urbanGapLengthM;
+      const dashCycle = dashLen + gapLen;
+      const cwDepth = JAPANESE_ROAD_LAW_SPEC.crosswalk.curvedDepthM;
+      const stopW =
+        road.lanesPerDirection >= 2
+          ? JAPANESE_ROAD_LAW_SPEC.stopLine.multiLaneWidthM
+          : JAPANESE_ROAD_LAW_SPEC.stopLine.singleLaneWidthM;
       const approachMargin = 20.0; // 交差点パッド外縁クリアランス
       const stopDistFromEnd =
         approachMargin +

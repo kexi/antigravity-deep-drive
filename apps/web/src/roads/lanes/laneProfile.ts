@@ -9,7 +9,10 @@ import {
   type RoadLaneCatalogEntry,
   type RoadLaneProfile,
 } from "./laneSchema";
+import { computeCenterLineSpec, resolveDefaultLaneArrow } from "../rules/roadDimensionCalculator";
 import type { JapaneseRoadSegmentConfig } from "../types";
+
+export { resolveDefaultLaneArrow };
 
 export interface EvaluatedLaneSlot {
   id: string;
@@ -40,32 +43,6 @@ export interface EvaluatedLaneCrossSection {
   }>;
   shoulderLeftOffset: number;
   shoulderRightOffset: number;
-}
-
-/**
- * 日本の左側通行における標準的な進行方向別通行区分矢印（内側から外側へ index 0..n-1）を解決する。
- * - 片側1車線: ["straight-left"]
- * - 片側2車線: ["straight-right", "straight-left"]（標識令327の7・明治通り看板と完全一致）
- * - 片側3車線以上: ["right", "straight", ..., "straight-left"]
- */
-export function resolveDefaultLaneArrow(laneIndex: number, totalLanes: number): LaneArrowType {
-  const isSingleLane = totalLanes <= 1;
-  if (isSingleLane) {
-    return "straight-left";
-  }
-  const isTwoLane = totalLanes === 2;
-  if (isTwoLane) {
-    return laneIndex === 0 ? "straight-right" : "straight-left";
-  }
-  const isInnermost = laneIndex === 0;
-  if (isInnermost) {
-    return "right";
-  }
-  const isOutermost = laneIndex === totalLanes - 1;
-  if (isOutermost) {
-    return "straight-left";
-  }
-  return "straight";
 }
 
 /**
@@ -117,28 +94,18 @@ function resolveBaseCenterFeature(
   medianWidth: number,
   catalogEntry?: RoadLaneCatalogEntry,
 ): CenterFeatureType {
-  if (catalogEntry?.centerFeatureOverride) {
-    return catalogEntry.centerFeatureOverride;
-  }
-  const isOneWay = inboundCount === 0 || oncomingCount === 0;
-  const hasCenterLine = config.hasCenterLine ?? true;
-  if (isOneWay || !hasCenterLine) {
-    return "none";
-  }
-  if (medianWidth > 0) {
-    return "raised_median";
-  }
-  if (config.hasDoubleYellowCenterLine) {
-    return "double_yellow";
-  }
-  const isMultiLane = Math.max(inboundCount, oncomingCount) >= 2;
-  if (isMultiLane) {
-    return "white_solid";
-  }
-  if (config.hasYellowCenterLine) {
-    return "yellow_solid";
-  }
-  return "white_dashed";
+  const computed = computeCenterLineSpec({
+    category: "urban_arterial",
+    geometryKind: "curved",
+    inboundLaneCount: inboundCount,
+    oncomingLaneCount: oncomingCount,
+    medianWidthM: medianWidth,
+    hasCenterLine: config.hasCenterLine ?? true,
+    hasYellowCenterLine: config.hasYellowCenterLine,
+    hasDoubleYellowCenterLine: config.hasDoubleYellowCenterLine,
+    centerFeatureOverride: catalogEntry?.centerFeatureOverride,
+  });
+  return computed.style as CenterFeatureType;
 }
 
 /**

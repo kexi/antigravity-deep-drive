@@ -6,3 +6,4 @@ export * from "./junctionTopology";
 export * from "./laneGraph";
 export * from "./laneMarkingGeometry";
 export * from "./laneAudit";
+export * from "../rules";

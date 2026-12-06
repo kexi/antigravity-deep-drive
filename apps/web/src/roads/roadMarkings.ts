@@ -1,12 +1,8 @@
 import * as THREE from "three";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
-import {
-  JAPANESE_ROAD_LAW_SPEC,
-  resolveNoLaneChangeSolidLength,
-  resolveStopLineWidth,
-} from "./lanes/japaneseRoadLawSpec";
-import { resolveDefaultLaneArrow } from "./lanes/laneProfile";
+import { JAPANESE_ROAD_LAW_SPEC, resolveStopLineWidth } from "./lanes/japaneseRoadLawSpec";
 import type { LaneArrowType } from "./lanes/laneSchema";
+import { japaneseRoadRuleEngine, type IntersectionRulePlan, type RoadRulePlan } from "./rules";
 
 export type RoadMarking3DTextureVariant = "white-paint" | "yellow-paint" | "braille";
 
@@ -55,139 +51,62 @@ export function computeRoadLaneLayout(config: {
   segmentEndExclusionBuffer?: number;
   crosswalkExclusionHalfSpan?: number;
 }): RoadLaneLayout {
-  const lanesPerDirection = Math.max(1, Math.floor(config.lanesPerDirection));
-  const laneWidth = Math.max(2.5, config.laneWidth);
-  const halfMedian = Math.max(0, config.medianWidth ?? 0) * 0.5;
-  const carriagewayWidth = lanesPerDirection * 2 * laneWidth + halfMedian * 2;
-  const halfCarriagewayWidth = carriagewayWidth * 0.5;
-  const centerLineWidth = 0.2;
+  const safeLanes = Math.max(1, Math.floor(config.lanesPerDirection));
+  const safeLaneWidth = Math.max(2.5, config.laneWidth);
+  const safeMedianWidth = Math.max(0, config.medianWidth ?? 0);
+  const crosswalkPositions = [...(config.crosswalkZPositions ?? [])];
+  const zebraZones = (config.zebraZoneZRanges ?? []).map(([z0, z1]) => {
+    const lo = Math.min(z0, z1);
+    const hi = Math.max(z0, z1);
+    return {
+      centerPosM: (lo + hi) * 0.5,
+      lengthM: Math.max(0.5, hi - lo),
+      widthM: 0.75,
+    };
+  });
 
-  const laneDividerOffsets: number[] = [];
-  for (let i = 1; i < lanesPerDirection; i++) {
-    laneDividerOffsets.push(-(halfMedian + i * laneWidth));
-    laneDividerOffsets.push(halfMedian + i * laneWidth);
-  }
-  laneDividerOffsets.sort((a, b) => a - b);
+  const { plan } = japaneseRoadRuleEngine.evaluateRoad({
+    roadId: "lane-layout",
+    geometryKind: "straight",
+    lengthM: Math.max(1.0, config.length),
+    lanesPerDirection: safeLanes,
+    laneWidthM: safeLaneWidth,
+    medianWidthM: safeMedianWidth,
+    hasCrosswalks: crosswalkPositions.length > 0,
+    crosswalkPositionsM: crosswalkPositions,
+    zebraZones: zebraZones.length > 0 ? zebraZones : undefined,
+    segmentEndExclusionBufferM: Math.max(0, config.segmentEndExclusionBuffer ?? 1.5),
+    crosswalkExclusionHalfSpanM: Math.max(4.5, config.crosswalkExclusionHalfSpan ?? 5.2),
+  });
 
-  const shoulderLineOffsets: [number, number] = [-halfCarriagewayWidth, halfCarriagewayWidth];
-
-  const resolveArrowType = (laneIdx: number, totalLanes: number): RoadLaneArrowType =>
-    resolveDefaultLaneArrow(laneIdx, totalLanes);
-
-  const lanes: RoadLaneSpec[] = [];
-  // 自車方向（inbound: +Z 進行、日本の左側通行では x > 0）
-  for (let i = 0; i < lanesPerDirection; i++) {
-    const innerBoundaryX = halfMedian + i * laneWidth;
-    const outerBoundaryX = halfMedian + (i + 1) * laneWidth;
-    const centerX = (innerBoundaryX + outerBoundaryX) * 0.5;
-    lanes.push({
-      laneIndex: i,
-      direction: "inbound",
-      centerX,
-      width: laneWidth,
-      innerBoundaryX,
-      outerBoundaryX,
-      arrowType: resolveArrowType(i, lanesPerDirection),
-      rotationY: Math.PI,
-    });
-  }
-
-  // 対向方向（oncoming: -Z 進行、日本の左側通行では x < 0）
-  for (let i = 0; i < lanesPerDirection; i++) {
-    const innerBoundaryX = -(halfMedian + i * laneWidth);
-    const outerBoundaryX = -(halfMedian + (i + 1) * laneWidth);
-    const centerX = (innerBoundaryX + outerBoundaryX) * 0.5;
-    lanes.push({
-      laneIndex: i,
-      direction: "oncoming",
-      centerX,
-      width: laneWidth,
-      innerBoundaryX,
-      outerBoundaryX,
-      arrowType: resolveArrowType(i, lanesPerDirection),
-      rotationY: 0,
-    });
-  }
-
-  const halfLen = config.length * 0.5;
-  const endBuffer = Math.max(0, config.segmentEndExclusionBuffer ?? 1.5);
-  // 横断歩道（±2.0m）＋停止線（±3.8m, 外縁 ±4.025m）＋安全クリアランス（1.175m）= ±5.2m
-  const cwHalfSpan = Math.max(4.5, config.crosswalkExclusionHalfSpan ?? 5.2);
-
-  const crosswalkExcludeZRanges: Array<[number, number]> = [];
-  const hasEndBuffer = endBuffer > 0 && config.length > endBuffer * 4;
-  if (hasEndBuffer) {
-    crosswalkExcludeZRanges.push([-halfLen, -halfLen + endBuffer]);
-    crosswalkExcludeZRanges.push([halfLen - endBuffer, halfLen]);
-  }
-
-  for (const cwZ of config.crosswalkZPositions ?? []) {
-    crosswalkExcludeZRanges.push([cwZ - cwHalfSpan, cwZ + cwHalfSpan]);
-  }
-
-  const centerLineExcludeZRanges: Array<[number, number]> = [...crosswalkExcludeZRanges];
+  // 明示的に渡された zebraZoneZRanges をそのまま中央線除外区間へ反映（端点マージン互換維持）
+  const centerLineExcludeZRanges: Array<[number, number]> = [...plan.crosswalkExcludeRanges];
   for (const [zMin, zMax] of config.zebraZoneZRanges ?? []) {
     centerLineExcludeZRanges.push([Math.min(zMin, zMax), Math.max(zMin, zMax)]);
   }
 
-  // 規制標示（102の2）「進路変更禁止」（道路交通法第26条の2第2項・第30条）：
-  // 複数車線道路（lanesPerDirection >= 2）において、横断歩道・停止線および交差点アプローチ手前 30.0m
-  // （短区間セグメントでは利用可能長の 45% へ安全縮退）の車線境界線を白破線から黄色実線へ切り替える。
-  const inboundNoLaneChangeZRanges: Array<[number, number]> = [];
-  const oncomingNoLaneChangeZRanges: Array<[number, number]> = [];
-  const isMultiLane = lanesPerDirection >= 2;
-  if (isMultiLane) {
-    const approachSolidLength = resolveNoLaneChangeSolidLength(config.length);
-    const minValidZ = -halfLen + endBuffer;
-    const maxValidZ = halfLen - endBuffer;
-
-    if (approachSolidLength > 0) {
-      const explicitCrosswalkPositions = config.crosswalkZPositions ?? [];
-      for (const cwZ of explicitCrosswalkPositions) {
-        // 自車方向（inbound: +Z 進行、x > 0）：横断歩道除外区間の手前 [cwZ - cwHalfSpan - approachSolidLength, cwZ - cwHalfSpan]
-        const inboundEnd = Math.min(maxValidZ, cwZ - cwHalfSpan);
-        const inboundStart = Math.max(minValidZ, inboundEnd - approachSolidLength);
-        if (inboundEnd - inboundStart >= JAPANESE_ROAD_LAW_SPEC.noLaneChange.minRenderLengthM) {
-          inboundNoLaneChangeZRanges.push([inboundStart, inboundEnd]);
-        }
-
-        // 対向方向（oncoming: -Z 進行、x < 0）：横断歩道除外区間の手前 [cwZ + cwHalfSpan, cwZ + cwHalfSpan + approachSolidLength]
-        const oncomingStart = Math.max(minValidZ, cwZ + cwHalfSpan);
-        const oncomingEnd = Math.min(maxValidZ, oncomingStart + approachSolidLength);
-        if (oncomingEnd - oncomingStart >= JAPANESE_ROAD_LAW_SPEC.noLaneChange.minRenderLengthM) {
-          oncomingNoLaneChangeZRanges.push([oncomingStart, oncomingEnd]);
-        }
-      }
-
-      // 横断歩道が明示指定されない区間でも、両端の交差点直前アプローチへ 30m 縮退ルールの進路変更禁止区間を付与する
-      // （明示横断歩道がある場合は各横断歩道手前区間を正とし、重複レンジ生成を避ける）
-      const hasExplicitCrosswalks = explicitCrosswalkPositions.length > 0;
-      if (!hasExplicitCrosswalks) {
-        const endApproachStart = Math.max(minValidZ, maxValidZ - approachSolidLength);
-        if (maxValidZ - endApproachStart >= JAPANESE_ROAD_LAW_SPEC.noLaneChange.minRenderLengthM) {
-          inboundNoLaneChangeZRanges.push([endApproachStart, maxValidZ]);
-        }
-        const startApproachEnd = Math.min(maxValidZ, minValidZ + approachSolidLength);
-        if (startApproachEnd - minValidZ >= JAPANESE_ROAD_LAW_SPEC.noLaneChange.minRenderLengthM) {
-          oncomingNoLaneChangeZRanges.push([minValidZ, startApproachEnd]);
-        }
-      }
-    }
-  }
-
   return {
-    lanesPerDirection,
-    laneWidth,
-    carriagewayWidth,
-    halfCarriagewayWidth,
-    centerLineWidth,
-    laneDividerOffsets,
-    shoulderLineOffsets,
-    lanes,
-    crosswalkExcludeZRanges,
+    lanesPerDirection: plan.lanesPerDirection,
+    laneWidth: plan.laneWidthM,
+    carriagewayWidth: plan.carriagewayWidthM,
+    halfCarriagewayWidth: plan.halfCarriagewayWidthM,
+    centerLineWidth: JAPANESE_ROAD_LAW_SPEC.centerLine.arterialWidthM,
+    laneDividerOffsets: plan.laneDividerOffsetsM,
+    shoulderLineOffsets: plan.shoulderLine.offsetsM,
+    lanes: plan.lanes.map((lane) => ({
+      laneIndex: lane.laneIndex,
+      direction: lane.direction,
+      centerX: lane.centerX,
+      width: lane.widthM,
+      innerBoundaryX: lane.innerBoundaryX,
+      outerBoundaryX: lane.outerBoundaryX,
+      arrowType: lane.arrowType,
+      rotationY: lane.rotationY,
+    })),
+    crosswalkExcludeZRanges: plan.crosswalkExcludeRanges,
     centerLineExcludeZRanges,
-    inboundNoLaneChangeZRanges,
-    oncomingNoLaneChangeZRanges,
+    inboundNoLaneChangeZRanges: plan.noLaneChange.inboundRanges,
+    oncomingNoLaneChangeZRanges: plan.noLaneChange.oncomingRanges,
   };
 }
 
@@ -1521,6 +1440,132 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
       }
     }
 
+    return group;
+  }
+
+  /**
+   * ルールエンジンが出力した RoadRulePlan から、直線道路の全路面標示
+   * （中央線・車線境界線・進路変更禁止黄実線・車道外側線・横断歩道・停止線・導流帯・矢印・ダイヤ・速度・止まれ）
+   * を一括自動描画する。
+   */
+  public renderRoadMarkingPlan(
+    plan: RoadRulePlan,
+    options: {
+      shoulderOffsets?: readonly [number, number];
+      skipCenterLine?: boolean;
+    } = {},
+  ): THREE.Group {
+    const group = new THREE.Group();
+    group.name = `RuleDrivenRoadMarkings_${plan.roadId}`;
+    group.userData.roadRulePlan = plan;
+
+    // 1. 中央線（白実線・白複線・白破線・黄実線・黄複線を自動描画）
+    const shouldDrawCenter =
+      !options.skipCenterLine &&
+      plan.medianWidthM <= 0 &&
+      plan.centerLine.style !== "none" &&
+      plan.centerLine.style !== "raised_median";
+    if (shouldDrawCenter) {
+      const isDoubleWhite = plan.centerLine.style === "double_white";
+      const isYellow =
+        plan.centerLine.style === "yellow_solid" || plan.centerLine.style === "double_yellow";
+      const centerLine = this.createCenterLine(
+        plan.lengthM,
+        isYellow,
+        plan.centerLineExcludeRanges,
+        plan.lanesPerDirection,
+        { doubleWhite: isDoubleWhite },
+      );
+      group.add(centerLine);
+    }
+
+    // 2. 車両通行帯境界線（白破線 + 進路変更禁止黄色実線 102の2）
+    const shouldDrawDividers =
+      plan.laneDivider.style !== "none" && plan.laneDividerOffsetsM.length > 0;
+    if (shouldDrawDividers) {
+      const dividers = this.createLaneDividers(
+        plan.lengthM,
+        plan.laneDividerOffsetsM,
+        plan.crosswalkExcludeRanges,
+        {
+          inboundYellowZRanges: plan.noLaneChange.inboundRanges,
+          oncomingYellowZRanges: plan.noLaneChange.oncomingRanges,
+        },
+      );
+      group.add(dividers);
+    }
+
+    // 3. 車道外側線（区画線 201）
+    const shouldDrawShoulders = plan.shoulderLine.style !== "none";
+    if (shouldDrawShoulders) {
+      const [leftOff, rightOff] = options.shoulderOffsets ?? plan.shoulderLine.offsetsM;
+      const shoulderLines = this.createShoulderLines(
+        plan.lengthM,
+        leftOff,
+        rightOff,
+        plan.crosswalkExcludeRanges,
+      );
+      group.add(shoulderLines);
+    }
+
+    // 4. 横断歩道（201）＋停止線（203）
+    for (const cw of plan.crosswalks) {
+      group.add(this.createCrosswalk(cw.spanWidthM, cw.positionM, plan.lanesPerDirection));
+    }
+
+    // 5. 導流帯（ゼブラゾーン: 208の2）
+    for (const zebra of plan.zebraZones) {
+      group.add(this.createZebraZoneMarking(zebra.widthM, zebra.lengthM, zebra.centerPosM));
+    }
+
+    // 6. 路面「止まれ」標示
+    for (const st of plan.stopTexts) {
+      group.add(this.createStopTextRoadMarking(st.centerX, st.positionM, st.rotationY));
+    }
+
+    // 7. 進行方向別通行区分矢印（110）
+    for (const arr of plan.laneArrows) {
+      group.add(
+        this.createLaneArrowMarking(arr.centerX, arr.positionM, arr.arrowType, arr.rotationY),
+      );
+    }
+
+    // 8. 横断歩道予告ダイヤマーク（210: ◇、無信号横断歩道のみ）
+    for (const diamond of plan.crosswalkDiamonds) {
+      group.add(this.createCrosswalkDiamondMarking(diamond.centerX, diamond.positionM));
+    }
+
+    // 9. 路面最高速度標示
+    for (const speed of plan.speedMarkings) {
+      group.add(
+        this.createSpeedLimitRoadMarking(
+          speed.centerX,
+          speed.positionM,
+          speed.speedLimitKmh,
+          speed.rotationY,
+        ),
+      );
+    }
+
+    return group;
+  }
+
+  /**
+   * ルールエンジンが出力した IntersectionRulePlan から交差点標示を一括描画する。
+   */
+  public renderIntersectionMarkingPlan(plan: IntersectionRulePlan): THREE.Group {
+    const group = this.createIntersectionMarkings(plan.widthXM, plan.depthZM, {
+      lanesX: plan.lanesX,
+      lanesZ: plan.lanesZ,
+      hasCrosswalks: plan.hasCrosswalks,
+      hasCenterDiamond: plan.hasCenterDiamond,
+      hasGuideDots: plan.hasGuideDots,
+      crosswalkN: plan.arms.north.enabled,
+      crosswalkS: plan.arms.south.enabled,
+      crosswalkE: plan.arms.east.enabled,
+      crosswalkW: plan.arms.west.enabled,
+    });
+    group.userData.intersectionRulePlan = plan;
     return group;
   }
 }

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { JapaneseRoadMaterial } from "./japaneseRoadMaterial";
 import { PuddleMaterial } from "../shaders/puddleShader";
-import { RoadMarkings, computeRoadLaneLayout, type RoadLaneLayout } from "./roadMarkings";
+import { RoadMarkings, type RoadLaneLayout } from "./roadMarkings";
 import { RoadProps } from "./roadProps";
 import { resolveAdaptiveArmLength, type TrafficSignalController } from "./signals";
 import { SidewalkSystem, applyCurb3DTexture } from "./sidewalks";
@@ -31,6 +31,7 @@ import {
   extractRoadLaneGraphEdges,
   interpolateRoadFrame,
   isPointInPolygon2D,
+  japaneseRoadRuleEngine,
   lookupRoadLaneCatalogEntry,
   resolveDriverLeftToRightArrows,
   resolveJunctionTopology,
@@ -228,6 +229,26 @@ export class JapaneseRoadBuilder {
     const hasCenterDiamond = config.hasCenterDiamond ?? (lanesX >= 2 && lanesZ >= 2);
     const hasGuideDots = config.hasGuideDots ?? true;
 
+    const intersectionRuleEval = japaneseRoadRuleEngine.evaluateIntersection({
+      intersectionId: interGroup.name,
+      name: interGroup.name,
+      widthXM: config.widthX,
+      depthZM: config.depthZ,
+      lanesX,
+      lanesZ,
+      hasCrosswalks,
+      crosswalkN: resolvedCrosswalkN,
+      crosswalkS: resolvedCrosswalkS,
+      crosswalkE: resolvedCrosswalkE,
+      crosswalkW: resolvedCrosswalkW,
+      hasCenterDiamond,
+      hasGuideDots,
+      isScramble: Boolean(config.isScramble),
+      cornerFilletRadiusM: config.cornerFilletRadius ?? 4.0,
+    });
+    interGroup.userData.intersectionRulePlan = intersectionRuleEval.plan;
+    interGroup.userData.intersectionRuleReport = intersectionRuleEval.report;
+
     const junctionTopology: JunctionTopology =
       config.junctionTopology ??
       resolveJunctionTopology({
@@ -269,17 +290,7 @@ export class JapaneseRoadBuilder {
         },
       );
     } else {
-      interMarkings = this.buildIntersectionMarkingGroup(config.widthX, config.depthZ, {
-        lanesX,
-        lanesZ,
-        hasCrosswalks,
-        hasCenterDiamond,
-        hasGuideDots,
-        crosswalkN: resolvedCrosswalkN,
-        crosswalkS: resolvedCrosswalkS,
-        crosswalkE: resolvedCrosswalkE,
-        crosswalkW: resolvedCrosswalkW,
-      });
+      interMarkings = this.markings.renderIntersectionMarkingPlan(intersectionRuleEval.plan);
       if (sampleY) {
         this.drapeObjectOverElevation(interMarkings, config.x, config.z, sampleY, centerTerrainY);
       }
@@ -593,144 +604,6 @@ export class JapaneseRoadBuilder {
   ): RoadLaneLayout {
     const halfRoadWidth = cross.halfDriveable;
     const hasCrosswalks = crosswalkZPositions.length > 0;
-    const crossZ = config.length * 0.25;
-    const southCrossZ = -config.length * 0.14;
-    const hasSouthCrosswalk =
-      hasCrosswalks && config.lanesPerDirection >= 2 && config.length >= 120;
-
-    const isMultiLaneRoad = config.lanesPerDirection >= 2;
-    const hasZebraZone = isMultiLaneRoad && config.length >= 75 && hasCrosswalks;
-    const zebraLen = 8.0;
-    const zebraCenterZ = crossZ - 10.5;
-    const zebraZoneZRanges: Array<[number, number]> = [];
-    if (hasZebraZone) {
-      zebraZoneZRanges.push([zebraCenterZ - zebraLen * 0.5 - 0.6, crossZ + 5.2]);
-    }
-
-    // 車線レイアウト計算（中央分離帯幅・各車線の中心X座標・境界X・横断歩道/交差点端部の非重複除外Z区間を一元算出）
-    const laneLayout = computeRoadLaneLayout({
-      lanesPerDirection: config.lanesPerDirection,
-      laneWidth: config.laneWidth,
-      length: config.length,
-      medianWidth: cross.medianWidth,
-      crosswalkZPositions,
-      zebraZoneZRanges,
-      segmentEndExclusionBuffer: 1.5,
-      crosswalkExclusionHalfSpan: 5.2,
-    });
-    group.userData.laneLayout = laneLayout;
-
-    // 1. 中央線（立体中央分離帯がある場合は buildRaisedMedian 側で描画するため抑止）
-    const hasNoMedianIsland = cross.medianWidth <= 0;
-    if (hasNoMedianIsland) {
-      const isYellowNoPassing = config.hasYellowCenterLine ?? true;
-      const centerLine = this.markings.createCenterLine(
-        config.length,
-        isYellowNoPassing,
-        laneLayout.centerLineExcludeZRanges,
-        config.lanesPerDirection,
-      );
-      group.add(centerLine);
-    }
-
-    // 2. 車線境界線（複数車線の場合：横断歩道・停止線手前30mは道路交通法第26条の2・第30条の「進路変更禁止（規制標示 102の2）」黄色実線、それ以外は車両通行帯境界線（区画線 102）白破線）
-    const shouldDrawLaneDividers =
-      config.hasWhiteDashedLines !== false && laneLayout.laneDividerOffsets.length > 0;
-    if (shouldDrawLaneDividers) {
-      const lanes = this.markings.createLaneDividers(
-        config.length,
-        laneLayout.laneDividerOffsets,
-        laneLayout.crosswalkExcludeZRanges,
-        {
-          inboundYellowZRanges: laneLayout.inboundNoLaneChangeZRanges,
-          oncomingYellowZRanges: laneLayout.oncomingNoLaneChangeZRanges,
-        },
-      );
-      group.add(lanes);
-    }
-
-    // 3. 路肩白実線（横断歩道・停止線・セグメント端部は除外）
-    const shoulderLines = this.markings.createShoulderLines(
-      config.length,
-      -halfRoadWidth + config.shoulderWidth,
-      halfRoadWidth - config.shoulderWidth,
-      laneLayout.crosswalkExcludeZRanges,
-    );
-    group.add(shoulderLines);
-
-    // 同一車線上で路面標示同士（矢印・ダイヤ◇・速度ペイント・横断歩道・停止線）が絶対に重ならないよう占有 Z 座標を管理
-    const halfSegLen = config.length * 0.5 - 5.0;
-    const occupiedByLane = new Map<string, Array<[number, number]>>();
-    const laneKey = (x: number): string => x.toFixed(2);
-    const registerLaneSpan = (x: number, zCenter: number, halfSpanZ: number): boolean => {
-      const isWithinSegment =
-        zCenter - halfSpanZ >= -halfSegLen && zCenter + halfSpanZ <= halfSegLen;
-      if (!isWithinSegment) {
-        return false;
-      }
-      const isInsideCrosswalkOrEndExclusion = laneLayout.crosswalkExcludeZRanges.some(
-        ([minZ, maxZ]) => zCenter + halfSpanZ > minZ - 1.2 && zCenter - halfSpanZ < maxZ + 1.2,
-      );
-      if (isInsideCrosswalkOrEndExclusion) {
-        return false;
-      }
-      // 中央導流帯（幅0.75m: |x|<=0.375m）隣接の内側車線では、右折矢印先端（最大±1.48m）等が
-      // 導流帯と2D XZで重ならないよう導流帯Z区間も除外する
-      const isNearCenterZebra = Math.abs(x) < 2.0;
-      const isInsideZebraExclusion =
-        isNearCenterZebra &&
-        zebraZoneZRanges.some(
-          ([minZ, maxZ]) => zCenter + halfSpanZ > minZ - 0.5 && zCenter - halfSpanZ < maxZ + 0.5,
-        );
-      if (isInsideZebraExclusion) {
-        return false;
-      }
-      const key = laneKey(x);
-      const list = occupiedByLane.get(key) ?? [];
-      const hasCollision = list.some(
-        ([minZ, maxZ]) => zCenter + halfSpanZ > minZ && zCenter - halfSpanZ < maxZ,
-      );
-      if (hasCollision) {
-        return false;
-      }
-      list.push([zCenter - halfSpanZ, zCenter + halfSpanZ]);
-      occupiedByLane.set(key, list);
-      return true;
-    };
-
-    // 4. 横断歩道（白ゼブラ + 停止線：中央線・路肩線・車線境界線とは重ならないクリアランス付き）
-    if (hasCrosswalks) {
-      const crosswalk = this.markings.createCrosswalk(
-        laneLayout.carriagewayWidth,
-        crossZ,
-        config.lanesPerDirection,
-      );
-      group.add(crosswalk);
-
-      if (hasSouthCrosswalk) {
-        const southCrosswalk = this.markings.createCrosswalk(
-          laneLayout.carriagewayWidth,
-          southCrossZ,
-          config.lanesPerDirection,
-        );
-        group.add(southCrosswalk);
-      }
-    }
-
-    // 5. 中央導流帯（ゼブラゾーン：複数車線道路の右折レーン手前）
-    if (hasZebraZone) {
-      const zebra = this.markings.createZebraZoneMarking(0.75, zebraLen, zebraCenterZ);
-      group.add(zebra);
-    }
-
-    // 6. 全車線（1〜3+車線すべて）への進行方向矢印（停止線手前 10m / 22m の2連配置、短区間は1連縮退）・細街路「止まれ」標示
-    // Why not rotationY = 0 for inbound (+Z) lanes:
-    // RoadMarkings の Plane は rotateX(-Math.PI / 2) で地面に寝かせるため、rotationY = 0 だと上端が -Z（対向側）を向く。
-    // +Z 方向へ走る自車車線（x > 0）から正立して見え、かつ「直進＋左折」が左（+X）へ分岐するよう rotationY = Math.PI とする。
-    const stopOffsetFromCrossCenter =
-      JAPANESE_ROAD_LAW_SPEC.crosswalk.segmentDepthM * 0.5 +
-      JAPANESE_ROAD_LAW_SPEC.stopLine.distanceBeforeCrosswalkEdgeM +
-      resolveStopLineWidth(config.lanesPerDirection) * 0.5;
     const hasStopTextApproaches = Boolean(
       config.hasStopText ||
       laneProfile?.sections.some(
@@ -740,111 +613,72 @@ export class JapaneseRoadBuilder {
       ),
     );
 
-    for (const lane of laneLayout.lanes) {
-      const isInbound = lane.direction === "inbound";
-      if (hasStopTextApproaches && hasCrosswalks) {
-        const stopTextZ = isInbound ? crossZ - 7.8 : crossZ + 7.8;
-        if (registerLaneSpan(lane.centerX, stopTextZ, 1.8)) {
-          group.add(
-            this.markings.createStopTextRoadMarking(lane.centerX, stopTextZ, lane.rotationY),
-          );
-        }
-      }
-      for (const distBeforeStop of JAPANESE_ROAD_LAW_SPEC.laneArrow.distancesBeforeStopLineM) {
-        const totalDist = stopOffsetFromCrossCenter + distBeforeStop;
-        const arrowTargetZ = isInbound ? crossZ - totalDist : crossZ + totalDist;
-        if (registerLaneSpan(lane.centerX, arrowTargetZ, 3.6)) {
-          group.add(
-            this.markings.createLaneArrowMarking(
-              lane.centerX,
-              arrowTargetZ,
-              lane.arrowType,
-              lane.rotationY,
-            ),
-          );
-        }
-      }
+    // ルールエンジンで幅員・車線・区画線・横断歩道・停止線・導流帯・矢印・ダイヤ・速度標示を一元計画＆法令検証
+    const roadRuleEval = japaneseRoadRuleEngine.evaluateRoad({
+      roadId: config.roadId ?? config.name ?? "straight-segment",
+      roadName: config.name ?? config.roadId ?? "straight-segment",
+      category: config.lanesPerDirection >= 2 ? "urban_arterial" : "local_street",
+      geometryKind: "straight",
+      lengthM: config.length,
+      lanesPerDirection: config.lanesPerDirection,
+      laneWidthM: config.laneWidth,
+      shoulderWidthM: config.shoulderWidth,
+      medianWidthM: cross.medianWidth,
+      sidewalkWidthM: config.sidewalkWidth,
+      speedLimitKmh: config.speedLimitSign ?? 50,
+      hasCenterLine: config.hasCenterLine ?? true,
+      hasYellowCenterLine: config.hasYellowCenterLine ?? config.lanesPerDirection === 1,
+      hasDoubleYellowCenterLine: config.hasDoubleYellowCenterLine,
+      hasLaneDividers: config.hasWhiteDashedLines !== false,
+      hasShoulderLines: config.hasShoulderLines ?? true,
+      hasCrosswalks,
+      hasStopLines: config.hasStopLines ?? true,
+      hasTrafficLights: config.hasTrafficLights ?? false,
+      hasStopText: hasStopTextApproaches,
+      crosswalkPositionsM: [...crosswalkZPositions],
+      autoZebraZone: true,
+      segmentEndExclusionBufferM: 1.5,
+      crosswalkExclusionHalfSpanM: 5.2,
+    });
 
-      if (hasSouthCrosswalk) {
-        const secondaryArrowType =
-          lane.laneIndex === config.lanesPerDirection - 1 && config.lanesPerDirection >= 2
-            ? "straight-left"
-            : "straight";
-        for (const distBeforeStop of JAPANESE_ROAD_LAW_SPEC.laneArrow.distancesBeforeStopLineM) {
-          const totalDist = stopOffsetFromCrossCenter + distBeforeStop;
-          const secondaryArrowZ = isInbound ? southCrossZ - totalDist : southCrossZ + totalDist;
-          if (registerLaneSpan(lane.centerX, secondaryArrowZ, 3.6)) {
-            group.add(
-              this.markings.createLaneArrowMarking(
-                lane.centerX,
-                secondaryArrowZ,
-                secondaryArrowType,
-                lane.rotationY,
-              ),
-            );
-          }
-        }
-      }
-    }
+    const { plan, report } = roadRuleEval;
+    group.userData.roadRulePlan = plan;
+    group.userData.roadRuleReport = report;
 
-    // 7. 横断歩道予告ダイヤマーク（210: ◇）：標識令に基づき「信号機のない横断歩道」の手前 30m・50m のみに配置
-    const shouldAddCrosswalkDiamonds = hasCrosswalks && !config.hasTrafficLights;
-    if (shouldAddCrosswalkDiamonds) {
-      for (const lane of laneLayout.lanes) {
-        const isInbound = lane.direction === "inbound";
-        for (const distFromCrosswalk of JAPANESE_ROAD_LAW_SPEC.crosswalkDiamond
-          .distancesBeforeCrosswalkM) {
-          const targetZ = isInbound ? crossZ - distFromCrosswalk : crossZ + distFromCrosswalk;
-          if (registerLaneSpan(lane.centerX, targetZ, 3.4)) {
-            group.add(this.markings.createCrosswalkDiamondMarking(lane.centerX, targetZ));
-          }
-        }
+    const laneLayout: RoadLaneLayout = {
+      lanesPerDirection: plan.lanesPerDirection,
+      laneWidth: plan.laneWidthM,
+      carriagewayWidth: plan.carriagewayWidthM,
+      halfCarriagewayWidth: plan.halfCarriagewayWidthM,
+      centerLineWidth: JAPANESE_ROAD_LAW_SPEC.centerLine.arterialWidthM,
+      laneDividerOffsets: plan.laneDividerOffsetsM,
+      shoulderLineOffsets: plan.shoulderLine.offsetsM,
+      lanes: plan.lanes.map((lane) => ({
+        laneIndex: lane.laneIndex,
+        direction: lane.direction,
+        centerX: lane.centerX,
+        width: lane.widthM,
+        innerBoundaryX: lane.innerBoundaryX,
+        outerBoundaryX: lane.outerBoundaryX,
+        arrowType: lane.arrowType,
+        rotationY: lane.rotationY,
+      })),
+      crosswalkExcludeZRanges: plan.crosswalkExcludeRanges,
+      centerLineExcludeZRanges: plan.centerLineExcludeRanges,
+      inboundNoLaneChangeZRanges: plan.noLaneChange.inboundRanges,
+      oncomingNoLaneChangeZRanges: plan.noLaneChange.oncomingRanges,
+    };
+    group.userData.laneLayout = laneLayout;
 
-        if (hasSouthCrosswalk && isInbound) {
-          for (const southDist of JAPANESE_ROAD_LAW_SPEC.crosswalkDiamond
-            .distancesBeforeCrosswalkM) {
-            const targetSouthZ = southCrossZ - southDist;
-            if (registerLaneSpan(lane.centerX, targetSouthZ, 3.4)) {
-              group.add(this.markings.createCrosswalkDiamondMarking(lane.centerX, targetSouthZ));
-            }
-          }
-        }
-      }
-    }
-
-    // 8. 路面最高速度標示（40 / 50）：既存の矢印・ダイヤ（◇）・横断歩道と最低 4.2m 以上の間隔が空く候補位置を選択
-    const speedVal = config.speedLimitSign ?? 50;
-    const inboundSpeedCandidates = [
-      crossZ - 26.5,
-      crossZ - 42.5,
-      -config.length * 0.28,
-      -config.length * 0.36,
-      0,
-    ];
-    const oncomingSpeedCandidates = [
-      crossZ + 26.5,
-      crossZ - 26.5,
-      -config.length * 0.08,
-      -config.length * 0.24,
-    ];
-
-    for (const lane of laneLayout.lanes) {
-      const isInbound = lane.direction === "inbound";
-      const candidates = isInbound ? inboundSpeedCandidates : oncomingSpeedCandidates;
-      for (const candZ of candidates) {
-        if (registerLaneSpan(lane.centerX, candZ, 4.2)) {
-          group.add(
-            this.markings.createSpeedLimitRoadMarking(
-              lane.centerX,
-              candZ,
-              speedVal,
-              lane.rotationY,
-            ),
-          );
-          break;
-        }
-      }
-    }
+    // ルールエンジン計画に基づいて全路面標示を自動描画（中央分離帯ありの場合は中央線のみ抑止）
+    const markingsGroup = this.markings.renderRoadMarkingPlan(plan, {
+      shoulderOffsets: [
+        -halfRoadWidth + config.shoulderWidth,
+        halfRoadWidth - config.shoulderWidth,
+      ],
+      skipCenterLine: cross.medianWidth > 0,
+    });
+    group.add(markingsGroup);
 
     return laneLayout;
   }
@@ -1883,6 +1717,32 @@ export class JapaneseRoadBuilder {
     const shouldAddCrosswalks = Boolean(config.hasCrosswalk || config.hasCrosswalks);
     const shouldAddStopLinesForSpan = config.hasStopLines ?? true;
     const lanesPerDir = config.lanesPerDirection;
+    const curvedRuleEval = japaneseRoadRuleEngine.evaluateRoad({
+      roadId: config.roadId ?? config.name ?? "curved-road",
+      roadName: config.name ?? config.roadId ?? "curved-road",
+      category: lanesPerDir >= 2 ? "urban_arterial" : "local_street",
+      geometryKind: "curved",
+      lengthM: Math.max(2.0, laneProfile.totalLength),
+      lanesPerDirection: lanesPerDir,
+      laneWidthM: config.laneWidth,
+      shoulderWidthM: config.shoulderWidth,
+      medianWidthM: config.medianWidth ?? 0,
+      sidewalkWidthM: config.sidewalkWidth,
+      speedLimitKmh: config.speedLimitSign ?? 40,
+      hasCenterLine: config.hasCenterLine ?? true,
+      hasYellowCenterLine: config.hasYellowCenterLine,
+      hasDoubleYellowCenterLine: config.hasDoubleYellowCenterLine,
+      hasLaneDividers: config.hasWhiteDashedLines !== false,
+      hasShoulderLines: config.hasShoulderLines ?? true,
+      hasCrosswalks: shouldAddCrosswalks,
+      hasStopLines: shouldAddStopLinesForSpan,
+      hasTrafficLights: config.hasTrafficLights ?? true,
+      hasStopText: Boolean(config.hasStopText),
+      centerFeatureOverride: laneProfile.sections[0]?.centerFeature,
+    });
+    group.userData.roadRulePlan = curvedRuleEval.plan;
+    group.userData.roadRuleReport = curvedRuleEval.report;
+
     const curvedStopWidth = resolveStopLineWidth(lanesPerDir);
     const curvedStopOffsetFromCross =
       JAPANESE_ROAD_LAW_SPEC.crosswalk.curvedDepthM * 0.5 +

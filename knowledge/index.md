@@ -15,7 +15,7 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 48本）
+## 現行アーキテクチャ SSOT（Active: 49本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
 - [069-full-modernization-overhaul.md](./069-full-modernization-overhaul.md): 全面モダン化リファクタリング（Phase 0〜3: 品質・単一GIS座標系・描画/物理/GLB最適化・テスト＆OKF基盤刷新）
@@ -33,6 +33,7 @@ trust_signals:
 - [050-shibuya-109-scramble-square-photorealistic-modeling-and-signage.md](./050-shibuya-109-scramble-square-photorealistic-modeling-and-signage.md): SHIBUYA 109・渋谷スクランブルスクエアのフォトリアル3Dモデリング・実写テクスチャ・夜間発光サイネージ刷新
 
 ### 道路・車線・歩道・信号・8系統インフラ
+- [071-japanese-road-rule-engine.md](./071-japanese-road-rule-engine.md): 日本の道路交通法・道路構造令・標識令 準拠ルールエンジン設計と全系統再構築
 - [070-japanese-road-traffic-law-lane-system.md](./070-japanese-road-traffic-law-lane-system.md): 日本の道路交通法・標識令・道路構造令 準拠車線システム統一設計
 - [002-japanese-road-system.md](./002-japanese-road-system.md): 日本の道路生成システムと路面表現（視覚的凸凹と物理的平坦化）
 - [045-elimination-of-invisible-colliders-and-road-clearance.md](./045-elimination-of-invisible-colliders-and-road-clearance.md): 道路網における「見えない壁」の完全根絶と道路空間クリアランス設計
