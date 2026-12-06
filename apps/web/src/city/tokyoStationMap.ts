@@ -657,11 +657,16 @@ export class TokyoStationMap {
     for (let i = 0; i < posAttr.count; i++) {
       const vx = posAttr.getX(i);
       const vz = posAttr.getZ(i);
+      // Why 渋谷盆地内の CityWideGroundMesh 頂点を -0.55m に沈め、盆地外も <= 0 に制限するか:
+      // 166.7m 間隔の粗い PlaneGeometry 頂点を sampleShibuyaTerrainY(vx, vz) で +Y へ持ち上げると、
+      // 渋谷盆地外周のコサインテーパーおよび隣接する平坦道路（例: 外苑東通り x=-380..-367, y=0）を
+      // 巨大な濃紺三角形が斜めに突き破って最大 +2.3m もの「黒い闇の平面」を空中に露出させてしまうため。
+      // 渋谷盆地の起伏は直下で構築する 8m 解像度 ShibuyaTerrainMesh（最低 y ≈ -0.435m）が全面カバーする。
       const isInShibuyaBasin = vx >= -1944 && vx < -395 && vz >= -680 && vz <= 1360;
       const terrainDeltaY = isInShibuyaBasin
-        ? sampleShibuyaTerrainY(vx, vz) - 1.5
+        ? -0.55
         : vx >= -395 && vx <= 1200 && vz >= -1200 && vz <= 1400
-          ? getRelativeTerrainDisplacement(vx, vz)
+          ? Math.min(0, getRelativeTerrainDisplacement(vx, vz))
           : 0;
       posAttr.setY(i, terrainDeltaY);
     }

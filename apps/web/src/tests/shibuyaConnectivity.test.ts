@@ -895,4 +895,41 @@ describe("渋谷・道玄坂・センター街マップ接続性と走行可能�
     );
     expect(cityMap).toBeDefined();
   }, 45_000);
+
+  it("回帰テスト6: CityWideGroundMesh の全頂点 Y が <= 0（渋谷盆地内 x < -395 では -0.55m 以下）に収まり、路面や ShibuyaTerrainMesh を突き破らないことを保証する", () => {
+    const { scene } = shared;
+    const groundMesh = scene.getObjectByName("CityWideGroundMesh") as THREE.Mesh | undefined;
+    expect(groundMesh).toBeDefined();
+    expect(groundMesh!.position.y).toBeLessThanOrEqual(0);
+
+    const posAttr = groundMesh!.geometry.getAttribute("position");
+    expect(posAttr.count).toBeGreaterThan(0);
+
+    let maxLocalY = -Infinity;
+    let maxShibuyaBasinLocalY = -Infinity;
+    let shibuyaBasinVertexCount = 0;
+
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const vx = posAttr.getX(i);
+      const vy = posAttr.getY(i);
+      const vz = posAttr.getZ(i);
+
+      if (vy > maxLocalY) {
+        maxLocalY = vy;
+      }
+      const isInShibuyaBasin = vx >= -1944 && vx < -395 && vz >= -680 && vz <= 1360;
+      if (isInShibuyaBasin) {
+        shibuyaBasinVertexCount += 1;
+        if (vy > maxShibuyaBasinLocalY) {
+          maxShibuyaBasinLocalY = vy;
+        }
+      }
+    }
+
+    expect(shibuyaBasinVertexCount).toBeGreaterThan(0);
+    // 大東京全域で基礎地面が路面 (y = 0) を突き破らないこと
+    expect(maxLocalY).toBeLessThanOrEqual(0);
+    // 渋谷盆地内では ShibuyaTerrainMesh（最低 y ≈ -0.435m）より下の -0.55m 以下へ沈んでいること
+    expect(maxShibuyaBasinLocalY).toBeLessThanOrEqual(-0.55 + 1e-6);
+  });
 });
