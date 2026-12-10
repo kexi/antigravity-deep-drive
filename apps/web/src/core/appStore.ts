@@ -88,6 +88,7 @@ export const AppUrlQuerySchema = z.object({
   autostart: z.boolean().optional(),
   debugLanes: z.boolean().optional(),
   boost: z.boolean().optional(),
+  drivingRules: z.boolean().optional(),
 });
 
 export type ParsedAppUrlQuery = z.infer<typeof AppUrlQuerySchema>;
@@ -151,6 +152,7 @@ export function parseAppUrlQuery(search: string): ParsedAppUrlQuery {
     autostart: parseOptionalBooleanFlag(params.get("autostart")),
     debugLanes: parseOptionalBooleanFlag(params.get("debugLanes")),
     boost: parseOptionalBooleanFlag(params.get("boost") ?? params.get("shaderBoost")),
+    drivingRules: parseOptionalBooleanFlag(params.get("rules") ?? params.get("drivingRules")),
   });
 }
 
@@ -167,6 +169,7 @@ export interface AppState {
   motionBlurEnabled: boolean;
   boostEnabled: boolean;
   shaderPrebuilt: boolean;
+  drivingRulesEnabled: boolean;
   locale: SupportedLocale;
   isTitleScreenDismissed: boolean;
   isWarpStreamingInProgress: boolean;
@@ -196,6 +199,7 @@ const DEFAULT_APP_STATE: AppState = {
   motionBlurEnabled: true,
   boostEnabled: false,
   shaderPrebuilt: false,
+  drivingRulesEnabled: true,
   locale: "ja",
   isTitleScreenDismissed: false,
   isWarpStreamingInProgress: false,

@@ -245,6 +245,16 @@
                 </a>
                 <button
                   type="button"
+                  class="hud-settings-toggle-btn"
+                  id="desktop-settings-toggle-btn"
+                  title="環境・エリア・時間・画質などの設定パネルを開く"
+                  aria-expanded="false"
+                  aria-controls="hud-controls-drawer"
+                >
+                  ⚙ 設定
+                </button>
+                <button
+                  type="button"
                   class="hud-ui-toggle-btn"
                   id="hud-ui-toggle-btn"
                   title="UI全パネルを非表示にして3D視界に集中する [Tab]"
@@ -308,6 +318,14 @@
             </button>
             <button type="button" class="quick-chip-btn" id="quick-lang-btn">🌐 日本語</button>
             <button type="button" class="quick-chip-btn" id="quick-reset-btn">位置リセット</button>
+            <button
+              type="button"
+              class="quick-chip-btn active"
+              id="quick-rules-btn"
+              title="交通ルール・安全運転評価 ON/OFF [1]"
+            >
+              🛡 ルール: ON
+            </button>
             <button
               type="button"
               class="quick-chip-btn"
@@ -603,6 +621,35 @@
             </div>
           </div>
 
+          <!-- 交通ルール・安全運転評価システム [1] -->
+          <div class="control-panel">
+            <span class="panel-label"
+              ><span id="driving-rules-panel-prefix">交通ルール判定 (Traffic Rules) [1] — </span>
+              <span id="hud-driving-rules-badge">ON (100 · S)</span></span
+            >
+            <div class="btn-group" id="driving-rules-buttons">
+              <button
+                type="button"
+                class="hud-btn active"
+                id="driving-rules-on-btn"
+                data-driving-rules="on"
+              >
+                ON (評価有効)
+              </button>
+              <button
+                type="button"
+                class="hud-btn"
+                id="driving-rules-off-btn"
+                data-driving-rules="off"
+              >
+                OFF (フリー走行)
+              </button>
+              <button type="button" class="hud-btn" id="reset-driving-rules-btn">
+                スコア・履歴リセット
+              </button>
+            </div>
+          </div>
+
           <!-- 道路標識作成・配置システム -->
           <div class="control-panel">
             <span class="panel-label" id="sign-builder-panel-label">道路標識ビルダー [M]</span>
@@ -638,6 +685,9 @@
           </div>
         </div>
       </div>
+
+      <!-- リアルタイム交通ルール・安全運転評価 HUD マウント -->
+      <div id="driving-rule-hud-mount"></div>
 
       <!-- フッター -->
       <div class="hud-footer">

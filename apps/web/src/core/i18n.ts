@@ -258,6 +258,13 @@ export interface UiTranslationDictionary {
   uiVisibilityOnBtn: string;
   uiVisibilityOffBtn: string;
   githubLinkAria: string;
+  quickRulesOn: string;
+  quickRulesOff: string;
+  quickRulesTitle: string;
+  panelDrivingRulesPrefix: string;
+  drivingRulesOnBtn: string;
+  drivingRulesOffBtn: string;
+  drivingRulesResetBtn: string;
 }
 
 /**
@@ -1213,7 +1220,7 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     controlsGuideLine2:
       "<kbd>マウス移動</kbd> 自由視線 | <kbd>Shift+Q</kbd>/<kbd>Shift+E</kbd> 左右ミラー | <kbd>I</kbd> ルームミラー | <kbd>K</kbd> 計器・ナビ | <kbd>U</kbd>/<kbd>O</kbd> 左右目視 | <kbd>J</kbd>/<kbd>L</kbd> 首振り | <kbd>V</kbd> 正面",
     controlsGuideLine3:
-      "<kbd>Tab</kbd> UI OFF切替 | <kbd>P</kbd> エリア切替 | <kbd>C</kbd> 視点切替 | <kbd>T</kbd> 時間切替 | <kbd>G</kbd> 路面状態 | <kbd>X</kbd> ワイパー切替 | <kbd>B</kbd> モーションブラー | <kbd>F</kbd> 画質切替 | <kbd>H</kbd>/<kbd>[</kbd>/<kbd>]</kbd> エンジン音・音量 | <kbd>M</kbd> 標識作成 | <kbd>Y</kbd> アセット管理 | <kbd>N</kbd> 言語切替",
+      "<kbd>Tab</kbd> UI OFF切替 | <kbd>1</kbd> 交通ルール切替 | <kbd>P</kbd> エリア切替 | <kbd>C</kbd> 視点切替 | <kbd>T</kbd> 時間切替 | <kbd>G</kbd> 路面状態 | <kbd>X</kbd> ワイパー切替 | <kbd>B</kbd> モーションブラー | <kbd>F</kbd> 画質切替 | <kbd>H</kbd>/<kbd>[</kbd>/<kbd>]</kbd> エンジン音・音量 | <kbd>M</kbd> 標識作成 | <kbd>Y</kbd> アセット管理 | <kbd>N</kbd> 言語切替",
     controlsGuideLine4:
       "<kbd>Switch ProCon 1</kbd> <kbd>Lスティック</kbd> 操舵・視線 | <kbd>ZR</kbd>/<kbd>A</kbd> 加速 | <kbd>ZL</kbd>/<kbd>B</kbd> 制動 | <kbd>Y</kbd> サイド | <kbd>Rスティック</kbd> 視線 | <kbd>L</kbd>/<kbd>R</kbd> 左右ミラー | <kbd>十字</kbd> ミラー・ナビ・ワイパー・時間 | <kbd>L3</kbd> 路面 | <kbd>X</kbd> 視点 | <kbd>-</kbd>/<kbd>+</kbd> エリア/リセット | <kbd>Capture</kbd> 画質",
     blurStatusActive: "MOTION BLUR: ACTIVE",
@@ -1327,6 +1334,13 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     uiVisibilityOnBtn: "UI表示 (ON)",
     uiVisibilityOffBtn: "UI OFF (没入モード) [Tab]",
     githubLinkAria: "GitHub リポジトリを開く（新しいタブ）",
+    quickRulesOn: "🛡 ルール: ON",
+    quickRulesOff: "🛡 ルール: OFF",
+    quickRulesTitle: "交通ルール・安全運転評価 ON/OFF [1]",
+    panelDrivingRulesPrefix: "交通ルール判定 (Traffic Rules) [1] — ",
+    drivingRulesOnBtn: "ON (評価有効)",
+    drivingRulesOffBtn: "OFF (フリー走行)",
+    drivingRulesResetBtn: "スコア・履歴リセット",
   },
   en: {
     documentTitle: "Antigravity Deep Drive - Tokyo 3D Driving Simulator",
@@ -1428,7 +1442,7 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     controlsGuideLine2:
       "<kbd>Mouse</kbd> Free Look | <kbd>Shift+Q</kbd>/<kbd>Shift+E</kbd> L/R Mirror | <kbd>I</kbd> Rearview | <kbd>K</kbd> Nav | <kbd>U</kbd>/<kbd>O</kbd> Blind Spot | <kbd>J</kbd>/<kbd>L</kbd> Turn Head | <kbd>V</kbd> Front",
     controlsGuideLine3:
-      "<kbd>Tab</kbd> UI ON/OFF | <kbd>P</kbd> Area | <kbd>C</kbd> Camera | <kbd>T</kbd> Time | <kbd>G</kbd> Surface | <kbd>X</kbd> Wiper | <kbd>B</kbd> Blur | <kbd>F</kbd> Graphics | <kbd>H</kbd>/<kbd>[</kbd>/<kbd>]</kbd> Engine Sound/Vol | <kbd>M</kbd> Sign Builder | <kbd>Y</kbd> Assets | <kbd>N</kbd> Language",
+      "<kbd>Tab</kbd> UI ON/OFF | <kbd>1</kbd> Traffic Rules | <kbd>P</kbd> Area | <kbd>C</kbd> Camera | <kbd>T</kbd> Time | <kbd>G</kbd> Surface | <kbd>X</kbd> Wiper | <kbd>B</kbd> Blur | <kbd>F</kbd> Graphics | <kbd>H</kbd>/<kbd>[</kbd>/<kbd>]</kbd> Engine Sound/Vol | <kbd>M</kbd> Sign Builder | <kbd>Y</kbd> Assets | <kbd>N</kbd> Language",
     controlsGuideLine4:
       "<kbd>Switch ProCon 1</kbd> <kbd>L-Stick</kbd> Steer/Gaze | <kbd>ZR</kbd>/<kbd>A</kbd> Accel | <kbd>ZL</kbd>/<kbd>B</kbd> Brake | <kbd>Y</kbd> Handbrake | <kbd>R-Stick</kbd> Gaze | <kbd>L</kbd>/<kbd>R</kbd> L/R Mirror | <kbd>D-Pad</kbd> Mirror/Nav/Wiper/Time | <kbd>L3</kbd> Surface | <kbd>X</kbd> Camera | <kbd>-</kbd>/<kbd>+</kbd> Area/Reset | <kbd>Capture</kbd> Graphics",
     blurStatusActive: "MOTION BLUR: ACTIVE",
@@ -1542,6 +1556,13 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     uiVisibilityOnBtn: "UI ON",
     uiVisibilityOffBtn: "UI OFF (Immersive) [Tab]",
     githubLinkAria: "GitHub repository (opens in new tab)",
+    quickRulesOn: "🛡 Rules: ON",
+    quickRulesOff: "🛡 Rules: OFF",
+    quickRulesTitle: "Toggle Traffic Rules & Safety Score [1]",
+    panelDrivingRulesPrefix: "Traffic Rules [1] — ",
+    drivingRulesOnBtn: "ON (Active)",
+    drivingRulesOffBtn: "OFF (Free Drive)",
+    drivingRulesResetBtn: "Reset Score & Log",
   },
   zh: {
     documentTitle: "Antigravity Deep Drive - 东京站・涩谷 3D驾驶模拟器",
@@ -1643,7 +1664,7 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     controlsGuideLine2:
       "<kbd>鼠标移动</kbd> 自由视线 | <kbd>Shift+Q</kbd>/<kbd>Shift+E</kbd> 左右后视镜 | <kbd>I</kbd> 内后视镜 | <kbd>K</kbd> 仪表・导航 | <kbd>U</kbd>/<kbd>O</kbd> 左右盲区 | <kbd>J</kbd>/<kbd>L</kbd> 转头 | <kbd>V</kbd> 正前",
     controlsGuideLine3:
-      "<kbd>Tab</kbd> UI显隐 | <kbd>P</kbd> 区域切换 | <kbd>C</kbd> 视角切换 | <kbd>T</kbd> 时间切换 | <kbd>G</kbd> 路面状态 | <kbd>X</kbd> 雨刷切换 | <kbd>B</kbd> 动态模糊 | <kbd>F</kbd> 画质切换 | <kbd>H</kbd>/<kbd>[</kbd>/<kbd>]</kbd> 引擎音效・音量 | <kbd>M</kbd> 标志生成 | <kbd>Y</kbd> 资产管理 | <kbd>N</kbd> 语言切换",
+      "<kbd>Tab</kbd> UI显隐 | <kbd>1</kbd> 交规开关 | <kbd>P</kbd> 区域切换 | <kbd>C</kbd> 视角切换 | <kbd>T</kbd> 时间切换 | <kbd>G</kbd> 路面状态 | <kbd>X</kbd> 雨刷切换 | <kbd>B</kbd> 动态模糊 | <kbd>F</kbd> 画质切换 | <kbd>H</kbd>/<kbd>[</kbd>/<kbd>]</kbd> 引擎音效・音量 | <kbd>M</kbd> 标志生成 | <kbd>Y</kbd> 资产管理 | <kbd>N</kbd> 语言切换",
     controlsGuideLine4:
       "<kbd>Switch ProCon 1</kbd> <kbd>左摇杆</kbd> 转向・视线 | <kbd>ZR</kbd>/<kbd>A</kbd> 加速 | <kbd>ZL</kbd>/<kbd>B</kbd> 刹车 | <kbd>Y</kbd> 手刹 | <kbd>右摇杆</kbd> 视线 | <kbd>L</kbd>/<kbd>R</kbd> 左右后视镜 | <kbd>十字键</kbd> 后视镜・导航・雨刷・时间 | <kbd>L3</kbd> 路面 | <kbd>X</kbd> 视角 | <kbd>-</kbd>/<kbd>+</kbd> 区域/重置 | <kbd>Capture</kbd> 画质",
     blurStatusActive: "MOTION BLUR: ACTIVE",
@@ -1756,6 +1777,13 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     uiVisibilityOnBtn: "显示UI (ON)",
     uiVisibilityOffBtn: "隐藏UI (沉浸模式) [Tab]",
     githubLinkAria: "GitHub 代码仓库（在新标签页中打开）",
+    quickRulesOn: "🛡 交规: ON",
+    quickRulesOff: "🛡 交规: OFF",
+    quickRulesTitle: "交通规则与安全驾驶评分开关 [1]",
+    panelDrivingRulesPrefix: "交通规则判定 [1] — ",
+    drivingRulesOnBtn: "开启 (评分)",
+    drivingRulesOffBtn: "关闭 (自由驾驶)",
+    drivingRulesResetBtn: "重置分数与记录",
   },
 };
 
@@ -2444,6 +2472,11 @@ export function applyDocumentTranslations(
   setText("#title-open-asset-manager-btn", dict.openAssetManagerBtn);
   setText("#quick-asset-manager-btn", dict.quickAssetManagerBtn);
   setAttr("#quick-asset-manager-btn", "title", dict.quickAssetManagerTitle);
+  setAttr("#quick-rules-btn", "title", dict.quickRulesTitle);
+  setText("#driving-rules-panel-prefix", dict.panelDrivingRulesPrefix);
+  setText("#driving-rules-on-btn", dict.drivingRulesOnBtn);
+  setText("#driving-rules-off-btn", dict.drivingRulesOffBtn);
+  setText("#reset-driving-rules-btn", dict.drivingRulesResetBtn);
   setText("#gamepad-panel-label", dict.panelGamepadLabel);
 
   // 言語ボタンの active 状態同期

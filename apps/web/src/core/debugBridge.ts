@@ -14,6 +14,7 @@ export interface DebugBridgeApis {
   signals?: unknown;
   sidewalks?: unknown;
   roadSystems?: unknown;
+  drivingRules?: unknown;
   dev?: unknown;
 }
 
@@ -24,6 +25,7 @@ const DEBUG_GLOBAL_KEYS = [
   "__DEEP_DRIVE_SIGNALS__",
   "__DEEP_DRIVE_SIDEWALKS__",
   "__DEEP_DRIVE_ROAD_SYSTEMS__",
+  "__DEEP_DRIVE_RULES__",
   "__DEEP_DRIVE_DEV__",
 ] as const;
 
@@ -68,6 +70,9 @@ export function installDebugBridge(apis: DebugBridgeApis, search?: string): bool
   }
   if (apis.roadSystems !== undefined) {
     win.__DEEP_DRIVE_ROAD_SYSTEMS__ = apis.roadSystems;
+  }
+  if (apis.drivingRules !== undefined) {
+    win.__DEEP_DRIVE_RULES__ = apis.drivingRules;
   }
   if (apis.dev !== undefined) {
     win.__DEEP_DRIVE_DEV__ = apis.dev;

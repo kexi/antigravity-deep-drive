@@ -3,6 +3,7 @@ import { PhysicsWorld } from "./physics/physicsWorld";
 import { VehiclePhysics } from "./physics/vehicle";
 import { CarModel } from "./vehicle/carModel";
 import { TokyoStationMap, type DriveAreaId } from "./city/tokyoStationMap";
+import { NpcTrafficSystem } from "./city/npcTrafficSystem";
 import {
   OpenWorldStreamingSystem,
   type OpenWorldStreamingStatus,
@@ -67,6 +68,8 @@ import {
   sampleShibuyaTerrainY,
 } from "./openData/gsiPlateauLoader";
 import { mountReactHudBridge, type ReactHudBridgeHandle } from "./ui/AppHudBridge";
+import { mountDrivingRuleHud, type DrivingRuleHudHandle } from "./ui/DrivingRuleHud";
+import { DrivingTrafficRuleEngine, SpatialRoadRuleIndex } from "./rules";
 import type {
   CameraMode,
   GazePreset,
@@ -260,6 +263,7 @@ async function bootstrap(): Promise<void> {
     graphicsQuality: initialQuality,
     motionBlurEnabled: initialGraphicsPreset.postProcessMotionBlur,
     boostEnabled: parseBoostOption(window.location),
+    drivingRulesEnabled: urlQuery.drivingRules ?? true,
     locale: initialLocale,
   });
 
@@ -302,6 +306,11 @@ async function bootstrap(): Promise<void> {
   const hudGraphicsBadge = document.getElementById("hud-graphics-badge");
   const hudBoostBadge = document.getElementById("hud-boost-badge");
   const quickSoundBtn = document.getElementById("quick-sound-btn") as HTMLButtonElement | null;
+  const quickRulesBtn = document.getElementById("quick-rules-btn") as HTMLButtonElement | null;
+  const hudDrivingRulesBadge = document.getElementById("hud-driving-rules-badge");
+  const resetDrivingRulesBtn = document.getElementById(
+    "reset-driving-rules-btn",
+  ) as HTMLButtonElement | null;
   const gisAreaHeader = document.getElementById("gis-area-header");
   const gisCoordDisplay = document.getElementById("gis-coord-display");
   const gisRoadDisplay = document.getElementById("gis-road-display");
@@ -337,6 +346,9 @@ async function bootstrap(): Promise<void> {
   );
   const boostBtns = document.querySelectorAll<HTMLButtonElement>(
     "#boost-buttons button, #title-boost-buttons button",
+  );
+  const drivingRulesBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#driving-rules-buttons button[data-driving-rules]",
   );
 
   type LoadingStageKey =
@@ -442,8 +454,18 @@ async function bootstrap(): Promise<void> {
     streamingSystem.setChunkBoundObjectCount(chunkId as WorldChunkId, count);
   }
 
-  // 車線デバッグ可視化
+  // 車線デバッグ可視化 & Instanced NPC 交通車両システム & リアルタイム交通ルールエンジン
   const laneGraph = cityMap.getLaneGraph();
+  const roadInfrastructure = cityMap.getRoadInfrastructure();
+  const trafficSignalController = cityMap.getTrafficSignalController();
+  const sidewalkSystem = cityMap.getSidewalkSystem();
+  const spatialRuleIndex = new SpatialRoadRuleIndex(laneGraph, roadInfrastructure.signs());
+  const drivingRuleEngine = new DrivingTrafficRuleEngine(
+    spatialRuleIndex,
+    store.get("drivingRulesEnabled"),
+  );
+  const npcTraffic = new NpcTrafficSystem(laneGraph, { maxVehicles: 56 });
+  scene.add(npcTraffic.group);
   let laneDebugOverlayGroup: THREE.Group | null = null;
   const setDebugLanesVisible = (enabled: boolean): boolean => {
     if (enabled && !laneDebugOverlayGroup) {
@@ -513,6 +535,7 @@ async function bootstrap(): Promise<void> {
   let lastUrlSyncHeadingDeg = Number.NaN;
   let lastSyncedUrlString = "";
   let reactHudHandle: ReactHudBridgeHandle | null = null;
+  let drivingRuleHudHandle: DrivingRuleHudHandle | null = null;
 
   const syncBrowserUrlWithGps = (
     snapshot: { x: number; z: number; lat: number; lon: number; headingDeg: number },
@@ -653,6 +676,69 @@ async function bootstrap(): Promise<void> {
       },
     });
   }
+
+  const syncDrivingRuleUiTexts = (): void => {
+    const enabled = store.get("drivingRulesEnabled");
+    const snap = drivingRuleEngine.getSnapshot();
+    const dict = getUiTranslations(i18n.getLocale());
+    if (quickRulesBtn) {
+      quickRulesBtn.textContent = enabled ? dict.quickRulesOn : dict.quickRulesOff;
+      quickRulesBtn.classList.toggle("active", enabled);
+    }
+    drivingRulesBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.drivingRules === (enabled ? "on" : "off"));
+    });
+    if (hudDrivingRulesBadge) {
+      hudDrivingRulesBadge.textContent = enabled ? `ON (${snap.score} · ${snap.grade})` : "OFF";
+    }
+  };
+
+  const setDrivingRulesEnabled = (enabled: boolean, source: string): void => {
+    store.setState({ drivingRulesEnabled: enabled });
+    drivingRuleEngine.setEnabled(enabled);
+    const snap = drivingRuleEngine.getSnapshot();
+    drivingRuleHudHandle?.updateSnapshot(snap);
+    syncDrivingRuleUiTexts();
+    logger.info("driving-rules", "driving_rules.toggle", "交通ルール評価システム切替", {
+      enabled,
+      source,
+      score: snap.score,
+    });
+  };
+
+  const resetDrivingRuleSession = (source: string): void => {
+    const snap = drivingRuleEngine.resetSession();
+    drivingRuleHudHandle?.updateSnapshot(snap);
+    syncDrivingRuleUiTexts();
+    logger.info("driving-rules", "driving_rules.reset", "交通ルール評価スコアをリセット", {
+      source,
+    });
+  };
+
+  const drivingRuleHudContainer = document.getElementById("driving-rule-hud-mount");
+  if (drivingRuleHudContainer) {
+    drivingRuleHudHandle = mountDrivingRuleHud(drivingRuleHudContainer, {
+      store,
+      initialSnapshot: drivingRuleEngine.getSnapshot(),
+      onToggleEnabled: (next) => setDrivingRulesEnabled(next, "hud"),
+      onResetSession: () => resetDrivingRuleSession("hud"),
+    });
+  }
+  quickRulesBtn?.addEventListener("click", () => {
+    setDrivingRulesEnabled(!store.get("drivingRulesEnabled"), "quickbar");
+  });
+  drivingRulesBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setDrivingRulesEnabled(btn.dataset.drivingRules === "on", "drawer");
+    });
+  });
+  resetDrivingRulesBtn?.addEventListener("click", () => {
+    resetDrivingRuleSession("drawer");
+  });
+  inputManager.onDrivingRulesToggle = () => {
+    setDrivingRulesEnabled(!store.get("drivingRulesEnabled"), "keyboard");
+  };
+  syncDrivingRuleUiTexts();
 
   // --- 各種サブシステム状態制御ヘルパー ---
   const setWiperMode = (mode: WiperMode): void => {
@@ -961,6 +1047,7 @@ async function bootstrap(): Promise<void> {
           yawRadians: spawn.yawRadians,
         };
         vehiclePhysics.resetPosition(spawn.position, spawn.yawRadians);
+        drivingRuleEngine.notifyTeleportOrReset();
         syncAreaButtons(area);
         updateGpsDisplays(spawn.position, spawn.yawRadians, true);
 
@@ -1461,6 +1548,7 @@ async function bootstrap(): Promise<void> {
     setBlurMode(store.get("motionBlurEnabled"));
     syncGraphicsHudTexts();
     syncBoostHudTexts();
+    syncDrivingRuleUiTexts();
     syncGamepadHudStatus();
     syncStreamingHudAndBanner(streamingSystem.getStatus());
   });
@@ -1469,6 +1557,7 @@ async function bootstrap(): Promise<void> {
   inputManager.onResetVehicle = () => {
     setTurnSignalState("off", "reset");
     vehiclePhysics.resetPosition(activeSpawnTransform.position, activeSpawnTransform.yawRadians);
+    drivingRuleEngine.notifyTeleportOrReset();
     cityMap.updateDistanceCulling(activeSpawnTransform.position, 380, true);
     updateGpsDisplays(activeSpawnTransform.position, activeSpawnTransform.yawRadians, true);
     logger.info("vehicle", "vehicle.reset", "Vehicle reset to start position", {
@@ -1491,6 +1580,7 @@ async function bootstrap(): Promise<void> {
     },
     onPlaceSign: (spec) => {
       const created = cityMap.addCustomRoadSign(spec);
+      drivingRuleEngine.syncRoadSigns(roadInfrastructure.signs());
       vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
       vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
       cityMap.setNightMode(weatherSystem.shouldEnableHeadlights());
@@ -1499,6 +1589,7 @@ async function bootstrap(): Promise<void> {
     },
     onRemoveSign: (id) => {
       const removed = cityMap.removeCustomRoadSign(id);
+      drivingRuleEngine.syncRoadSigns(roadInfrastructure.signs());
       vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
       vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
       renderer.shadowMap.needsUpdate = true;
@@ -1551,6 +1642,7 @@ async function bootstrap(): Promise<void> {
         onApplySignToScene: (sign) => {
           cityMap.removeCustomRoadSign(sign.id);
           cityMap.addCustomRoadSign(sign);
+          drivingRuleEngine.syncRoadSigns(roadInfrastructure.signs());
           vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
           vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
           cityMap.setNightMode(weatherSystem.shouldEnableHeadlights());
@@ -1558,6 +1650,7 @@ async function bootstrap(): Promise<void> {
         },
         onRemoveSignFromScene: (signId) => {
           cityMap.removeCustomRoadSign(signId);
+          drivingRuleEngine.syncRoadSigns(roadInfrastructure.signs());
           vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
           vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
           renderer.shadowMap.needsUpdate = true;
@@ -1721,6 +1814,7 @@ async function bootstrap(): Promise<void> {
     const targetPos = new THREE.Vector3(x, groundY + 0.62, z);
     activeSpawnTransform = { position: targetPos.clone(), yawRadians: headingRad };
     vehiclePhysics.resetPosition(targetPos, headingRad);
+    drivingRuleEngine.notifyTeleportOrReset();
     const speedMs = speedKmh / 3.6;
     const status = streamingSystem.updateFrame({
       vehicleX: x,
@@ -1752,9 +1846,6 @@ async function bootstrap(): Promise<void> {
   window.addEventListener("popstate", handlePopState);
 
   // デバッグブリッジ（DEV 環境または ?debug=1 時のみ公開）
-  const trafficSignalController = cityMap.getTrafficSignalController();
-  const sidewalkSystem = cityMap.getSidewalkSystem();
-  const roadInfrastructure = cityMap.getRoadInfrastructure();
   installDebugBridge({
     laneGraph,
     streaming: {
@@ -1798,11 +1889,18 @@ async function bootstrap(): Promise<void> {
     },
     roadSystems: {
       getFullSummary: () => roadInfrastructure.getFullSummary(),
+      evaluateRuleConsistency: () => roadInfrastructure.evaluateRuleConsistency(),
       auditAll: () =>
         roadInfrastructure.auditAll(scene, {
           elevationSampler: sampleShibuyaTerrainY,
           elevationRegionFilter: (x) => x < -395,
         }),
+    },
+    drivingRules: {
+      getSnapshot: () => drivingRuleEngine.getSnapshot(),
+      setEnabled: (enabled: boolean) => setDrivingRulesEnabled(enabled, "debug"),
+      resetSession: () => resetDrivingRuleSession("debug"),
+      engine: drivingRuleEngine,
     },
     dev: {
       store,
@@ -1968,6 +2066,36 @@ async function bootstrap(): Promise<void> {
     const puddleEnvParams = weatherSystem.getPuddleEnvironmentParams();
     cityMap.updateRainWetness(weatherSystem.wetness, currentTime * 0.001, puddleEnvParams);
     cityMap.updateTrafficSignals(dt);
+    npcTraffic.update({
+      dt,
+      playerPos: carPos,
+      headlightsOn: weatherSystem.shouldEnableHeadlights(),
+      nightFactor: puddleEnvParams.nightFactor ?? 0.0,
+      trafficSignalController,
+    });
+
+    const drivingRuleResult =
+      store.get("isTitleScreenDismissed") && !store.get("isWarpStreamingInProgress")
+        ? drivingRuleEngine.update({
+            dt,
+            enabled: store.get("drivingRulesEnabled"),
+            position: { x: carPos.x, z: carPos.z },
+            headingRad: vehicleState.headingAngle,
+            speedKmh: vehicleState.speedKmh,
+            gear: vehicleState.gear,
+            turnSignal: vehicleState.turnSignal,
+            longitudinalG: vehicleState.longitudinalG ?? 0,
+            lateralG: vehicleState.lateralG ?? 0,
+            trafficSignalController,
+            isPointOnSidewalk: (x, z) => sidewalkSystem.isPointOnSidewalk(x, z),
+            checkNpcProximity: (x, z, headingRad) =>
+              npcTraffic.checkPlayerProximity(x, z, headingRad),
+          })
+        : null;
+    if (drivingRuleResult?.triggeredViolation) {
+      drivingRuleHudHandle?.updateSnapshot(drivingRuleResult.snapshot);
+      syncDrivingRuleUiTexts();
+    }
 
     carModel.setWindshieldEnvironment(puddleEnvParams);
     carModel.update(dt, vehicleState, weatherSystem.rainIntensity);
@@ -2107,6 +2235,10 @@ async function bootstrap(): Promise<void> {
           sceneSummary: streetContext.sceneSummary,
         },
       });
+      if (drivingRuleResult) {
+        drivingRuleHudHandle?.updateSnapshot(drivingRuleResult.snapshot);
+        syncDrivingRuleUiTexts();
+      }
       syncStreamingHudAndBanner(streamingSystem.getStatus());
     }
   };
@@ -2127,10 +2259,12 @@ async function bootstrap(): Promise<void> {
     window.removeEventListener("keydown", handleTitleStartKeyDown);
     window.removeEventListener("popstate", handlePopState);
     unsubscribeI18n();
+    drivingRuleHudHandle?.unmount();
     reactHudHandle?.unmount();
     uninstallDebugBridge();
 
     renderPipeline.dispose();
+    npcTraffic.dispose();
     carModel.dispose();
     cityMap.dispose();
     weatherSystem.dispose();

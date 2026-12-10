@@ -4,7 +4,7 @@ import { AppStore, DRIVE_AREA_IDS, parseAppUrlQuery } from "../core/appStore";
 describe("AppStore & parseAppUrlQuery - 型付き状態ストアおよび Zod URL クエリ検証", () => {
   it("parseAppUrlQuery が有効な全クエリパラメータを正しく型検証・正規化することを保証する", () => {
     const parsed = parseAppUrlQuery(
-      "?area=skytree&lat=35.71006&lon=139.8107&heading=90&time=night&weather=rain&surface=puddle&graphics=medium&camera=chase&gaze=left_mirror&yaw=-15&pitch=5&blinker=hazard&lang=en&hud=0&autostart=1&debugLanes=true&boost=on",
+      "?area=skytree&lat=35.71006&lon=139.8107&heading=90&time=night&weather=rain&surface=puddle&graphics=medium&camera=chase&gaze=left_mirror&yaw=-15&pitch=5&blinker=hazard&lang=en&hud=0&autostart=1&debugLanes=true&boost=on&rules=0",
     );
 
     expect(DRIVE_AREA_IDS).toHaveLength(6);
@@ -26,6 +26,8 @@ describe("AppStore & parseAppUrlQuery - 型付き状態ストアおよび Zod UR
     expect(parsed.autostart).toBe(true);
     expect(parsed.debugLanes).toBe(true);
     expect(parsed.boost).toBe(true);
+    expect(parsed.drivingRules).toBe(false);
+    expect(parseAppUrlQuery("?drivingRules=on").drivingRules).toBe(true);
   });
 
   it("parseAppUrlQuery が不正な列挙値・範囲外緯度経度・NaN に対して例外を投げず安全に undefined へフォールバックすることを保証する", () => {
@@ -50,6 +52,10 @@ describe("AppStore & parseAppUrlQuery - 型付き状態ストアおよび Zod UR
     const store = new AppStore({ area: "shibuya", timeOfDay: "sunset" });
     expect(store.get("area")).toBe("shibuya");
     expect(store.get("timeOfDay")).toBe("sunset");
+    expect(store.get("drivingRulesEnabled")).toBe(true);
+    store.setState({ drivingRulesEnabled: false });
+    expect(store.get("drivingRulesEnabled")).toBe(false);
+    store.setState({ drivingRulesEnabled: true });
 
     const globalSpy = vi.fn();
     const areaSpy = vi.fn();

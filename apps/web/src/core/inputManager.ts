@@ -23,6 +23,7 @@ export interface InputEventMap {
   signCreatorToggle: () => void;
   assetManagerToggle: () => void;
   hudVisibilityToggle: () => void;
+  drivingRulesToggle: () => void;
   turnSignalToggle: (target: "left" | "right" | "hazard") => void;
   gazePreset: (preset: GazePreset) => void;
   gazeDragDelta: (deltaYawRad: number, deltaPitchRad: number) => void;
@@ -105,6 +106,7 @@ export class InputManager {
   public onSignCreatorToggle?: () => void;
   public onAssetManagerToggle?: () => void;
   public onHudVisibilityToggle?: () => void;
+  public onDrivingRulesToggle?: () => void;
   public onTurnSignalToggle?: (target: "left" | "right" | "hazard") => void;
   public onGazePreset?: (preset: GazePreset) => void;
   public onGazeDragDelta?: (deltaYawRad: number, deltaPitchRad: number) => void;
@@ -230,6 +232,7 @@ export class InputManager {
       signCreatorToggle: this.onSignCreatorToggle,
       assetManagerToggle: this.onAssetManagerToggle,
       hudVisibilityToggle: this.onHudVisibilityToggle,
+      drivingRulesToggle: this.onDrivingRulesToggle,
       turnSignalToggle: this.onTurnSignalToggle,
       gazePreset: this.onGazePreset,
       gazeDragDelta: this.onGazeDragDelta,
@@ -794,6 +797,16 @@ export class InputManager {
       return;
     }
 
+    const isDrivingRulesToggleKey =
+      key === "1" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+    const isTitleScreenOpen = this.isTitleScreenOverlayOpen();
+    if (isDrivingRulesToggleKey && !this.isModalDialogOpen() && !isTitleScreenOpen) {
+      if (!e.repeat) {
+        this.emitEvent("drivingRulesToggle");
+      }
+      return;
+    }
+
     const isModalOpen = this.isModalDialogOpen();
     if (isModalOpen) {
       return;
@@ -817,7 +830,6 @@ export class InputManager {
       return;
     }
 
-    const isTitleScreenOpen = this.isTitleScreenOverlayOpen();
     const isHudToggleKey = e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey;
     if (isHudToggleKey && !isTitleScreenOpen) {
       // Why Tab キーに UI OFF（HUD全非表示）切替を割り当て preventDefault するか:

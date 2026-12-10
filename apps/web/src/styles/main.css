@@ -170,8 +170,37 @@ html {
   flex: none;
   pointer-events: none;
 }
+.hud-settings-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(15, 23, 42, 0.88);
+  color: #e2e8f0;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+.hud-settings-toggle-btn:hover {
+  background: rgba(30, 58, 138, 0.72);
+  border-color: #7dd3fc;
+  color: #ffffff;
+}
+.hud-settings-toggle-btn[aria-expanded="true"] {
+  background: rgba(37, 99, 235, 0.72);
+  border-color: #60a5fa;
+  color: #ffffff;
+}
 .gis-toggle-btn {
-  display: none;
+  display: inline-flex;
+  align-items: center;
   background: rgba(30, 41, 59, 0.88);
   color: #93c5fd;
   border: 1px solid rgba(96, 165, 250, 0.35);
@@ -181,6 +210,9 @@ html {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+}
+.gis-telemetry-box.is-collapsed-mobile {
+  display: none;
 }
 .gis-toggle-btn[aria-expanded="true"] {
   background: rgba(37, 99, 235, 0.45);
@@ -309,7 +341,8 @@ body.ui-off-mode #ui-overlay .title-box,
 body.ui-off-mode #ui-overlay .mobile-quick-bar,
 body.ui-off-mode #ui-overlay .gis-telemetry-box,
 body.ui-off-mode #ui-overlay .hud-drawer-backdrop,
-body.ui-off-mode #ui-overlay .hud-controls {
+body.ui-off-mode #ui-overlay .hud-controls,
+body.ui-off-mode #ui-overlay .driving-rule-hud-root {
   display: none !important;
 }
 body.ui-off-mode #ui-overlay .footer-left-stack,
@@ -407,25 +440,42 @@ button.quick-chip-btn.menu-trigger[aria-expanded="true"] {
   position: fixed;
   inset: 0;
   z-index: 24;
-  background: rgba(5, 8, 17, 0.55);
+  background: rgba(5, 8, 17, 0.45);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
 }
+.hud-drawer-backdrop.is-open {
+  display: block;
+}
 
-/* コントロールパネル */
+/* コントロールパネル（デスクトップ・モバイル共通の折りたたみドロワー） */
 .hud-controls {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  display: none;
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  width: min(410px, calc(100dvw - 28px));
+  z-index: 32;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
   gap: 8px;
-  max-width: calc(100% - 432px);
   min-width: 0;
-  max-height: calc(100dvh - 265px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: rgba(96, 165, 250, 0.4) transparent;
-  padding-right: 4px;
+  background: rgba(7, 12, 22, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(96, 165, 250, 0.32);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72);
+}
+.hud-controls.is-open {
+  display: flex;
 }
 .hud-controls::-webkit-scrollbar {
   width: 6px;
@@ -441,11 +491,11 @@ button.quick-chip-btn.menu-trigger[aria-expanded="true"] {
   background: rgba(96, 165, 250, 0.6);
 }
 .drawer-header-bar {
-  display: none;
+  display: flex;
   width: 100%;
   justify-content: space-between;
   align-items: center;
-  padding-bottom: 6px;
+  padding-bottom: 8px;
   margin-bottom: 4px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
@@ -1785,4 +1835,387 @@ dialog::backdrop {
   font-size: 0.72rem;
   color: #94a3b8;
   text-align: center;
+}
+
+/* ------------------------------------------------------------------ */
+/* リアルタイム交通ルール・安全運転評価 HUD                              */
+/* ------------------------------------------------------------------ */
+.driving-rule-hud-root {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.driving-rule-off-pill {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  pointer-events: auto;
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.driving-rule-off-pill:hover {
+  background: rgba(30, 41, 59, 0.96);
+  color: #e2e8f0;
+  border-color: rgba(96, 165, 250, 0.55);
+}
+
+.driving-rule-card {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  pointer-events: auto;
+  width: min(328px, calc(100dvw - 32px));
+  background: rgba(10, 16, 28, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 9px 11px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.driving-rule-card-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 日本の規制標識 (323 最高速度) */
+.driving-rule-speed-sign {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 5px solid #dc2626;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #111827;
+  font-weight: 900;
+  font-size: 0.96rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+.driving-rule-speed-sign.is-over-limit {
+  animation: driving-rule-pulse-red 0.75s ease-in-out infinite alternate;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.85);
+}
+
+@keyframes driving-rule-pulse-red {
+  from {
+    transform: scale(1);
+    border-color: #dc2626;
+  }
+  to {
+    transform: scale(1.06);
+    border-color: #ef4444;
+  }
+}
+
+.driving-rule-score-block {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.driving-rule-score-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.driving-rule-score-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.03em;
+}
+
+.driving-rule-score-value {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
+.driving-rule-grade-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 900;
+}
+
+.driving-rule-grade-badge.grade-S {
+  background: rgba(16, 185, 129, 0.25);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.55);
+}
+
+.driving-rule-grade-badge.grade-A {
+  background: rgba(56, 189, 248, 0.22);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+}
+
+.driving-rule-grade-badge.grade-B {
+  background: rgba(250, 204, 21, 0.22);
+  color: #facc15;
+  border: 1px solid rgba(250, 204, 21, 0.5);
+}
+
+.driving-rule-grade-badge.grade-C {
+  background: rgba(251, 146, 60, 0.25);
+  color: #fb923c;
+  border: 1px solid rgba(251, 146, 60, 0.55);
+}
+
+.driving-rule-grade-badge.grade-D {
+  background: rgba(239, 68, 68, 0.25);
+  color: #f87171;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+}
+
+.driving-rule-stats-row {
+  display: flex;
+  gap: 10px;
+  font-size: 0.68rem;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.driving-rule-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.driving-rule-mini-btn {
+  background: rgba(30, 41, 59, 0.9);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.driving-rule-mini-btn:hover,
+.driving-rule-mini-btn.active {
+  background: rgba(37, 99, 235, 0.45);
+  border-color: rgba(96, 165, 250, 0.6);
+  color: #ffffff;
+}
+
+.driving-rule-warnings-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.driving-rule-warn-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.driving-rule-warn-pill.tone-critical {
+  background: rgba(220, 38, 38, 0.3);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+}
+
+.driving-rule-warn-pill.tone-major {
+  background: rgba(234, 88, 12, 0.3);
+  border: 1px solid rgba(251, 146, 60, 0.65);
+  color: #fed7aa;
+}
+
+.driving-rule-warn-pill.tone-minor {
+  background: rgba(202, 138, 4, 0.28);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+}
+
+.driving-rule-warn-pill.tone-info {
+  background: rgba(14, 165, 233, 0.25);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+}
+
+.driving-rule-history-drawer {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-top: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.driving-rule-history-empty {
+  font-size: 0.7rem;
+  color: #94a3b8;
+  text-align: center;
+  padding: 6px 0;
+}
+
+.driving-rule-history-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.driving-rule-history-item {
+  background: rgba(15, 23, 42, 0.72);
+  border-left: 3px solid #f59e0b;
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+
+.driving-rule-history-item.severity-critical {
+  border-left-color: #ef4444;
+}
+
+.driving-rule-history-item.severity-major {
+  border-left-color: #f97316;
+}
+
+.driving-rule-history-item.severity-minor {
+  border-left-color: #eab308;
+}
+
+.driving-rule-history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.driving-rule-history-penalty {
+  color: #fca5a5;
+  font-variant-numeric: tabular-nums;
+}
+
+.driving-rule-history-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.64rem;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.driving-rule-toast {
+  position: fixed;
+  top: max(76px, calc(env(safe-area-inset-top) + 64px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(400px, calc(100dvw - 32px));
+  background: rgba(15, 10, 14, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  border-left-width: 5px;
+  border-radius: 10px;
+  padding: 9px 13px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.68);
+  pointer-events: none;
+}
+
+.driving-rule-toast.severity-major {
+  border-color: rgba(251, 146, 60, 0.7);
+}
+
+.driving-rule-toast.severity-minor {
+  border-color: rgba(250, 204, 21, 0.65);
+}
+
+.driving-rule-toast-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #fef2f2;
+}
+
+.driving-rule-toast-penalty {
+  color: #fca5a5;
+  font-variant-numeric: tabular-nums;
+}
+
+.driving-rule-toast-detail {
+  font-size: 0.74rem;
+  color: #e2e8f0;
+  margin-top: 2px;
+}
+
+.driving-rule-toast-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.66rem;
+  color: #94a3b8;
+  margin-top: 3px;
+}
+
+@media (max-width: 768px) {
+  .driving-rule-card {
+    top: auto;
+    bottom: max(188px, calc(env(safe-area-inset-bottom) + 178px));
+    right: max(10px, env(safe-area-inset-right));
+    width: min(280px, calc(100dvw - 20px));
+    padding: 7px 9px;
+  }
+  .driving-rule-off-pill {
+    top: auto;
+    bottom: max(188px, calc(env(safe-area-inset-bottom) + 178px));
+    right: max(10px, env(safe-area-inset-right));
+  }
+  .driving-rule-speed-sign {
+    width: 36px;
+    height: 36px;
+    border-width: 4px;
+    font-size: 0.82rem;
+  }
+  .driving-rule-toast {
+    top: max(116px, calc(env(safe-area-inset-top) + 108px));
+  }
 }
