@@ -745,15 +745,24 @@ export function createWindshieldMaterial(
         normal = normalize(normal + worldDropPerturb * dropMask * 0.55);
       }
 
-      // フレネル反射率（ガラス基材）
-      float fresnel = pow(1.0 - max(0.0, dot(viewDir, normal)), 3.2);
+      // フレネル反射率（ガラス基材）と物理反射ベクトルによる空・地平線グラデーション映り込み
+      float ndotv = max(0.0, dot(viewDir, normal));
+      float fresnel = pow(1.0 - ndotv, 2.8);
+      vec3 reflDir = reflect(-viewDir, normal);
+      float reflSkyGrad = smoothstep(-0.15, 0.55, reflDir.y);
+      vec3 reflEnvColor = mix(uEnvGroundColor * 0.45, mix(uEnvSkyColor, vec3(0.86, 0.92, 0.99), 0.35), reflSkyGrad);
+      float reflSunSpec = pow(max(0.0, dot(reflDir, normalize(vec3(0.35, 0.65, 0.65)))), 42.0) * (1.0 - uNightFactor * 0.75);
+      reflEnvColor += uSunColor * reflSunSpec * 0.85;
 
-      // ガラス種別ごとの基本トーン（フロント: 高透明UVカットガラス、サイド: JDMグリーンティント、リア: プライバシースモーク）
+      // ガラス種別ごとの基本トーン（フロント: 高透明UVカットガラス、サイド: JDMティント、リア: 濃色プライバシースモーク）
+      // Why リアガラスの不透明度を引き上げるか:
+      // 追従視点でリアガラスが素通しに近すぎると車内の簡易ジオメトリが丸見えになり模型感が出ていたため、
+      // 高級セダンらしい濃色プライバシーガラスと明確な環境反射で外装を引き締める。
       vec4 glassBase = isSideGlass
-        ? vec4(0.018, 0.044, 0.056, 0.068)
-        : (isRearGlass ? vec4(0.016, 0.028, 0.042, 0.115) : vec4(0.015, 0.032, 0.052, 0.042));
-      float fresnelReflectScale = isSideGlass ? 0.30 : (isRearGlass ? 0.32 : 0.24);
-      vec3 glassColor = glassBase.rgb + mix(uEnvSkyColor, vec3(0.75, 0.86, 0.96), 0.45) * fresnel * fresnelReflectScale;
+        ? vec4(0.015, 0.028, 0.038, 0.32)
+        : (isRearGlass ? vec4(0.012, 0.018, 0.028, 0.62) : vec4(0.015, 0.032, 0.052, 0.042));
+      float fresnelReflectScale = isSideGlass ? 0.52 : (isRearGlass ? 0.68 : 0.24);
+      vec3 glassColor = mix(glassBase.rgb, reflEnvColor, clamp(fresnel * fresnelReflectScale + (isRearGlass ? 0.14 : 0.04), 0.0, 0.85));
 
       // リアガラス専用の熱線デフォッガー（水平ヒータープリント線 + 左右バスバー + セラミック黒縁フリット）
       float defoggerAlpha = 0.0;

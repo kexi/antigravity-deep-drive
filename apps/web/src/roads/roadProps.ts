@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
 import { assetManager } from "../assets/assetManager";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
@@ -782,33 +783,62 @@ export class RoadProps {
     group.add(wbeamMesh);
 
     // 2. Guardrail_Sleeve_Ends (両端の180度巻き込み型端末袖ビーム)
+    const normalizePart = (rawGeo: THREE.BufferGeometry): THREE.BufferGeometry => {
+      const geo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+      if (!geo.getAttribute("normal")) {
+        geo.computeVertexNormals();
+      }
+      const posAttr = geo.getAttribute("position");
+      if (!geo.getAttribute("uv")) {
+        geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(posAttr.count * 2), 2));
+      }
+      for (const attrName of Object.keys(geo.attributes)) {
+        if (attrName !== "position" && attrName !== "normal" && attrName !== "uv") {
+          geo.deleteAttribute(attrName);
+        }
+      }
+      return geo;
+    };
+
+    const mergeAndDispose = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry | null => {
+      if (parts.length === 0) return null;
+      const merged = mergeGeometries(parts, false);
+      for (const part of parts) part.dispose();
+      return merged;
+    };
+
     const sleeveGroup = new THREE.Group();
     sleeveGroup.name = "Guardrail_Sleeve_Ends";
-    const startSleeveMesh = new THREE.Mesh(
-      this.createRolledSleeveTerminalGeometry(-length / 2, -1),
-      this.guardrailMat,
-    );
-    startSleeveMesh.castShadow = true;
-    startSleeveMesh.receiveShadow = true;
-    const endSleeveMesh = new THREE.Mesh(
-      this.createRolledSleeveTerminalGeometry(length / 2, 1),
-      this.guardrailMat,
-    );
-    endSleeveMesh.castShadow = true;
-    endSleeveMesh.receiveShadow = true;
-    sleeveGroup.add(startSleeveMesh, endSleeveMesh);
+    const startSleeveGeo = this.createRolledSleeveTerminalGeometry(-length / 2, -1);
+    const endSleeveGeo = this.createRolledSleeveTerminalGeometry(length / 2, 1);
+    const mergedSleeveGeo = mergeAndDispose([
+      normalizePart(startSleeveGeo),
+      normalizePart(endSleeveGeo),
+    ]);
+    startSleeveGeo.dispose();
+    endSleeveGeo.dispose();
+    if (mergedSleeveGeo) {
+      const sleeveMesh = new THREE.Mesh(mergedSleeveGeo, this.guardrailMat);
+      sleeveMesh.name = "Guardrail_Sleeve_Ends_Batched";
+      sleeveMesh.castShadow = true;
+      sleeveMesh.receiveShadow = true;
+      sleeveGroup.add(sleeveMesh);
+    }
     group.add(sleeveGroup);
 
     // 3. Guardrail_Posts (φ114.3mm 鋼管支柱 + 球面ドームキャップ + 黄色高輝度反射テープ帯 + 根元モルタルリング)
+    // Why マテリアル別に mergeGeometries でバッチングするか:
+    // 1支柱あたり10個以上の個別Meshを全道路に配置するとシーングラフが17万Mesh以上に膨張するため、
+    // 視覚ディテールを維持したままマテリアル単位で統合してドローコールと初期化時間を劇的に削減する。
     const postsGroup = new THREE.Group();
     postsGroup.name = "Guardrail_Posts";
     const postRadius = 0.0572;
     const postHeight = 0.816;
-    const postGeo = new THREE.CylinderGeometry(postRadius, postRadius, postHeight, 16);
+    const postGeo = new THREE.CylinderGeometry(postRadius, postRadius, postHeight, 12);
     const domeCapGeo = new THREE.SphereGeometry(
       postRadius + 0.002,
-      16,
-      8,
+      12,
+      6,
       0,
       Math.PI * 2,
       0,
@@ -819,65 +849,65 @@ export class RoadProps {
       postRadius + 0.0015,
       postRadius + 0.0015,
       0.038,
-      16,
+      12,
     );
-    const collarGeo = new THREE.CylinderGeometry(0.066, 0.096, 0.018, 16);
+    const collarGeo = new THREE.CylinderGeometry(0.066, 0.096, 0.018, 12);
 
-    // 4. Guardrail_Brackets_Bolts (Ω型緩衝ブラケット + 丸頭スプライスボルト + 背面ナット)
+    // 4. Guardrail_Brackets_Bolts (Ω型緩衝ブラケット + 丸頭スプライスボルト)
     const bracketsGroup = new THREE.Group();
     bracketsGroup.name = "Guardrail_Brackets_Bolts";
     const omegaWebGeo = new THREE.BoxGeometry(0.036, 0.25, 0.13);
     const omegaFlangeGeo = new THREE.BoxGeometry(0.006, 0.25, 0.21);
-    const boltHeadGeo = new THREE.SphereGeometry(0.015, 8, 6);
+    const boltHeadGeo = new THREE.SphereGeometry(0.015, 6, 4);
     boltHeadGeo.scale(0.55, 1, 1);
 
     // 5. Guardrail_Delineators (支柱頂部の円形デリネーター反射器 + Wビーム中央谷部の台形両面再帰反射標)
     const delineatorsGroup = new THREE.Group();
     delineatorsGroup.name = "Guardrail_Delineators";
-    const delinStemGeo = new THREE.CylinderGeometry(0.011, 0.013, 0.045, 10);
-    const delinHousingGeo = new THREE.CylinderGeometry(0.052, 0.052, 0.034, 20);
+    const delinStemGeo = new THREE.CylinderGeometry(0.011, 0.013, 0.045, 8);
+    const delinHousingGeo = new THREE.CylinderGeometry(0.052, 0.052, 0.034, 14);
     delinHousingGeo.rotateX(Math.PI / 2);
-    const delinLensGeo = new THREE.CircleGeometry(0.043, 20);
+    const delinLensGeo = new THREE.CircleGeometry(0.043, 14);
 
     // Wビーム中央谷部（Y = 0.63m）に装着する台形ブラケット＋傾斜プリズム反射プレート
     const troughBracketGeo = new THREE.BoxGeometry(0.046, 0.068, 0.088);
     const troughLensGeo = new THREE.PlaneGeometry(0.042, 0.058);
 
+    const postBodyParts: THREE.BufferGeometry[] = [];
+    const postCapParts: THREE.BufferGeometry[] = [];
+    const yellowBandParts: THREE.BufferGeometry[] = [];
+    const collarParts: THREE.BufferGeometry[] = [];
+    const bracketWhiteParts: THREE.BufferGeometry[] = [];
+    const boltParts: THREE.BufferGeometry[] = [];
+    const delineatorHousingParts: THREE.BufferGeometry[] = [];
+
     for (let i = 0; i <= spanCount; i++) {
       const z = -length / 2 + i * actualSpacing;
       const isEndPost = i === 0 || i === spanCount;
 
-      // 支柱本体
-      const postMesh = new THREE.Mesh(postGeo, this.guardrailMat);
-      postMesh.position.set(0, postHeight / 2, z);
-      postMesh.castShadow = true;
-      postMesh.receiveShadow = true;
-      postsGroup.add(postMesh);
+      const postPart = normalizePart(postGeo);
+      postPart.translate(0, postHeight / 2, z);
+      postBodyParts.push(postPart);
 
-      // 支柱頂部ドームキャップ
-      const capMesh = new THREE.Mesh(domeCapGeo, this.guardrailMat);
-      capMesh.position.set(0, postHeight, z);
-      capMesh.userData.lodDetailTier = "high";
-      postsGroup.add(capMesh);
+      const capPart = normalizePart(domeCapGeo);
+      capPart.translate(0, postHeight, z);
+      postCapParts.push(capPart);
 
-      // 支柱中腹の黄色反射テープ帯 (Y = 0.333m)
-      const bandMesh = new THREE.Mesh(yellowBandGeo, this.guardrailYellowBandMat);
-      bandMesh.position.set(0, 0.333, z);
-      bandMesh.userData.lodDetailTier = "high";
-      postsGroup.add(bandMesh);
+      const bandPart = normalizePart(yellowBandGeo);
+      bandPart.translate(0, 0.333, z);
+      yellowBandParts.push(bandPart);
 
-      // 地際モルタルリング
-      const collarMesh = new THREE.Mesh(collarGeo, this.guardrailCollarMat);
-      collarMesh.position.set(0, 0.009, z);
-      collarMesh.userData.lodDetailTier = "high";
-      postsGroup.add(collarMesh);
+      const collarPart = normalizePart(collarGeo);
+      collarPart.translate(0, 0.009, z);
+      collarParts.push(collarPart);
 
-      // Ω型緩衝ブラケット
-      const bracketWeb = new THREE.Mesh(omegaWebGeo, this.guardrailMat);
-      bracketWeb.position.set(0.072, 0.63, z);
-      const bracketFlange = new THREE.Mesh(omegaFlangeGeo, this.guardrailMat);
-      bracketFlange.position.set(0.089, 0.63, z);
-      bracketsGroup.add(bracketWeb, bracketFlange);
+      const webPart = normalizePart(omegaWebGeo);
+      webPart.translate(0.072, 0.63, z);
+      bracketWhiteParts.push(webPart);
+
+      const flangePart = normalizePart(omegaFlangeGeo);
+      flangePart.translate(0.089, 0.63, z);
+      bracketWhiteParts.push(flangePart);
 
       // スプライス丸頭ボルト列（車道側 +X の上下クレスト y = 0.542m, 0.718m）
       const boltZOffsets = isEndPost
@@ -887,60 +917,114 @@ export class RoadProps {
         : [-0.074, 0.074];
       for (const dz of boltZOffsets) {
         for (const by of [0.542, 0.718]) {
-          const bolt = new THREE.Mesh(boltHeadGeo, this.guardrailGalvanizedMat);
-          bolt.position.set(isEndPost ? 0.193 : 0.189, by, z + dz);
-          bracketsGroup.add(bolt);
+          const boltPart = normalizePart(boltHeadGeo);
+          boltPart.translate(isEndPost ? 0.193 : 0.189, by, z + dz);
+          boltParts.push(boltPart);
         }
       }
 
       // 両端支柱および 6m (3スパン) おきの支柱頂部に円形デリネーターを設置
       const hasTopDelineator = isEndPost || i % 3 === 0;
       if (hasTopDelineator) {
-        const delinUnit = new THREE.Group();
-        delinUnit.position.set(0.022, 0.835, z);
+        const stemPart = normalizePart(delinStemGeo);
+        stemPart.translate(0.022, 0.835 + 0.022, z);
+        delineatorHousingParts.push(stemPart);
 
-        const stem = new THREE.Mesh(delinStemGeo, this.delineatorHousingMat);
-        stem.position.y = 0.022;
-        const housing = new THREE.Mesh(delinHousingGeo, this.delineatorHousingMat);
-        housing.position.y = 0.088;
+        const housingPart = normalizePart(delinHousingGeo);
+        housingPart.translate(0.022, 0.835 + 0.088, z);
+        delineatorHousingParts.push(housingPart);
 
         const amberLens = new THREE.Mesh(delinLensGeo, this.delineatorAmberMat);
         amberLens.name = "GuardrailTopDelineatorAmber";
-        amberLens.position.set(0, 0.088, -0.018);
+        amberLens.position.set(0.022, 0.835 + 0.088, z - 0.018);
         amberLens.rotation.y = Math.PI;
 
         const whiteLens = new THREE.Mesh(delinLensGeo, this.delineatorWhiteMat);
         whiteLens.name = "GuardrailTopDelineatorWhite";
-        whiteLens.position.set(0, 0.088, 0.018);
+        whiteLens.position.set(0.022, 0.835 + 0.088, z + 0.018);
 
-        delinUnit.add(stem, housing, amberLens, whiteLens);
-        delineatorsGroup.add(delinUnit);
+        delineatorsGroup.add(amberLens, whiteLens);
       }
 
-      // Wビーム中央谷部（Y = 0.63m）に台形両面再帰反射標を設置（各支柱位置でヘッドライト光を鮮烈に再帰反射）
-      const troughUnit = new THREE.Group();
-      troughUnit.name = "GuardrailTroughReflectorUnit";
-      troughUnit.position.set(0.122, 0.63, z);
+      // Wビーム中央谷部（Y = 0.63m）に台形両面再帰反射標を設置
+      const troughHousingPart = normalizePart(troughBracketGeo);
+      troughHousingPart.translate(0.122, 0.63, z);
+      delineatorHousingParts.push(troughHousingPart);
 
-      const troughHousing = new THREE.Mesh(troughBracketGeo, this.delineatorHousingMat);
-      troughUnit.add(troughHousing);
-
-      // -Z 方向（手前からの進行車線）を向くアンバープリズム反射板（車道側 +X へ 26度傾斜）
       const troughAmber = new THREE.Mesh(troughLensGeo, this.delineatorAmberMat);
       troughAmber.name = "GuardrailTroughReflectorAmber";
-      troughAmber.position.set(0.004, 0, -0.046);
+      troughAmber.position.set(0.126, 0.63, z - 0.046);
       troughAmber.rotation.y = Math.PI - 0.45;
-      troughUnit.add(troughAmber);
 
-      // +Z 方向（奥側からの対向車線）を向くホワイトプリズム反射板（車道側 +X へ 26度傾斜）
       const troughWhite = new THREE.Mesh(troughLensGeo, this.delineatorWhiteMat);
       troughWhite.name = "GuardrailTroughReflectorWhite";
-      troughWhite.position.set(0.004, 0, 0.046);
+      troughWhite.position.set(0.126, 0.63, z + 0.046);
       troughWhite.rotation.y = 0.45;
-      troughUnit.add(troughWhite);
 
-      delineatorsGroup.add(troughUnit);
+      delineatorsGroup.add(troughAmber, troughWhite);
     }
+
+    const mergedPostsGeo = mergeAndDispose(postBodyParts);
+    if (mergedPostsGeo) {
+      const postsMesh = new THREE.Mesh(mergedPostsGeo, this.guardrailMat);
+      postsMesh.name = "Guardrail_Posts_Batched";
+      postsMesh.castShadow = true;
+      postsMesh.receiveShadow = true;
+      postsGroup.add(postsMesh);
+    }
+    const mergedCapsGeo = mergeAndDispose(postCapParts);
+    if (mergedCapsGeo) {
+      const capsMesh = new THREE.Mesh(mergedCapsGeo, this.guardrailMat);
+      capsMesh.name = "Guardrail_Caps_Batched";
+      capsMesh.userData.lodDetailTier = "high";
+      postsGroup.add(capsMesh);
+    }
+    const mergedBandsGeo = mergeAndDispose(yellowBandParts);
+    if (mergedBandsGeo) {
+      const bandsMesh = new THREE.Mesh(mergedBandsGeo, this.guardrailYellowBandMat);
+      bandsMesh.name = "Guardrail_YellowBands_Batched";
+      bandsMesh.userData.lodDetailTier = "high";
+      postsGroup.add(bandsMesh);
+    }
+    const mergedCollarsGeo = mergeAndDispose(collarParts);
+    if (mergedCollarsGeo) {
+      const collarsMesh = new THREE.Mesh(mergedCollarsGeo, this.guardrailCollarMat);
+      collarsMesh.name = "Guardrail_Collars_Batched";
+      collarsMesh.userData.lodDetailTier = "high";
+      postsGroup.add(collarsMesh);
+    }
+
+    const mergedBracketsGeo = mergeAndDispose(bracketWhiteParts);
+    if (mergedBracketsGeo) {
+      const bracketsMesh = new THREE.Mesh(mergedBracketsGeo, this.guardrailMat);
+      bracketsMesh.name = "Guardrail_Brackets_Batched";
+      bracketsGroup.add(bracketsMesh);
+    }
+    const mergedBoltsGeo = mergeAndDispose(boltParts);
+    if (mergedBoltsGeo) {
+      const boltsMesh = new THREE.Mesh(mergedBoltsGeo, this.guardrailGalvanizedMat);
+      boltsMesh.name = "Guardrail_Bolts_Batched";
+      bracketsGroup.add(boltsMesh);
+    }
+
+    const mergedDelineatorHousingsGeo = mergeAndDispose(delineatorHousingParts);
+    if (mergedDelineatorHousingsGeo) {
+      const housingsMesh = new THREE.Mesh(mergedDelineatorHousingsGeo, this.delineatorHousingMat);
+      housingsMesh.name = "Guardrail_DelineatorHousings_Batched";
+      delineatorsGroup.add(housingsMesh);
+    }
+
+    // テンプレート一時ジオメトリを解放
+    postGeo.dispose();
+    domeCapGeo.dispose();
+    yellowBandGeo.dispose();
+    collarGeo.dispose();
+    omegaWebGeo.dispose();
+    omegaFlangeGeo.dispose();
+    boltHeadGeo.dispose();
+    delinStemGeo.dispose();
+    delinHousingGeo.dispose();
+    troughBracketGeo.dispose();
 
     group.add(postsGroup, bracketsGroup, delineatorsGroup);
     return group;

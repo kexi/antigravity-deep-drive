@@ -165,6 +165,10 @@ export class CarModel {
     this.proceduralBodyGroup = bodyGroup;
     this.group.add(bodyGroup);
 
+    // 1.5 車体直下のソフト接地影（Contact Shadow AO プレーン）
+    const contactShadow = this.createContactShadowPlane();
+    this.group.add(contactShadow);
+
     // 2. コックピット内装
     const interiorGroup = this.createInterior();
     this.proceduralBodyGroup.add(interiorGroup);
@@ -328,7 +332,11 @@ export class CarModel {
                   // そのまま diffuseColor.rgb *= mix(...) で3Dシボやパンチング陰影を乗算すると内装全体が白飛びするため、
                   // トヨタ クラウン セダン本来のブラック・ダークチャコール本革およびウォルナット杢目のベースカラーを明示設定する。
                   if (isCrownWood) {
-                    stdMat.color.setHex(0x3d2214);
+                    // オープンポア・ダークウォルナット（過度なオレンジ発色を抑えた重厚な高級木目）
+                    stdMat.color.setHex(0x26150d);
+                    stdMat.roughness = 0.34;
+                    stdMat.metalness = 0.06;
+                    stdMat.envMapIntensity = 0.85;
                     this.applyCrownInterior3DTexture(stdMat, "wood");
                   } else if (isInteriorSeat) {
                     stdMat.color.setHex(0x1c2029);
@@ -344,13 +352,16 @@ export class CarModel {
                     this.applyCrownInterior3DTexture(stdMat, "satin");
                   } else if (isBodyPaint) {
                     // トヨタ クラウン セダン象徴色「プレシャスメタル (1L5)」:
-                    // PMREM 空環境マップを美しく映り込ませつつ黒潰れしない明度・メタリック比に調整
-                    stdMat.color.setHex(0x9aa4b4);
-                    stdMat.metalness = 0.78;
-                    stdMat.roughness = 0.2;
+                    // プロシージャル HDR PMREM の空・太陽・都市シルエットをシャープに映り込ませる高級クリアコート塗装
+                    stdMat.color.setHex(0x8e99aa);
+                    stdMat.metalness = 0.84;
+                    stdMat.roughness = 0.14;
+                    stdMat.envMapIntensity = 1.7;
                     this.applyVehicleExterior3DTexture(stdMat, "body_mica");
                   } else if (isPianoBlack) {
                     stdMat.color.setHex(0x0b0e14);
+                    stdMat.roughness = 0.12;
+                    stdMat.envMapIntensity = 1.45;
                     this.applyVehicleExterior3DTexture(stdMat, "piano_black");
                   } else if (isTireRubber) {
                     stdMat.color.setHex(0x14171c);
@@ -359,16 +370,18 @@ export class CarModel {
                     // 外装クローム（6ライトモール・王冠/トヨタエンブレム・C R O W Nレタリング・ホイール切削面）:
                     // 自己発光はゼロに保ちつつ高光沢サテンクローム (0xcfd8e6) でダークチタンホイールとの2トーン対比を際立たせる
                     stdMat.color.setHex(0xcfd8e6);
-                    stdMat.metalness = 0.88;
-                    stdMat.roughness = 0.16;
+                    stdMat.metalness = 0.92;
+                    stdMat.roughness = 0.12;
+                    stdMat.envMapIntensity = 1.65;
                     stdMat.emissive.setHex(0x000000);
                     stdMat.emissiveIntensity = 0.0;
                     this.applyVehicleExterior3DTexture(stdMat, "wheel_alloy");
                   } else if (isWheelAlloy) {
                     // クラウン セダン Z 20インチマルチスポークのダークプレミアムメタリック部 (0x3e4756)
                     stdMat.color.setHex(0x3e4756);
-                    stdMat.metalness = 0.86;
-                    stdMat.roughness = 0.22;
+                    stdMat.metalness = 0.88;
+                    stdMat.roughness = 0.18;
+                    stdMat.envMapIntensity = 1.45;
                     this.applyVehicleExterior3DTexture(stdMat, "wheel_alloy");
                   } else if (isHeadlightLED) {
                     this.glbHeadlightMaterial = stdMat;
@@ -3125,6 +3138,95 @@ export class CarModel {
     this.navigationDisplay.dispose();
     this.instrumentCluster.dispose();
     this.glbModelGroup = null;
+  }
+
+  /**
+   * 車体直下にソフトなアンビエントオクルージョン接地影（Contact Shadow）を生成する。
+   * Why: シャドウマップのみでは車体下面の拡散遮蔽（AO）が表現できず、昼間や曇天時に車が路面から浮いて見えるため、
+   * シャシー輪郭＋四輪タイヤ接地点に沿った柔らかな接地影デカールを常時配置する。
+   */
+  private createContactShadowPlane(): THREE.Mesh {
+    let shadowTexture: THREE.Texture | null = null;
+    if (typeof document !== "undefined") {
+      const canvas = document.createElement("canvas");
+      canvas.width = 256;
+      canvas.height = 512;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 外側の柔らかな広域アンビエント影
+        ctx.save();
+        ctx.translate(128, 256);
+        ctx.scale(1.0, 2.0);
+        const outerGrad = ctx.createRadialGradient(0, 0, 22, 0, 0, 122);
+        outerGrad.addColorStop(0.0, "rgba(4, 6, 12, 0.78)");
+        outerGrad.addColorStop(0.58, "rgba(4, 6, 12, 0.46)");
+        outerGrad.addColorStop(0.82, "rgba(4, 6, 12, 0.14)");
+        outerGrad.addColorStop(1.0, "rgba(4, 6, 12, 0.0)");
+        ctx.fillStyle = outerGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, 122, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // シャシー直下の濃いコア影
+        ctx.save();
+        ctx.translate(128, 256);
+        ctx.scale(1.0, 2.25);
+        const coreGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, 82);
+        coreGrad.addColorStop(0.0, "rgba(2, 4, 8, 0.68)");
+        coreGrad.addColorStop(0.7, "rgba(2, 4, 8, 0.34)");
+        coreGrad.addColorStop(1.0, "rgba(2, 4, 8, 0.0)");
+        ctx.fillStyle = coreGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, 82, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 四輪タイヤ接地点のピンポイント影
+        const wheelSpots: Array<[number, number]> = [
+          [72, 134],
+          [184, 134],
+          [72, 378],
+          [184, 378],
+        ];
+        for (const [wx, wy] of wheelSpots) {
+          const wGrad = ctx.createRadialGradient(wx, wy, 4, wx, wy, 36);
+          wGrad.addColorStop(0.0, "rgba(0, 0, 0, 0.55)");
+          wGrad.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
+          ctx.fillStyle = wGrad;
+          ctx.beginPath();
+          ctx.arc(wx, wy, 36, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const canvasTex = new THREE.CanvasTexture(canvas);
+        canvasTex.colorSpace = THREE.SRGBColorSpace;
+        canvasTex.needsUpdate = true;
+        shadowTexture = canvasTex;
+      }
+    }
+
+    const shadowGeo = new THREE.PlaneGeometry(2.65, 5.55);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x05070c,
+      map: shadowTexture ?? undefined,
+      transparent: true,
+      opacity: shadowTexture ? 0.92 : 0.42,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+    shadowMesh.name = "VehicleContactShadow";
+    shadowMesh.position.set(0, 0.035, 0);
+    shadowMesh.renderOrder = 2;
+    shadowMesh.castShadow = false;
+    shadowMesh.receiveShadow = false;
+    return shadowMesh;
   }
 
   /**

@@ -71,13 +71,16 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     // 描画完了後は scene.fog が復元されていること
     expect(scene.fog).toBe(baseFog);
 
-    // 最終出力パス（MotionBlurPass）のみ outputToScreen=1.0、中間パスは 0.0 であること
+    // 最終出力パス（BloomFxaaPass）のみ outputToScreen=1.0、中間パスは 0.0 であること
     expect(pipeline.depthFogPass.material.uniforms.uOutputToScreen.value).toBe(0.0);
     expect(pipeline.lensFlarePass.material.uniforms.uOutputToScreen.value).toBe(0.0);
-    expect(pipeline.motionBlurPass.material.uniforms.uOutputToScreen.value).toBe(1.0);
-    expect(pipeline.motionBlurPass.material.uniforms.uToneMappingExposure.value).toBeCloseTo(1.25);
+    expect(pipeline.motionBlurPass.material.uniforms.uOutputToScreen.value).toBe(0.0);
+    expect(pipeline.bloomFxaaPass.compositeMaterial.uniforms.uOutputToScreen.value).toBe(1.0);
+    expect(
+      pipeline.bloomFxaaPass.compositeMaterial.uniforms.uToneMappingExposure.value,
+    ).toBeCloseTo(1.25);
 
-    // 3. medium 画質 + motionBlur 無効時: LensFlarePass が最終出力パスとなり outputToScreen=1.0
+    // 3. medium 画質 + motionBlur 無効時: 最終段 BloomFxaaPass が outputToScreen=1.0 かつ exposure=1.05
     pipeline.render({
       scene,
       camera,
@@ -89,8 +92,11 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
       exposure: 1.05,
     });
     expect(pipeline.depthFogPass.material.uniforms.uOutputToScreen.value).toBe(0.0);
-    expect(pipeline.lensFlarePass.material.uniforms.uOutputToScreen.value).toBe(1.0);
-    expect(pipeline.lensFlarePass.material.uniforms.uToneMappingExposure.value).toBeCloseTo(1.05);
+    expect(pipeline.lensFlarePass.material.uniforms.uOutputToScreen.value).toBe(0.0);
+    expect(pipeline.bloomFxaaPass.compositeMaterial.uniforms.uOutputToScreen.value).toBe(1.0);
+    expect(
+      pipeline.bloomFxaaPass.compositeMaterial.uniforms.uToneMappingExposure.value,
+    ).toBeCloseTo(1.05);
 
     // 4. low 画質 + motionBlur 無効時: ポストプロセスをバイパスして直接描画
     renderCalls.length = 0;
@@ -121,14 +127,17 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     expect(pipeline.depthFogPass.renderTarget.height).toBe(468);
     expect(pipeline.lensFlarePass.renderTarget.width).toBe(832);
     expect(pipeline.motionBlurPass.renderTarget.width).toBe(832);
+    expect(pipeline.bloomFxaaPass.renderTarget.width).toBe(832);
 
     const depthDisposeSpy = vi.spyOn(pipeline.depthFogPass, "dispose");
     const flareDisposeSpy = vi.spyOn(pipeline.lensFlarePass, "dispose");
     const blurDisposeSpy = vi.spyOn(pipeline.motionBlurPass, "dispose");
+    const bloomDisposeSpy = vi.spyOn(pipeline.bloomFxaaPass, "dispose");
 
     pipeline.dispose();
     expect(depthDisposeSpy).toHaveBeenCalledTimes(1);
     expect(flareDisposeSpy).toHaveBeenCalledTimes(1);
     expect(blurDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(bloomDisposeSpy).toHaveBeenCalledTimes(1);
   });
 });

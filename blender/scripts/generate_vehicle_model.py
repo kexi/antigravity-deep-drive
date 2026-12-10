@@ -2991,34 +2991,107 @@ def build_interior(materials) -> bpy.types.Object:
     )
     add_box(bm, Vector((-0.63, -0.561, 0.855)), Vector((0.09, 0.008, 0.008)), mat_idx=10)
 
-    # 2. 12.3インチ連装パノラミック・メーターフード＆ナビ背面マウント
+    # 2. 12.3インチ連装パノラミック・流線型アーチメーターフード＆ナビ背面マウント
+    # Why 平板＋垂直壁のコの字ボックスを廃止するか:
+    # コックピット視点で最も視線が集まるメーターフードが角張った箱だと内装全体がチープに見えるため、
+    # 滑らかな放物線アーチ断面（24分割）を奥行き方向へスイープし、ダッシュボードへ溶け込む一体成型レザーフードとする。
+    hood_arc_steps = 20
+    hood_depth_slices = [
+        # (y_pos, half_w, top_z, base_z, arch_lift)
+        (-0.545, 0.172, 1.006, 0.878, 0.018),  # 手前リップ（ドライバー側）
+        (-0.575, 0.184, 1.022, 0.876, 0.022),  # 頂点ピーク
+        (-0.635, 0.192, 1.024, 0.874, 0.020),  # 中央ドーム
+        (-0.705, 0.186, 1.002, 0.870, 0.014),  # 奥側スロープ
+        (-0.745, 0.174, 0.962, 0.866, 0.006),  # ダッシュボード上面への着地
+    ]
+    hood_thickness = 0.016
+    outer_rings = []
+    inner_rings = []
+    for y_pos, half_w, top_z, base_z, arch_lift in hood_depth_slices:
+        o_ring = []
+        i_ring = []
+        for k in range(hood_arc_steps + 1):
+            u = k / hood_arc_steps  # 0.0 (左端) .. 1.0 (右端)
+            ang = math.pi * (1.0 - u)  # pi -> 0
+            # スーパー楕円風の肩の丸み（側面は垂直寄り、上面は滑らかなアーチ）
+            cos_a = math.cos(ang)
+            sin_a = math.sin(ang)
+            sx = math.copysign(abs(cos_a) ** 0.72, cos_a) * half_w
+            sz_base = base_z + (sin_a**0.65) * (top_z - base_z) + (sin_a**2.0) * arch_lift
+            o_ring.append(bm.verts.new(Vector((-0.38 + sx, y_pos, sz_base))))
+            # 内壁（厚み分だけ内側へオフセット）
+            ix = sx * (1.0 - hood_thickness / max(half_w, 0.05))
+            iz = max(base_z, sz_base - hood_thickness * (0.55 + 0.45 * sin_a))
+            i_ring.append(bm.verts.new(Vector((-0.38 + ix, y_pos, iz))))
+        outer_rings.append(o_ring)
+        inner_rings.append(i_ring)
+
+    for s_idx in range(len(hood_depth_slices) - 1):
+        for k in range(hood_arc_steps):
+            safe_face(
+                bm,
+                [
+                    outer_rings[s_idx][k],
+                    outer_rings[s_idx][k + 1],
+                    outer_rings[s_idx + 1][k + 1],
+                    outer_rings[s_idx + 1][k],
+                ],
+                mat_idx=0,
+                smooth=True,
+            )
+            safe_face(
+                bm,
+                [
+                    inner_rings[s_idx][k + 1],
+                    inner_rings[s_idx][k],
+                    inner_rings[s_idx + 1][k],
+                    inner_rings[s_idx + 1][k + 1],
+                ],
+                mat_idx=8,
+                smooth=True,
+            )
+    # 手前リップと奥側端面のキャップ（美しい丸縁）
+    for k in range(hood_arc_steps):
+        safe_face(
+            bm,
+            [
+                outer_rings[0][k + 1],
+                outer_rings[0][k],
+                inner_rings[0][k],
+                inner_rings[0][k + 1],
+            ],
+            mat_idx=0,
+            smooth=True,
+        )
+        safe_face(
+            bm,
+            [
+                outer_rings[-1][k],
+                outer_rings[-1][k + 1],
+                inner_rings[-1][k + 1],
+                inner_rings[-1][k],
+            ],
+            mat_idx=0,
+            smooth=True,
+        )
+
+    # メーター背面遮光パネル & 上端サテンシルバーアクセント
     add_rounded_box(
         bm,
-        Vector((-0.38, -0.64, 1.018)),
-        Vector((0.38, 0.18, 0.026)),
-        bevel_r=0.009,
-        mat_idx=0,
-        smooth=True,
-    )
-    add_box(bm, Vector((-0.38, -0.635, 1.004)), Vector((0.35, 0.16, 0.005)), mat_idx=8)
-    add_box(bm, Vector((-0.38, -0.551, 1.029)), Vector((0.36, 0.005, 0.004)), mat_idx=9)
-    add_rounded_box(
-        bm,
-        Vector((-0.56, -0.64, 0.946)),
-        Vector((0.026, 0.16, 0.135)),
-        bevel_r=0.008,
-        mat_idx=0,
-        smooth=True,
-    )
-    add_rounded_box(
-        bm,
-        Vector((-0.38, -0.658, 0.948)),
-        Vector((0.36, 0.022, 0.126)),
+        Vector((-0.38, -0.662, 0.946)),
+        Vector((0.34, 0.020, 0.122)),
         bevel_r=0.006,
         mat_idx=0,
         smooth=True,
     )
-    add_box(bm, Vector((-0.38, -0.646, 1.010)), Vector((0.35, 0.012, 0.006)), mat_idx=10)
+    add_rounded_box(
+        bm,
+        Vector((-0.38, -0.556, 1.018)),
+        Vector((0.28, 0.007, 0.005)),
+        bevel_r=0.002,
+        mat_idx=10,
+        smooth=True,
+    )
     add_rounded_box(
         bm,
         Vector((-0.132, -0.625, 0.910)),
@@ -3391,26 +3464,37 @@ def build_steering_wheel(materials) -> bpy.types.Object:
     mat_keys = ["SteeringLeather", "Chrome", "BlackTrim", "CrownWoodTrim"]
 
     center_r = 0.164
-    tube_r = 0.0165
-    segs = 44
-    tube_segs = 16
+    base_tube_r = 0.0158
+    segs = 56
+    tube_segs = 18
 
     ring_loops = []
     for i in range(segs):
         theta = (2.0 * math.pi * i) / segs
+        theta_deg = (360.0 * i) / segs
         cx, cz = math.cos(theta) * center_r, math.sin(theta) * center_r
         radial = Vector((math.cos(theta), 0.0, math.sin(theta))).normalized()
+        # 10時・2時位置にエルゴノミクス・サムレストのわずかな膨らみを付与
+        thumb_bulge = (
+            math.exp(-(((theta_deg - 32.0) / 14.0) ** 2))
+            + math.exp(-(((theta_deg - 148.0) / 14.0) ** 2))
+        ) * 0.0032
+        local_r = base_tube_r + thumb_bulge
         loop_verts = []
         for j in range(tube_segs):
             phi = (2.0 * math.pi * j) / tube_segs
-            offset = radial * (math.cos(phi) * tube_r) + Vector((0.0, math.sin(phi) * tube_r, 0.0))
+            # 楕円断面（奥行き方向にわずかに厚みを持たせて実車グリップ感を実現）
+            offset = radial * (math.cos(phi) * local_r) + Vector(
+                (0.0, math.sin(phi) * (local_r * 1.12), 0.0)
+            )
             loop_verts.append(bm.verts.new(Vector((cx, 0.0, cz)) + offset))
         ring_loops.append(loop_verts)
 
     for i in range(segs):
         ni = (i + 1) % segs
         theta_deg = (360.0 * i) / segs
-        is_wood_arc = (45.0 <= theta_deg <= 135.0) or (235.0 <= theta_deg <= 305.0)
+        # 上部 11時〜1時（62°..118°）のみ深みのあるダークウォルナット杢目コンビ、残りは本革
+        is_wood_arc = 62.0 <= theta_deg <= 118.0
         for j in range(tube_segs):
             nj = (j + 1) % tube_segs
             safe_face(
@@ -3420,68 +3504,76 @@ def build_steering_wheel(materials) -> bpy.types.Object:
                 smooth=True,
             )
 
+    # センターエアバッグパッド（丸みのある立体ドーム）
     add_cylinder(
-        bm, Vector((0.0, 0.0, 0.0)), 0.058, 0.034, segments=28, axis="Y", mat_idx=0, smooth=True
+        bm, Vector((0.0, -0.004, 0.0)), 0.060, 0.032, segments=32, axis="Y", mat_idx=0, smooth=True
+    )
+    add_cylinder(
+        bm, Vector((0.0, 0.012, 0.0)), 0.052, 0.014, segments=32, axis="Y", mat_idx=0, smooth=True
     )
     add_hollow_ring_y(
-        bm, Vector((0.0, 0.017, 0.0)), 0.031, 0.027, 0.004, segments=24, mat_idx=1, smooth=True
+        bm, Vector((0.0, 0.020, 0.0)), 0.032, 0.028, 0.004, segments=28, mat_idx=1, smooth=True
     )
     add_crown_emblem_sculpted(
         bm,
-        Vector((0.0, 0.016, 0.0)),
-        0.66,
+        Vector((0.0, 0.019, 0.0)),
+        0.64,
         axis_y_dir=1.0,
         pitch_rad=0.0,
         mat_chrome=1,
         mat_back=-1,
     )
 
+    # 3本スポーク（サテンシルバー加飾 + ピアノブラックスイッチポッド + 精緻な金属パドルシフト）
     for sx in (-0.098, 0.098):
         add_rounded_box(
             bm,
-            Vector((sx, 0.0, -0.008)),
-            Vector((0.095, 0.018, 0.034)),
-            bevel_r=0.005,
+            Vector((sx, -0.002, -0.008)),
+            Vector((0.092, 0.016, 0.030)),
+            bevel_r=0.006,
             mat_idx=0,
             smooth=True,
         )
         add_rounded_box(
             bm,
-            Vector((sx * 0.97, 0.010, -0.008)),
-            Vector((0.064, 0.006, 0.024)),
-            bevel_r=0.002,
+            Vector((sx * 0.96, 0.008, -0.006)),
+            Vector((0.058, 0.007, 0.022)),
+            bevel_r=0.003,
             mat_idx=2,
             smooth=True,
         )
         add_rounded_box(
             bm,
-            Vector((sx, 0.009, -0.022)),
-            Vector((0.086, 0.005, 0.006)),
-            bevel_r=0.0015,
+            Vector((sx, 0.007, -0.021)),
+            Vector((0.088, 0.005, 0.005)),
+            bevel_r=0.002,
             mat_idx=1,
             smooth=True,
         )
+        # 薄型アルミパドルシフト（ステアリング裏側）
         add_rounded_box(
             bm,
-            Vector((sx * 1.18, -0.028, 0.025)),
-            Vector((0.018, 0.008, 0.068)),
-            bevel_r=0.003,
+            Vector((sx * 1.08, -0.026, 0.022)),
+            Vector((0.014, 0.005, 0.056)),
+            bevel_r=0.0025,
+            mat_idx=1,
+            smooth=True,
+        )
+    # 下部ダブルスポーク風（左右2本のサテンシルバー柱 + 中央スリット）
+    for b_off in (-0.016, 0.016):
+        add_rounded_box(
+            bm,
+            Vector((b_off, 0.002, -0.094)),
+            Vector((0.013, 0.014, 0.096)),
+            bevel_r=0.004,
             mat_idx=1,
             smooth=True,
         )
     add_rounded_box(
         bm,
-        Vector((0.0, 0.0, -0.092)),
-        Vector((0.042, 0.018, 0.095)),
-        bevel_r=0.006,
-        mat_idx=1,
-        smooth=True,
-    )
-    add_rounded_box(
-        bm,
-        Vector((0.0, 0.008, -0.092)),
-        Vector((0.022, 0.006, 0.082)),
-        bevel_r=0.002,
+        Vector((0.0, -0.004, -0.144)),
+        Vector((0.044, 0.015, 0.022)),
+        bevel_r=0.005,
         mat_idx=2,
         smooth=True,
     )

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { computeScaledRenderDimensions, getGraphicsQualityPreset } from "../core/graphicsQuality";
 import type { GraphicsQuality, TimeOfDay, WeatherCondition } from "../types";
 import type { WeatherSystem } from "../weather/weatherSystem";
+import { BloomFxaaPass } from "./bloomFxaaPass";
 import { DepthFogPass } from "./depthFog";
 import { LensFlarePass } from "./lensFlare";
 import { MotionBlurPass, type MotionBlurCameraMode } from "./motionBlur";
@@ -21,37 +22,153 @@ interface IblEnvironmentPalette {
   zenith: number;
   horizon: number;
   ground: number;
+  sunColor: number;
+  sunIntensity: number;
+  cityGlowColor: number;
+  cityGlowIntensity: number;
   baseIntensity: number;
 }
 
 const IBL_TIME_PALETTES: Record<TimeOfDay, IblEnvironmentPalette> = {
-  morning: { zenith: 0x3b82f6, horizon: 0xfecdd3, ground: 0x1e293b, baseIntensity: 0.62 },
-  day: { zenith: 0x0ea5e9, horizon: 0xbae6fd, ground: 0x475569, baseIntensity: 0.78 },
-  sunset: { zenith: 0x4c1d95, horizon: 0xf97316, ground: 0x451a03, baseIntensity: 0.48 },
-  night: { zenith: 0x020617, horizon: 0x1e293b, ground: 0x020617, baseIntensity: 0.16 },
+  morning: {
+    zenith: 0x2563eb,
+    horizon: 0xfde68a,
+    ground: 0x111827,
+    sunColor: 0xfff3d6,
+    sunIntensity: 10.0,
+    cityGlowColor: 0x94a3b8,
+    cityGlowIntensity: 0.18,
+    baseIntensity: 0.95,
+  },
+  day: {
+    zenith: 0x0284c7,
+    horizon: 0xdbeafe,
+    ground: 0x1e293b,
+    sunColor: 0xffffff,
+    sunIntensity: 13.5,
+    cityGlowColor: 0x64748b,
+    cityGlowIntensity: 0.12,
+    baseIntensity: 1.08,
+  },
+  sunset: {
+    zenith: 0x312e81,
+    horizon: 0xf97316,
+    ground: 0x1c1412,
+    sunColor: 0xffb36b,
+    sunIntensity: 11.5,
+    cityGlowColor: 0xf59e0b,
+    cityGlowIntensity: 0.45,
+    baseIntensity: 0.88,
+  },
+  night: {
+    zenith: 0x020617,
+    horizon: 0x0f172a,
+    ground: 0x05070d,
+    sunColor: 0x93c5fd,
+    sunIntensity: 2.2,
+    cityGlowColor: 0xf59e0b,
+    cityGlowIntensity: 1.35,
+    baseIntensity: 0.48,
+  },
 };
 
 const WEATHER_IBL_MULTIPLIER: Record<WeatherCondition, number> = {
   clear: 1.0,
-  cloudy: 0.72,
-  rain: 0.55,
+  cloudy: 0.78,
+  rain: 0.65,
 };
+
+const PROCEDURAL_IBL_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vWorldDir;
+  void main() {
+    vWorldDir = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const PROCEDURAL_IBL_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uZenithColor;
+  uniform vec3 uHorizonColor;
+  uniform vec3 uGroundColor;
+  uniform vec3 uSunColor;
+  uniform vec3 uSunDir;
+  uniform float uSunIntensity;
+  uniform vec3 uCityGlowColor;
+  uniform float uCityGlowIntensity;
+  uniform float uCloudCover;
+  uniform float uIsNight;
+
+  varying vec3 vWorldDir;
+
+  float hash11(float p) {
+    return fract(sin(p * 127.1) * 43758.5453123);
+  }
+
+  void main() {
+    vec3 dir = normalize(vWorldDir);
+    float y = dir.y;
+    float azimuth = atan(dir.z, dir.x);
+
+    vec3 color;
+    if (y >= 0.0) {
+      // 上半球: 地平線から天頂への物理的グラデーション
+      float skyGrad = pow(clamp(y, 0.0, 1.0), 0.55);
+      color = mix(uHorizonColor, uZenithColor, skyGrad);
+
+      // 柔らかい雲の反射帯（車体側面にスタジオ反射のような美しいハイライトラインを作る）
+      float cloudBand = exp(-pow((y - 0.24) / 0.14, 2.0));
+      float cloudWave = 0.55 + 0.45 * sin(azimuth * 3.0 + 0.8) * cos(azimuth * 5.0 - 0.4);
+      vec3 cloudTint = mix(vec3(1.0), uHorizonColor * 1.15, 0.35);
+      color += cloudTint * cloudBand * cloudWave * (0.28 + uCloudCover * 0.22) * (1.0 - uIsNight * 0.8);
+
+      // 都市スカイラインの暗いシルエット帯と夜間ウィンドウ・ネオン反射
+      float sector = floor((azimuth + 3.14159265) / 0.18);
+      float buildingHeight = 0.04 + hash11(sector) * 0.14;
+      if (y < buildingHeight) {
+        vec3 silhouetteColor = mix(uGroundColor * 0.9, uHorizonColor * 0.28, 0.25);
+        color = mix(color, silhouetteColor, 0.88);
+        // 夜間・夕暮れの窓明かり＆ネオン点群（車体やガラスに街の光が映り込む）
+        float winX = fract((azimuth + 3.14159265) * 28.0);
+        float winY = fract(y * 95.0);
+        float winCell = hash11(floor((azimuth + 3.14159265) * 28.0) + floor(y * 95.0) * 57.0);
+        float isLit = step(0.62, winCell) * step(0.25, winX) * step(winX, 0.75) * step(0.25, winY) * step(winY, 0.72);
+        vec3 accentColor = mix(uCityGlowColor, vec3(0.35, 0.78, 1.0), step(0.84, winCell));
+        color += accentColor * isLit * uCityGlowIntensity * 2.4;
+      }
+
+      // HDR 太陽ディスク + ミー散乱ハロー（クリアコート・クロームに鋭いスペキュラ反射を作る）
+      float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);
+      float sunHalo = pow(sunCos, 16.0) * (0.65 * (1.0 - uCloudCover * 0.65));
+      float sunCore = pow(sunCos, 220.0) * uSunIntensity * (1.0 - uCloudCover * 0.75);
+      color += uSunColor * (sunHalo + sunCore);
+    } else {
+      // 下半球: アスファルト地面の暗いバウンス反射（車体下部を締めてプレスラインを際立たせる）
+      float groundGrad = pow(clamp(-y, 0.0, 1.0), 0.45);
+      vec3 horizonBounce = mix(uGroundColor * 1.35, uHorizonColor * 0.35, 0.35);
+      color = mix(horizonBounce, uGroundColor * 0.45, groundGrad);
+      // 夜間は路面上の街灯反射をうっすら反映
+      color += uCityGlowColor * (0.08 * uCityGlowIntensity) * (1.0 - groundGrad);
+    }
+
+    gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
+  }
+`;
 
 /**
  * 統合描画・ポストプロセス・IBL パイプライン (`RenderPipeline`)
  *
  * 【責務】
- * 1. `DepthFogPass` / `LensFlarePass` / `MotionBlurPass` のライフサイクル・リサイズ・描画順序を統括。
- * 2. 最終画面（`target === null`）へ出力するパスにのみ `setOutputToScreen(true)`（ACESFilmic + sRGB）を有効化し、
- *    低画質直接描画パスと高・中画質ポストプロセスパス間のトーン・色空間を完全一致させる。
+ * 1. `DepthFogPass` / `LensFlarePass` / `MotionBlurPass` / `BloomFxaaPass` のライフサイクル・リサイズ・描画順序を統括。
+ * 2. ポストプロセス有効時は最終段 `BloomFxaaPass` にて HDR ブルーム加算 + ACESFilmic + Linear→sRGB + FXAA を一括適用し、
+ *    オフスクリーン描画でのジャギと発光感不足を解消する。
  * 3. `DepthFogPass` 実行中は `scene.fog` を一時無効化して二重フォグを根絶し、バイパス時のみ `scene.fog` を使用する。
- * 4. 時間帯 (`TimeOfDay`) × 天候 (`WeatherCondition`) に応じた軽量 PMREM IBL 環境マップを生成・キャッシュし、
- *    破棄時にすべての `WebGLRenderTarget` を確実に解放する。
+ * 4. 時間帯 (`TimeOfDay`) × 天候 (`WeatherCondition`) に応じたプロシージャル HDR 環境マップ (PMREM) を生成・キャッシュする。
  */
 export class RenderPipeline {
   public readonly depthFogPass: DepthFogPass;
   public readonly lensFlarePass: LensFlarePass;
   public readonly motionBlurPass: MotionBlurPass;
+  public readonly bloomFxaaPass: BloomFxaaPass;
 
   private readonly renderer: THREE.WebGLRenderer;
   private pmremGenerator: THREE.PMREMGenerator | null = null;
@@ -72,6 +189,7 @@ export class RenderPipeline {
     this.depthFogPass = new DepthFogPass(scaled.width, scaled.height, camera, { renderer });
     this.lensFlarePass = new LensFlarePass(scaled.width, scaled.height, { renderer });
     this.motionBlurPass = new MotionBlurPass(scaled.width, scaled.height, renderer);
+    this.bloomFxaaPass = new BloomFxaaPass(scaled.width, scaled.height, { renderer });
   }
 
   public setSize(viewportWidth: number, viewportHeight: number, quality: GraphicsQuality): void {
@@ -80,6 +198,7 @@ export class RenderPipeline {
     this.depthFogPass.setSize(scaled.width, scaled.height);
     this.lensFlarePass.setSize(scaled.width, scaled.height);
     this.motionBlurPass.setSize(scaled.width, scaled.height);
+    this.bloomFxaaPass.setSize(scaled.width, scaled.height);
   }
 
   /**
@@ -92,6 +211,7 @@ export class RenderPipeline {
   ): void {
     const flareCfg = weatherSystem.getLensFlareConfig();
     const sunHex = weatherSystem.getSunColor().getHex();
+    const sunDirection = weatherSystem.getSunDirection();
     const isRain = weatherSystem.currentWeatherCondition === "rain";
     const isCloudy = weatherSystem.currentWeatherCondition === "cloudy";
     const isSunset = weatherSystem.currentTimeOfDay === "sunset";
@@ -106,32 +226,58 @@ export class RenderPipeline {
     });
     this.lensFlarePass.setSunWorldPosition(weatherSystem.getSunWorldPosition());
 
-    const baseInscatter = isNight ? 0.08 : isSunset ? 1.2 : 0.72;
-    const weatherInscatterMult = isRain ? 0.12 : isCloudy ? 0.35 : 1.0;
+    const baseInscatter = isNight ? 0.08 : isSunset ? 1.05 : 0.55;
+    const weatherInscatterMult = isRain ? 0.14 : isCloudy ? 0.35 : 1.0;
+    // Why 昼晴天時のフォグ倍率を 0.72 に抑えるか:
+    // 従来の 1.5 倍では日中の遠景・丸の内ビル群が白っぽく霞みすぎてコントラストが抜けていたため。
+    const fogDensityScale = isRain
+      ? 1.18
+      : isCloudy
+        ? 0.95
+        : isNight
+          ? 0.85
+          : isSunset
+            ? 0.95
+            : 0.72;
 
     this.depthFogPass.setFogParams({
       fogColor: weatherSystem.fogColorHex,
       sunColor: sunHex,
-      sunDirection: weatherSystem.getSunDirection(),
-      density: weatherSystem.fogDensity * 1.5,
-      heightFalloff: isRain ? 0.08 : isCloudy ? 0.06 : isSunset ? 0.05 : 0.035,
+      sunDirection,
+      density: weatherSystem.fogDensity * fogDensityScale,
+      heightFalloff: isRain ? 0.075 : isCloudy ? 0.055 : isSunset ? 0.05 : 0.042,
       inscatteringIntensity: baseInscatter * weatherInscatterMult,
+    });
+
+    // 時間帯・天候に応じた HDR ブルーム＆ビネット強度
+    const bloomThreshold = isNight ? 0.68 : isSunset ? 0.92 : 1.12;
+    const bloomIntensity = isNight ? 0.68 : isSunset ? 0.36 : isRain ? 0.32 : 0.2;
+    const vignetteIntensity = isNight ? 0.22 : isSunset ? 0.16 : 0.1;
+    this.bloomFxaaPass.setParams({
+      bloomEnabled: quality !== "low",
+      bloomThreshold,
+      bloomKnee: isNight ? 0.42 : 0.32,
+      bloomIntensity,
+      fxaaEnabled: true,
+      vignetteIntensity,
     });
 
     this.updateEnvironmentIbl(
       scene,
       weatherSystem.currentTimeOfDay,
       weatherSystem.currentWeatherCondition,
+      sunDirection,
     );
   }
 
   /**
-   * 時間帯 × 天候ごとの軽量 PMREM 環境マップを遅延生成・キャッシュ適用する。
+   * 時間帯 × 天候ごとのプロシージャル HDR PMREM 環境マップを遅延生成・キャッシュ適用する。
    */
   public updateEnvironmentIbl(
     scene: THREE.Scene,
     timeOfDay: TimeOfDay,
     weather: WeatherCondition,
+    sunDirection?: THREE.Vector3,
   ): void {
     const cacheKey = `${timeOfDay}:${weather}`;
     const palette = IBL_TIME_PALETTES[timeOfDay];
@@ -145,7 +291,7 @@ export class RenderPipeline {
 
     let envRT: THREE.WebGLRenderTarget | null = this.iblCache.get(cacheKey) ?? null;
     if (!envRT) {
-      envRT = this.buildLightweightPmrem(palette, weather);
+      envRT = this.buildProceduralEnvironmentPmrem(palette, timeOfDay, weather, sunDirection);
       if (!envRT) {
         scene.environmentIntensity = targetIntensity;
         return;
@@ -158,9 +304,11 @@ export class RenderPipeline {
     this.currentIblKey = cacheKey;
   }
 
-  private buildLightweightPmrem(
+  private buildProceduralEnvironmentPmrem(
     palette: IblEnvironmentPalette,
+    timeOfDay: TimeOfDay,
     weather: WeatherCondition,
+    sunDirection?: THREE.Vector3,
   ): THREE.WebGLRenderTarget | null {
     // ヘッドレス環境など PMREM が利用できない場合は安全にスキップ
     const hasGlContext = typeof this.renderer.getContext === "function";
@@ -174,24 +322,40 @@ export class RenderPipeline {
     }
 
     const envScene = new THREE.Scene();
-    const skyBlend = weather === "rain" ? 0.65 : weather === "cloudy" ? 0.42 : 0.0;
-    const overcastColor = new THREE.Color(0x334155);
+    const skyBlend = weather === "rain" ? 0.62 : weather === "cloudy" ? 0.42 : 0.0;
+    const overcastColor = new THREE.Color(0x475569);
     const zenithColor = new THREE.Color(palette.zenith).lerp(overcastColor, skyBlend);
     const horizonColor = new THREE.Color(palette.horizon).lerp(overcastColor, skyBlend);
     const groundColor = new THREE.Color(palette.ground);
+    const sunColor = new THREE.Color(palette.sunColor);
+    const cityGlowColor = new THREE.Color(palette.cityGlowColor);
+    const resolvedSunDir = (
+      sunDirection ? sunDirection.clone() : new THREE.Vector3(0.55, 0.45, -0.7)
+    ).normalize();
 
-    const hemi = new THREE.HemisphereLight(zenithColor, groundColor, 1.4);
-    envScene.add(hemi);
-
-    const domeGeo = new THREE.SphereGeometry(20, 16, 12);
-    const domeMat = new THREE.MeshBasicMaterial({
-      color: horizonColor,
+    const domeGeo = new THREE.SphereGeometry(24, 40, 24);
+    const domeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uZenithColor: { value: zenithColor },
+        uHorizonColor: { value: horizonColor },
+        uGroundColor: { value: groundColor },
+        uSunColor: { value: sunColor },
+        uSunDir: { value: resolvedSunDir },
+        uSunIntensity: { value: palette.sunIntensity },
+        uCityGlowColor: { value: cityGlowColor },
+        uCityGlowIntensity: { value: palette.cityGlowIntensity },
+        uCloudCover: { value: skyBlend },
+        uIsNight: { value: timeOfDay === "night" ? 1.0 : 0.0 },
+      },
+      vertexShader: PROCEDURAL_IBL_VERTEX_SHADER,
+      fragmentShader: PROCEDURAL_IBL_FRAGMENT_SHADER,
       side: THREE.BackSide,
+      toneMapped: false,
     });
     const domeMesh = new THREE.Mesh(domeGeo, domeMat);
     envScene.add(domeMesh);
 
-    const envRT = this.pmremGenerator.fromScene(envScene, 0.04);
+    const envRT = this.pmremGenerator.fromScene(envScene, 0.015);
     domeGeo.dispose();
     domeMat.dispose();
     return envRT;
@@ -200,7 +364,7 @@ export class RenderPipeline {
   /**
    * 1 フレーム分の描画を実行する。
    * - ポストプロセスバイパス時: `scene.fog` を有効なまま直接画面 (`null`) へ描画
-   * - ポストプロセス実行時: `scene.fog` を一時退避して二重フォグを防ぎ、最終出力パスにのみ ACESFilmic + sRGB を適用
+   * - ポストプロセス実行時: `scene.fog` を一時退避して二重フォグを防ぎ、最終段 `BloomFxaaPass` にのみ ACESFilmic + sRGB + FXAA を適用
    */
   public render(params: RenderPipelineFrameParams): void {
     const {
@@ -236,8 +400,13 @@ export class RenderPipeline {
       scene.fog = savedFog;
     }
 
+    // 中間パスはすべて Linear HDR 出力のまま接続し、最終段 BloomFxaaPass でのみトーンマッピング + FXAA を適用する
+    this.depthFogPass.setOutputToScreen(false);
+    this.lensFlarePass.setOutputToScreen(false);
+    this.motionBlurPass.setOutputToScreen(false);
+    this.bloomFxaaPass.setOutputToScreen(true, exposure);
+
     if (shouldRunLensFlarePass) {
-      this.depthFogPass.setOutputToScreen(false);
       this.depthFogPass.render(
         this.renderer,
         this.depthFogPass.renderTarget.texture,
@@ -246,7 +415,6 @@ export class RenderPipeline {
 
       this.lensFlarePass.updateSunPosition(camera);
       if (shouldRunMotionBlurPass) {
-        this.lensFlarePass.setOutputToScreen(false);
         this.lensFlarePass.render(
           this.renderer,
           this.lensFlarePass.renderTarget.texture,
@@ -259,26 +427,25 @@ export class RenderPipeline {
           cameraFar: camera.far,
           cameraMode,
         });
-        this.motionBlurPass.setOutputToScreen(true, exposure);
         this.motionBlurPass.renderFromTexture(
           this.renderer,
           this.motionBlurPass.renderTarget.texture,
-          null,
+          this.bloomFxaaPass.renderTarget,
           this.depthFogPass.renderTarget.depthTexture,
         );
       } else {
-        this.lensFlarePass.setOutputToScreen(true, exposure);
         this.lensFlarePass.render(
           this.renderer,
           this.lensFlarePass.renderTarget.texture,
           this.depthFogPass.renderTarget.depthTexture,
-          null,
+          this.bloomFxaaPass.renderTarget,
         );
       }
+
+      this.bloomFxaaPass.render(this.renderer, this.bloomFxaaPass.renderTarget.texture, null);
       return;
     }
 
-    this.depthFogPass.setOutputToScreen(false);
     this.depthFogPass.render(
       this.renderer,
       this.depthFogPass.renderTarget.texture,
@@ -289,19 +456,20 @@ export class RenderPipeline {
       cameraFar: camera.far,
       cameraMode,
     });
-    this.motionBlurPass.setOutputToScreen(true, exposure);
     this.motionBlurPass.renderFromTexture(
       this.renderer,
       this.motionBlurPass.renderTarget.texture,
-      null,
+      this.bloomFxaaPass.renderTarget,
       this.depthFogPass.renderTarget.depthTexture,
     );
+    this.bloomFxaaPass.render(this.renderer, this.bloomFxaaPass.renderTarget.texture, null);
   }
 
   public dispose(): void {
     this.depthFogPass.dispose();
     this.lensFlarePass.dispose();
     this.motionBlurPass.dispose();
+    this.bloomFxaaPass.dispose();
 
     for (const envRT of this.iblCache.values()) {
       envRT.dispose();

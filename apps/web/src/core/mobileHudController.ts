@@ -67,6 +67,7 @@ export class MobileHudController {
   private lastQuickBarState: MobileHudQuickBarState | null = null;
 
   private readonly menuToggleBtn: HTMLButtonElement | null;
+  private readonly desktopSettingsToggleBtn: HTMLButtonElement | null;
   private readonly controlsDrawer: HTMLElement | null;
   private readonly drawerBackdrop: HTMLElement | null;
   private readonly gisBox: HTMLElement | null;
@@ -98,6 +99,9 @@ export class MobileHudController {
 
     this.menuToggleBtn = hasDoc
       ? (document.getElementById("hud-menu-toggle-btn") as HTMLButtonElement | null)
+      : null;
+    this.desktopSettingsToggleBtn = hasDoc
+      ? (document.getElementById("desktop-settings-toggle-btn") as HTMLButtonElement | null)
       : null;
     this.controlsDrawer = hasDoc ? document.getElementById("hud-controls-drawer") : null;
     this.drawerBackdrop = hasDoc ? document.getElementById("hud-drawer-backdrop") : null;
@@ -235,6 +239,9 @@ export class MobileHudController {
 
     // 2. 設定ドロワー開閉ボタンとバックドロップ
     this.addManagedListener(this.menuToggleBtn, "click", () => {
+      this.setDrawerOpen(!this.isDrawerOpen);
+    });
+    this.addManagedListener(this.desktopSettingsToggleBtn, "click", () => {
       this.setDrawerOpen(!this.isDrawerOpen);
     });
     this.addManagedListener(this.drawerBackdrop, "click", () => {
@@ -389,6 +396,11 @@ export class MobileHudController {
       menuBtn.setAttribute("aria-expanded", this.isDrawerOpen ? "true" : "false");
       menuBtn.classList.toggle("active", this.isDrawerOpen);
       menuBtn.textContent = this.isDrawerOpen ? dict.menuCloseBtn : dict.menuOpenBtn;
+    }
+    const desktopBtn = this.desktopSettingsToggleBtn;
+    if (desktopBtn !== null) {
+      desktopBtn.setAttribute("aria-expanded", this.isDrawerOpen ? "true" : "false");
+      desktopBtn.classList.toggle("active", this.isDrawerOpen);
     }
   }
 

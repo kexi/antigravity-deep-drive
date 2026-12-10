@@ -673,10 +673,11 @@ export class TokyoStationMap {
     groundGeo.computeVertexNormals();
 
     const groundMat = new THREE.MeshStandardMaterial({
-      color: 0x262d38,
-      roughness: 0.9,
-      metalness: 0.1,
+      color: 0x383d45,
+      roughness: 0.94,
+      metalness: 0.02,
     });
+    this.applyArchitecture3DTexture(groundMat, "white_granite");
     const groundMesh = new THREE.Mesh(groundGeo, groundMat);
     groundMesh.name = "CityWideGroundMesh";
     groundMesh.position.y = -0.01;
@@ -707,8 +708,12 @@ export class TokyoStationMap {
         physicsTerrainVerts[idx3 + 1] = y;
         physicsTerrainVerts[idx3 + 2] = z;
 
+        // Why ビジュアル地形頂点を物理地形より -0.14m 下げ polygonOffset を付与するか:
+        // 8m 解像度の粗い三角形は渋谷の谷底・坂道凹曲面で路面曲面より最大 10cm 近く上へ張り出し、
+        // 明治通りやスクランブル交差点のアスファルト上に灰色の三角形が突き抜ける原因になっていたため。
+        // 物理走行コライダー (physicsTerrainVerts) は厳密な標高 y を維持しつつ描画側のみ沈める。
         visualTerrainVerts[idx3] = x;
-        visualTerrainVerts[idx3 + 1] = y - 0.035;
+        visualTerrainVerts[idx3 + 1] = y - 0.14;
         visualTerrainVerts[idx3 + 2] = z;
       }
     }
@@ -735,9 +740,12 @@ export class TokyoStationMap {
     shibuyaTerrainGeo.setIndex(new THREE.BufferAttribute(terrainIndices, 1));
     shibuyaTerrainGeo.computeVertexNormals();
     const shibuyaTerrainMat = new THREE.MeshStandardMaterial({
-      color: 0x6b6a65,
-      roughness: 0.9,
-      metalness: 0.04,
+      color: 0x52524e,
+      roughness: 0.93,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: 3,
+      polygonOffsetUnits: 3,
     });
     this.applyArchitecture3DTexture(shibuyaTerrainMat, "white_granite");
     const shibuyaTerrainMesh = new THREE.Mesh(shibuyaTerrainGeo, shibuyaTerrainMat);

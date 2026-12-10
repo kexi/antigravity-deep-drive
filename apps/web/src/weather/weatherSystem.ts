@@ -224,11 +224,17 @@ export class WeatherSystem {
     this.dirLight.shadow.mapSize.width = 2048;
     this.dirLight.shadow.mapSize.height = 2048;
     this.dirLight.shadow.camera.near = 10;
-    this.dirLight.shadow.camera.far = 850;
-    this.dirLight.shadow.camera.left = -240;
-    this.dirLight.shadow.camera.right = 240;
-    this.dirLight.shadow.camera.top = 240;
-    this.dirLight.shadow.camera.bottom = -240;
+    this.dirLight.shadow.camera.far = 600;
+    // Why シャドウ範囲を 160m 四方（-80..80）へ引き締めるか:
+    // 480m 四方では 1 texel = 23.4cm と粗すぎて車両・街路樹・標識の影が消滅し車が浮いて見えていたため、
+    // 車両追従シャドウの密度を 9 倍に高めて接地感と立体感を確立する。
+    this.dirLight.shadow.camera.left = -80;
+    this.dirLight.shadow.camera.right = 80;
+    this.dirLight.shadow.camera.top = 80;
+    this.dirLight.shadow.camera.bottom = -80;
+    this.dirLight.shadow.bias = -0.00035;
+    this.dirLight.shadow.normalBias = 0.035;
+    this.dirLight.shadow.radius = 2.4;
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
