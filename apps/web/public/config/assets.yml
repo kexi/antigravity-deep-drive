@@ -39,6 +39,36 @@ models:
       guard: "Tree_Guard"
     fallbackColor: 0xeab308
 
+  - id: "street_tree_zelkova"
+    path: "/models/street_tree_zelkova.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      trunk: "Tree_Trunk"
+      foliage: "Tree_Foliage"
+      guard: "Tree_Guard"
+    fallbackColor: 0x2d6a2e
+
+  - id: "street_tree_sakura"
+    path: "/models/street_tree_sakura.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      trunk: "Tree_Trunk"
+      foliage: "Tree_Foliage"
+      guard: "Tree_Guard"
+    fallbackColor: 0xf9a8d4
+
+  - id: "urban_street_props"
+    path: "/models/urban_street_props.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      utilityPole: "Utility_Pole_Unit"
+      vendingMachine: "Vending_Machine_Unit"
+      acUnit: "Ac_Outdoor_Unit"
+    fallbackColor: 0x94a3b8
+
   - id: "guardrail"
     path: "/models/guardrail.glb"
     scale: [1.0, 1.0, 1.0]

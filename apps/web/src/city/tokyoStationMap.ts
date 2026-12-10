@@ -42,6 +42,10 @@ import { JapaneseRoadInfrastructure } from "../roads/infrastructure";
 import { logger } from "../core/logger";
 import { PuddleMaterial, type PuddleEnvironmentSyncParams } from "../shaders/puddleShader";
 import {
+  BUILDING_INTERIOR_COLOR_FRAGMENT_SNIPPET,
+  BUILDING_INTERIOR_GLSL_HELPERS,
+} from "../shaders/buildingInteriorShader";
+import {
   GinkgoFoliageMaterial,
   TreeBarkMaterial,
   createGinkgoBilobaCanopyGeometry,
@@ -259,6 +263,7 @@ export class TokyoStationMap {
   public colliders: RAPIER.Collider[] = [];
   public obstacleColliderHandles: number[] = [];
   public onObstacleCollidersChanged?: (handles: ReadonlyArray<number>) => void;
+  private shibuyaTerrainMeshRef: THREE.Mesh | null = null;
   private drivableColliderHandles: number[] = [];
   private physicsWorld!: RAPIER.World;
   private rapier!: typeof RAPIER;
@@ -905,6 +910,7 @@ export class TokyoStationMap {
     shibuyaTerrainMesh.name = "ShibuyaTerrainMesh";
     shibuyaTerrainMesh.userData.isRoadInfrastructure = true;
     shibuyaTerrainMesh.receiveShadow = true;
+    this.shibuyaTerrainMeshRef = shibuyaTerrainMesh;
     this.group.add(shibuyaTerrainMesh);
 
     const shibuyaTerrainBody = world.createRigidBody(
@@ -2952,6 +2958,94 @@ export class TokyoStationMap {
   }
 
   /**
+   * 渋谷盆地 DEM5A 起伏地形メッシュを取得する（GSI 空中写真 UV 適用用）。
+   */
+  public getShibuyaTerrainMesh(): THREE.Mesh | null {
+    return this.shibuyaTerrainMeshRef;
+  }
+
+  /**
+   * 事前生成済み 6 地区 PLATEAU GLB の空間カバー領域一覧を取得する（3D Tiles ハイブリッド重複回避用）。
+   */
+  public getPlateauDistrictCoverageBoxes(): ReadonlyArray<{
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minZ: number;
+    readonly maxZ: number;
+  }> {
+    return PLATEAU_DISTRICT_SPECS.map((spec) => spec.coverageBounds);
+  }
+
+  /**
+   * 指定座標 `(x, z)` が車道・交差点・大東京幹線コリドー上（＋安全マージン `marginM`）に
+   * 重なるかを判定する（街路樹・電柱・看板・自販機の車道侵入ゼロ保証用）。
+   */
+  public isPointOnDrivableRoad(x: number, z: number, marginM = 2.0): boolean {
+    const junctions = this.laneGraph.junctions;
+    for (let i = 0; i < junctions.length; i++) {
+      const j = junctions[i];
+      const rad = Math.max(j.widthX, j.depthZ) * 0.55 + marginM;
+      const dx = x - j.x;
+      const dz = z - j.z;
+      if (dx * dx + dz * dz <= rad * rad) {
+        return true;
+      }
+    }
+
+    const edges = this.laneGraph.edges;
+    for (let i = 0; i < edges.length; i++) {
+      const edge = edges[i];
+      const samples = edge.samples;
+      const sampleWidth = samples[0]?.width ?? 3.25;
+      const halfSpan = Math.max(2.0, sampleWidth * 0.5) + marginM;
+      const halfSpanSq = halfSpan * halfSpan;
+      for (let s = 0; s < samples.length - 1; s++) {
+        const a = samples[s];
+        const b = samples[s + 1];
+        const segDx = b.x - a.x;
+        const segDz = b.z - a.z;
+        const lenSq = segDx * segDx + segDz * segDz;
+        const t =
+          lenSq > 1e-4
+            ? Math.max(0, Math.min(1, ((x - a.x) * segDx + (z - a.z) * segDz) / lenSq))
+            : 0;
+        const px = a.x + segDx * t;
+        const pz = a.z + segDz * t;
+        const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+        if (dSq <= halfSpanSq) {
+          return true;
+        }
+      }
+    }
+
+    for (let i = 0; i < GREATER_TOKYO_ARTERIAL_ROADS.length; i++) {
+      const road = GREATER_TOKYO_ARTERIAL_ROADS[i];
+      const halfW = road.widthMeters * 0.5 + marginM;
+      const halfWSq = halfW * halfW;
+      const pts = road.points;
+      for (let p = 0; p < pts.length - 1; p++) {
+        const a = pts[p];
+        const b = pts[p + 1];
+        const segDx = b.x - a.x;
+        const segDz = b.z - a.z;
+        const lenSq = segDx * segDx + segDz * segDz;
+        const t =
+          lenSq > 1e-4
+            ? Math.max(0, Math.min(1, ((x - a.x) * segDx + (z - a.z) * segDz) / lenSq))
+            : 0;
+        const px = a.x + segDx * t;
+        const pz = a.z + segDz * t;
+        const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+        if (dSq <= halfWSq) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /**
    * 毎フレーム呼び出し：全交差点の信号フェーズ（青→黄→赤→右折矢印・歩行者青点滅・スクランブル）を更新する
    */
   public updateTrafficSignals(deltaSeconds: number): void {
@@ -3029,7 +3123,7 @@ export class TokyoStationMap {
     // Why 単一のシェーダープログラムと uniform int uArchSurfaceMode 分岐を使うか:
     // モードごとに異なる GLSL 文字列をコンパイルすると、Three.js の複雑な PBR シェーダーが10種類別々にリンクされ、
     // ANGLE Metal バックエンドでのシェーダーコンパイル時間およびコマンドバッファ切り替え負荷が増大するため。
-    mat.customProgramCacheKey = () => "arch_3d_tex_unified_v3";
+    mat.customProgramCacheKey = () => "arch_3d_tex_unified_v4";
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uArchVolumeTex = { value: archVolumeTex };
       shader.uniforms.uPropVolumeTex = { value: propVolumeTex };
@@ -3063,6 +3157,7 @@ export class TokyoStationMap {
         uniform float uNightModeFactor;
         varying vec3 vArchWorldPos;
         varying vec3 vArchNormal;
+        ${BUILDING_INTERIOR_GLSL_HELPERS}
         `,
       );
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -3102,6 +3197,7 @@ export class TokyoStationMap {
         if (archViewDist < 160.0 && (uArchSurfaceMode == 1 || uArchSurfaceMode == 3)) {
           diffuseColor.rgb *= mix(0.97, 1.02, archVolMacro.r);
         }
+        ${BUILDING_INTERIOR_COLOR_FRAGMENT_SNIPPET}
         #else
         // テクスチャ無しプロシージャル壁面への環境映り込み（街路樹の緑・路面の照り返し）
         if (archViewDist < 135.0 && isFacadeWall) {
@@ -3269,8 +3365,30 @@ export class TokyoStationMap {
         /* glsl */ `
         #include <emissivemap_fragment>
         #ifdef USE_EMISSIVEMAP
-        // 看板・LEDビジョン・道路標識等の実写 emissiveMap がある場合は、テクスチャ本来の発光色彩と
-        // マテリアル側の emissiveIntensity 設定を尊重する
+        // 看板・LEDビジョン・道路標識等の実写 emissiveMap がある場合は、テクスチャ本来の発光色彩を保ちつつ
+        // ビル窓帯（ガラス・商業・店舗）の夜間視差室内天井灯を控えめに重畳して立体奥行きを与える
+        if (
+          uNightModeFactor > 0.05 &&
+          archViewDist < 110.0 &&
+          isFacadeWall &&
+          (uArchSurfaceMode == 4 || uArchSurfaceMode == 7 || uArchSurfaceMode == 8 || uArchSurfaceMode == 9)
+        ) {
+          float emissiveLuma = dot(totalEmissiveRadiance, vec3(0.299, 0.587, 0.114));
+          if (emissiveLuma > 0.04) {
+            float parallaxFade = 1.0 - smoothstep(70.0, 110.0, archViewDist);
+            float floorH = (uArchSurfaceMode == 9) ? 4.2 : 3.5;
+            float bayW = (uArchSurfaceMode == 4) ? 2.8 : 3.2;
+            vec3 roomGlow = evaluateBuildingInteriorParallax(
+              vArchWorldPos,
+              vArchNormal,
+              cameraPosition,
+              uNightModeFactor,
+              floorH,
+              bayW
+            );
+            totalEmissiveRadiance += roomGlow * clamp(emissiveLuma, 0.0, 1.0) * parallaxFade * 0.42;
+          }
+        }
         #else
         if (uNightModeFactor > 0.01 && isFacadeWall && archViewDist < 360.0) {
           bool hasWindows = (uArchSurfaceMode == 4 || uArchSurfaceMode == 7 || uArchSurfaceMode == 8 || uArchSurfaceMode == 9);

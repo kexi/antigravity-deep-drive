@@ -34,6 +34,7 @@ export const WiperModeSchema = z.enum(["off", "slow", "fast"]);
 export const TurnSignalStateSchema = z.enum(["off", "left", "right", "hazard"]);
 export const GraphicsQualitySchema = z.enum(["high", "medium", "low"]);
 export const SupportedLocaleSchema = z.enum(["ja", "en", "zh"]);
+export const Plateau3DTilesModeSchema = z.enum(["off", "hybrid", "full_lod2"]);
 export const GazePresetSchema = z.enum([
   "forward",
   "right_mirror",
@@ -89,6 +90,7 @@ export const AppUrlQuerySchema = z.object({
   debugLanes: z.boolean().optional(),
   boost: z.boolean().optional(),
   drivingRules: z.boolean().optional(),
+  plateau3dTiles: Plateau3DTilesModeSchema.optional(),
 });
 
 export type ParsedAppUrlQuery = z.infer<typeof AppUrlQuerySchema>;
@@ -131,6 +133,16 @@ export function parseAppUrlQuery(search: string): ParsedAppUrlQuery {
     Math.abs(rawLat) <= 90 &&
     Math.abs(rawLon) <= 180;
 
+  const rawPlateau3d = params.get("plateau3dtiles") ?? params.get("tiles3d");
+  const normalizedPlateau3d =
+    rawPlateau3d === "full" || rawPlateau3d === "lod2" || rawPlateau3d === "all"
+      ? "full_lod2"
+      : rawPlateau3d === "1" || rawPlateau3d === "on" || rawPlateau3d === "true"
+        ? "hybrid"
+        : rawPlateau3d === "0" || rawPlateau3d === "false"
+          ? "off"
+          : rawPlateau3d;
+
   return AppUrlQuerySchema.parse({
     area: pickEnum(DriveAreaIdSchema, params.get("area")),
     lat: hasValidLatLon ? rawLat : undefined,
@@ -153,6 +165,7 @@ export function parseAppUrlQuery(search: string): ParsedAppUrlQuery {
     debugLanes: parseOptionalBooleanFlag(params.get("debugLanes")),
     boost: parseOptionalBooleanFlag(params.get("boost") ?? params.get("shaderBoost")),
     drivingRules: parseOptionalBooleanFlag(params.get("rules") ?? params.get("drivingRules")),
+    plateau3dTiles: pickEnum(Plateau3DTilesModeSchema, normalizedPlateau3d),
   });
 }
 

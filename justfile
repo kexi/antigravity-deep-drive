@@ -85,6 +85,14 @@ generate-textures:
 generate-plateau-all:
     uv run --script blender/scripts/generate_plateau_districts.py
 
+# 東京の多樹種街路樹（ケヤキ・サクラ）および日本都市プロップ群をBlenderで生成する
+generate-urban-assets:
+    uv run --script blender/scripts/generate_urban_assets.py
+
+# PLATEAU 2025・GSI DEM1A/空中写真・東京都街路樹・OSMオープンデータを一括取得する
+fetch-urban-data:
+    uv run --script scripts/fetch_urban_open_data.py
+
 # Blender公式MCPサーバーをバックグラウンドソケット待受モードで起動する
 start-blender-mcp:
     /Applications/Blender.app/Contents/MacOS/Blender --background --online-mode --command blender_mcp --port 9876

@@ -3,7 +3,10 @@ import { PhysicsWorld } from "./physics/physicsWorld";
 import { VehiclePhysics } from "./physics/vehicle";
 import { CarModel } from "./vehicle/carModel";
 import { TokyoStationMap, type DriveAreaId } from "./city/tokyoStationMap";
+import { GsiAerialGroundSystem } from "./city/gsiAerialGroundSystem";
 import { NpcTrafficSystem } from "./city/npcTrafficSystem";
+import { UrbanStreetscapeSystem } from "./city/urbanStreetscapeSystem";
+import { UrbanTransitSystem } from "./city/urbanTransitSystem";
 import {
   OpenWorldStreamingSystem,
   type OpenWorldStreamingStatus,
@@ -68,6 +71,8 @@ import {
   sampleGsiDemElevation,
   sampleShibuyaTerrainY,
 } from "./openData/gsiPlateauLoader";
+import { loadUrbanOpenData } from "./openData/urbanOpenData";
+import { Plateau3DTilesStreamer } from "./openData/plateau3dTilesStreamer";
 import { mountReactHudBridge, type ReactHudBridgeHandle } from "./ui/AppHudBridge";
 import { mountDrivingRuleHud, type DrivingRuleHudHandle } from "./ui/DrivingRuleHud";
 import { DrivingTrafficRuleEngine, SpatialRoadRuleIndex } from "./rules";
@@ -390,9 +395,11 @@ async function bootstrap(): Promise<void> {
     "bootstrap",
     "loadAssetsAndOpenData",
     async () => {
-      await Promise.all([assetManager.loadFromUrl(), loadTokyoOpenData()]);
+      await Promise.all([assetManager.loadFromUrl(), loadTokyoOpenData(), loadUrbanOpenData()]);
     },
-    { target: "assets.yml + plateau_all_6_districts_2025 + gsi_dem5a" },
+    {
+      target: "assets.yml + plateau_all_6_districts_2025 + gsi_dem1a_aerial + tokyo_urban_opendata",
+    },
   );
   updateLoadingProgress(40, "loadingStageTextures");
 
@@ -467,6 +474,46 @@ async function bootstrap(): Promise<void> {
   );
   const npcTraffic = new NpcTrafficSystem(laneGraph, { maxVehicles: 56 });
   scene.add(npcTraffic.group);
+
+  // 実測オープンデータ駆動の街並み強化4系統（GSI空中写真グラウンド・日本の街並みプロップ・実路線電車・PLATEAU 3D Tiles）
+  const gsiAerialGround = new GsiAerialGroundSystem({ quality: initialQuality });
+  const shibuyaTerrainMesh = cityMap.getShibuyaTerrainMesh();
+  if (shibuyaTerrainMesh) {
+    gsiAerialGround.applyAerialTextureToShibuyaTerrain(shibuyaTerrainMesh);
+  }
+  scene.add(gsiAerialGround.group);
+
+  const urbanStreetscape = new UrbanStreetscapeSystem({
+    quality: initialQuality,
+    isBlockedByRoad: (x, z, clearanceM) => cityMap.isPointOnDrivableRoad(x, z, clearanceM),
+    sampleGroundY: (x, z) => (isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0),
+  });
+  urbanStreetscape.buildFromOpenData();
+  scene.add(urbanStreetscape.group);
+
+  const urbanTransit = new UrbanTransitSystem();
+  urbanTransit.setGraphicsQuality(initialQuality);
+  urbanTransit.buildFromOpenData();
+  scene.add(urbanTransit.group);
+
+  const plateau3dTiles = new Plateau3DTilesStreamer({
+    mode: urlQuery.plateau3dTiles ?? "hybrid",
+    quality: initialQuality,
+    exclusionBoxes: cityMap.getPlateauDistrictCoverageBoxes(),
+  });
+  scene.add(plateau3dTiles.group);
+
+  (
+    window as unknown as {
+      __DEEP_DRIVE_URBAN_SYSTEMS__?: () => Record<string, unknown>;
+    }
+  ).__DEEP_DRIVE_URBAN_SYSTEMS__ = () => ({
+    streetscape: urbanStreetscape.getStats(),
+    transit: urbanTransit.getStats(),
+    plateau3dTiles: plateau3dTiles.getStats(),
+    gsiAerialLiveTiles: gsiAerialGround.getLoadedLiveTileCount(),
+    npcFleet: npcTraffic.getFleetBreakdown(),
+  });
   let laneDebugOverlayGroup: THREE.Group | null = null;
   const setDebugLanesVisible = (enabled: boolean): boolean => {
     if (enabled && !laneDebugOverlayGroup) {
@@ -1415,6 +1462,10 @@ async function bootstrap(): Promise<void> {
         weatherSystem.setGraphicsQuality(preset.quality);
         carModel.setGraphicsQuality(preset.quality);
         streamingSystem.setQualityProfile(preset.quality);
+        gsiAerialGround.setGraphicsQuality(preset.quality);
+        urbanStreetscape.setGraphicsQuality(preset.quality);
+        urbanTransit.setGraphicsQuality(preset.quality);
+        plateau3dTiles.setGraphicsQuality(preset.quality);
         shibuyaTextureManager.setGraphicsQuality(
           preset.quality,
           renderer.capabilities.getMaxAnisotropy(),
@@ -2096,8 +2147,19 @@ async function bootstrap(): Promise<void> {
       cameraForward: reusableCameraForward,
       headlightsOn: weatherSystem.shouldEnableHeadlights(),
       nightFactor: puddleEnvParams.nightFactor ?? 0.0,
+      timeOfDay: store.get("timeOfDay"),
       trafficSignalController,
     });
+
+    const activeNightFactor = puddleEnvParams.nightFactor ?? 0.0;
+    urbanStreetscape.setNightFactor(activeNightFactor);
+    urbanTransit.setNightFactor(activeNightFactor);
+    urbanTransit.update(dt);
+    plateau3dTiles.setNightFactor(activeNightFactor);
+    if (frameCounter === 1 || frameCounter % 15 === 0) {
+      gsiAerialGround.update(carPos.x, carPos.z);
+      plateau3dTiles.update(carPos.x, carPos.z);
+    }
 
     const drivingRuleResult =
       store.get("isTitleScreenDismissed") && !store.get("isWarpStreamingInProgress")
@@ -2274,6 +2336,10 @@ async function bootstrap(): Promise<void> {
 
     renderPipeline.dispose();
     npcTraffic.dispose();
+    gsiAerialGround.dispose();
+    urbanStreetscape.dispose();
+    urbanTransit.dispose();
+    plateau3dTiles.dispose();
     carModel.dispose();
     cityMap.dispose();
     weatherSystem.dispose();

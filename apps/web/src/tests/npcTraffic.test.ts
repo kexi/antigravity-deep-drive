@@ -67,11 +67,11 @@ function createTestLaneGraph(): LaneGraph {
 }
 
 describe("NpcTrafficSystem - Instanced NPC交通車両システム仕様検証", () => {
-  it("6レイヤーのInstancedMeshのみでNPC車両を生成・更新・破棄できることを保証する", () => {
+  it("9レイヤーのInstancedMesh（乗用車・タクシー行灯・都営/東急バス）のみでNPC車両を生成・更新・破棄できることを保証する", () => {
     const graph = createTestLaneGraph();
     const traffic = new NpcTrafficSystem(graph, { maxVehicles: 16 });
 
-    expect(traffic.group.children).toHaveLength(6);
+    expect(traffic.group.children).toHaveLength(9);
     for (const child of traffic.group.children) {
       expect(child).toBeInstanceOf(THREE.InstancedMesh);
     }
