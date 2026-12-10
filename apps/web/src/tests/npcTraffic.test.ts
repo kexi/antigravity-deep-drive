@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { NpcTrafficSystem } from "../city/npcTrafficSystem";
-import type { LaneGraph } from "../roads/lanes/laneSchema";
+import { NpcTrafficSystem, isNpcSpawnBlockedByView } from "../city/npcTrafficSystem";
+import type { LaneGraph, LaneGraphEdge } from "../roads/lanes/laneSchema";
 
 function createTestLaneGraph(): LaneGraph {
   const samples = [];
@@ -97,6 +97,234 @@ describe("NpcTrafficSystem - Instanced NPC交通車両システム仕様検証",
     }
     expect(traffic.getActiveCount()).toBeGreaterThan(0);
 
+    traffic.dispose();
+  });
+
+  it("isNpcSpawnBlockedByView が進行方向・カメラ視線・全方位安全半径の段階的除外コーンを厳密に判定することを保証する", () => {
+    const playerPos = new THREE.Vector3(0, 0, 0);
+    const playerForward = new THREE.Vector3(0, 0, 1); // +Z 向き
+    const cameraPos = new THREE.Vector3(0, 1.3, 0);
+    const cameraForwardRight = new THREE.Vector3(1, 0, 0); // 右側 (+X) を向いた自由視線
+
+    // 1. 全方位安全半径 (< 45m) は背後でもブロックされる
+    expect(isNpcSpawnBlockedByView(0, -30, playerPos, playerForward)).toBe(true);
+    expect(isNpcSpawnBlockedByView(0, -55, playerPos, playerForward)).toBe(false);
+
+    // 2. 正面直進コリドー (< 200m) はブロック、210m は許可
+    expect(isNpcSpawnBlockedByView(0, 180, playerPos, playerForward)).toBe(true);
+    expect(isNpcSpawnBlockedByView(0, 210, playerPos, playerForward)).toBe(false);
+
+    // 3. 前方広角 FOV コーン (45° 方向: cos ~ 0.707 >= 0.38, < 155m) はブロック、170m は許可
+    expect(isNpcSpawnBlockedByView(100, 100, playerPos, playerForward)).toBe(true); // dist ~ 141.4m
+    expect(isNpcSpawnBlockedByView(130, 130, playerPos, playerForward)).toBe(false); // dist ~ 183.8m
+
+    // 4. 左右周辺帯 (< 80m) はブロック、90m は許可
+    expect(isNpcSpawnBlockedByView(-70, 0, playerPos, playerForward)).toBe(true);
+    expect(isNpcSpawnBlockedByView(-90, 0, playerPos, playerForward)).toBe(false);
+
+    // 5. 自由視線カメラが +X を向いている場合、+X 側 180m もカメラ視線によりブロックされる
+    expect(
+      isNpcSpawnBlockedByView(180, 0, playerPos, playerForward, cameraPos, cameraForwardRight),
+    ).toBe(true);
+    expect(
+      isNpcSpawnBlockedByView(220, 0, playerPos, playerForward, cameraPos, cameraForwardRight),
+    ).toBe(false);
+  });
+
+  it("広域道路網での初期スポーンおよび 120 フレーム走行・リスポーン中に新規 NPC が視界除外コーン内へ一切出現しないことを保証する", () => {
+    const edges: LaneGraphEdge[] = [];
+    const coords = [-260, -180, -90, 0, 90, 180, 260];
+    for (const x of coords) {
+      edges.push({
+        laneId: `ns-${x}:in`,
+        roadId: `ns-${x}`,
+        roadName: `南北道路${x}`,
+        direction: "inbound",
+        laneIndex: 0,
+        arrow: "straight",
+        speedLimit: 50,
+        leftAdjacentLaneId: null,
+        rightAdjacentLaneId: null,
+        startJunctionId: null,
+        endJunctionId: null,
+        samples: [
+          { x, y: 0, z: -320, s: 0, tx: 0, tz: 1, width: 3.25 },
+          { x, y: 0, z: 0, s: 320, tx: 0, tz: 1, width: 3.25 },
+          { x, y: 0, z: 320, s: 640, tx: 0, tz: 1, width: 3.25 },
+        ],
+      });
+    }
+    for (const z of coords) {
+      edges.push({
+        laneId: `ew-${z}:in`,
+        roadId: `ew-${z}`,
+        roadName: `東西道路${z}`,
+        direction: "inbound",
+        laneIndex: 0,
+        arrow: "straight",
+        speedLimit: 50,
+        leftAdjacentLaneId: null,
+        rightAdjacentLaneId: null,
+        startJunctionId: null,
+        endJunctionId: null,
+        samples: [
+          { x: -320, y: 0, z, s: 0, tx: 1, tz: 0, width: 3.25 },
+          { x: 0, y: 0, z, s: 320, tx: 1, tz: 0, width: 3.25 },
+          { x: 320, y: 0, z, s: 640, tx: 1, tz: 0, width: 3.25 },
+        ],
+      });
+    }
+
+    const wideGraph: LaneGraph = {
+      version: "1.0.0",
+      edges,
+      junctions: [],
+      junctionArcs: [],
+    };
+    const traffic = new NpcTrafficSystem(wideGraph, { maxVehicles: 36 });
+    const playerPos = new THREE.Vector3(0, 0, 0);
+    const playerForward = new THREE.Vector3(0, 0, 1);
+    const cameraPos = new THREE.Vector3(-0.38, 1.3, 0);
+    const cameraForward = new THREE.Vector3(0, 0, 1);
+
+    let prevPoseById = new Map<number, { x: number; z: number }>();
+    for (let frame = 0; frame < 120; frame++) {
+      // プレイヤーも +Z へ前進しながら、どのフレームでも視界内新規出現がないことを検証
+      playerPos.z = frame * 0.4;
+      cameraPos.z = playerPos.z;
+      traffic.update({
+        dt: 0.05,
+        playerPos,
+        playerForward,
+        cameraPos,
+        cameraForward,
+        headlightsOn: false,
+        nightFactor: 0,
+      });
+
+      const currentPoses = traffic.getActiveAgentPoses();
+      const nextMap = new Map<number, { x: number; z: number }>();
+      for (const pose of currentPoses) {
+        const prev = prevPoseById.get(pose.id);
+        const isNewlySpawned = !prev || Math.hypot(pose.x - prev.x, pose.z - prev.z) > 5.0;
+        if (isNewlySpawned) {
+          expect(
+            isNpcSpawnBlockedByView(
+              pose.x,
+              pose.z,
+              playerPos,
+              playerForward,
+              cameraPos,
+              cameraForward,
+            ),
+            `frame ${frame}: newly spawned NPC #${pose.id} at (${pose.x.toFixed(1)}, ${pose.z.toFixed(1)}) must not appear inside view cone`,
+          ).toBe(false);
+        }
+        nextMap.set(pose.id, { x: pose.x, z: pose.z });
+      }
+      prevPoseById = nextMap;
+    }
+
+    expect(traffic.getActiveCount()).toBeGreaterThan(0);
+
+    // clearAllAgents() で一括非表示・リセットできること
+    traffic.clearAllAgents();
+    expect(traffic.getActiveCount()).toBe(0);
+    traffic.dispose();
+  });
+
+  it("交差点ギャップ（24m）を挟んだエッジ遷移時に1フレーム瞬間テレポートせず連続ブリッジ走行することを保証する", () => {
+    const graph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "approach:inbound:0",
+          roadId: "approach",
+          roadName: "進入路",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: "j-bridge",
+          samples: [
+            { x: 0, y: 0, z: 0, s: 0, tx: 0, tz: 1, width: 3.5 },
+            { x: 0, y: 0, z: 30, s: 30, tx: 0, tz: 1, width: 3.5 },
+          ],
+        },
+        {
+          laneId: "exit:inbound:0",
+          roadId: "exit",
+          roadName: "退出路",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: "j-bridge",
+          endJunctionId: null,
+          samples: [
+            { x: 0, y: 0, z: 54, s: 0, tx: 0, tz: 1, width: 3.5 },
+            { x: 0, y: 0, z: 94, s: 40, tx: 0, tz: 1, width: 3.5 },
+          ],
+        },
+      ],
+      junctions: [],
+      junctionArcs: [],
+    };
+
+    const traffic = new NpcTrafficSystem(graph, { maxVehicles: 8 });
+    const farPlayerPos = new THREE.Vector3(0, 0, -240);
+    const farPlayerFwd = new THREE.Vector3(0, 0, -1);
+
+    traffic.update({
+      dt: 0.05,
+      playerPos: farPlayerPos,
+      playerForward: farPlayerFwd,
+      headlightsOn: false,
+      nightFactor: 0,
+    });
+    expect(traffic.getActiveCount()).toBeGreaterThan(0);
+
+    let prevById = new Map(traffic.getActiveAgentPoses().map((p) => [p.id, p]));
+    let maxStepJump = 0;
+    let sawBridgeMiddle = false;
+
+    for (let step = 0; step < 140; step++) {
+      traffic.update({
+        dt: 0.05,
+        playerPos: farPlayerPos,
+        playerForward: farPlayerFwd,
+        headlightsOn: false,
+        nightFactor: 0,
+      });
+      const poses = traffic.getActiveAgentPoses();
+      const nextById = new Map<number, (typeof poses)[number]>();
+      for (const pose of poses) {
+        if (pose.inBridge && pose.z > 31.0 && pose.z < 53.0) {
+          sawBridgeMiddle = true;
+        }
+        const prev = prevById.get(pose.id);
+        // 終端到達後のリスポーン（z > 80 -> z < 30）を除き、同一車両の 1 ステップ移動幅を厳密検査
+        if (prev) {
+          const isEndOfLineRespawn = prev.z > 80.0 && pose.z < 30.0;
+          if (!isEndOfLineRespawn) {
+            const delta = Math.hypot(pose.x - prev.x, pose.z - prev.z);
+            if (delta > maxStepJump) {
+              maxStepJump = delta;
+            }
+          }
+        }
+        nextById.set(pose.id, pose);
+      }
+      prevById = nextById;
+    }
+
+    expect(sawBridgeMiddle).toBe(true);
+    expect(maxStepJump).toBeLessThan(3.0);
     traffic.dispose();
   });
 });

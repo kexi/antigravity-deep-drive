@@ -1048,6 +1048,7 @@ async function bootstrap(): Promise<void> {
         };
         vehiclePhysics.resetPosition(spawn.position, spawn.yawRadians);
         drivingRuleEngine.notifyTeleportOrReset();
+        npcTraffic.clearAllAgents();
         syncAreaButtons(area);
         updateGpsDisplays(spawn.position, spawn.yawRadians, true);
 
@@ -1815,6 +1816,7 @@ async function bootstrap(): Promise<void> {
     activeSpawnTransform = { position: targetPos.clone(), yawRadians: headingRad };
     vehiclePhysics.resetPosition(targetPos, headingRad);
     drivingRuleEngine.notifyTeleportOrReset();
+    npcTraffic.clearAllAgents();
     const speedMs = speedKmh / 3.6;
     const status = streamingSystem.updateFrame({
       vehicleX: x,
@@ -1967,6 +1969,7 @@ async function bootstrap(): Promise<void> {
   const reusableHeadlightPosL = new THREE.Vector3();
   const reusableHeadlightPosR = new THREE.Vector3();
   const reusableVehicleForward = new THREE.Vector3();
+  const reusableCameraForward = new THREE.Vector3();
   let lastSpeedText = "";
   let lastGearText = "";
   let lastGisAreaHeaderText = "";
@@ -2066,9 +2069,30 @@ async function bootstrap(): Promise<void> {
     const puddleEnvParams = weatherSystem.getPuddleEnvironmentParams();
     cityMap.updateRainWetness(weatherSystem.wetness, currentTime * 0.001, puddleEnvParams);
     cityMap.updateTrafficSignals(dt);
+
+    carModel.setWindshieldEnvironment(puddleEnvParams);
+    carModel.update(dt, vehicleState, weatherSystem.rainIntensity);
+
+    const gazePan = inputManager.getGazePanDelta(dt);
+    if (Math.abs(gazePan.deltaYawRad) > 1e-6 || Math.abs(gazePan.deltaPitchRad) > 1e-6) {
+      cameraController.addGazeDelta(gazePan.deltaYawRad, gazePan.deltaPitchRad);
+    }
+    cameraController.update(dt, vehicleState, carModel.group);
+    syncGazeHud();
+
+    const fwdX = Math.sin(vehicleState.headingAngle);
+    const fwdZ = Math.cos(vehicleState.headingAngle);
+    const rightX = Math.cos(vehicleState.headingAngle);
+    const rightZ = -Math.sin(vehicleState.headingAngle);
+    reusableVehicleForward.set(fwdX, 0, fwdZ);
+    cameraController.camera.getWorldDirection(reusableCameraForward);
+
     npcTraffic.update({
       dt,
       playerPos: carPos,
+      playerForward: reusableVehicleForward,
+      cameraPos: cameraController.camera.position,
+      cameraForward: reusableCameraForward,
       headlightsOn: weatherSystem.shouldEnableHeadlights(),
       nightFactor: puddleEnvParams.nightFactor ?? 0.0,
       trafficSignalController,
@@ -2097,13 +2121,6 @@ async function bootstrap(): Promise<void> {
       syncDrivingRuleUiTexts();
     }
 
-    carModel.setWindshieldEnvironment(puddleEnvParams);
-    carModel.update(dt, vehicleState, weatherSystem.rainIntensity);
-
-    const fwdX = Math.sin(vehicleState.headingAngle);
-    const fwdZ = Math.cos(vehicleState.headingAngle);
-    const rightX = Math.cos(vehicleState.headingAngle);
-    const rightZ = -Math.sin(vehicleState.headingAngle);
     reusableHeadlightPosL.set(
       carPos.x - rightX * 0.64 + fwdX * 2.34,
       carPos.y + 0.67,
@@ -2114,7 +2131,6 @@ async function bootstrap(): Promise<void> {
       carPos.y + 0.67,
       carPos.z + rightZ * 0.64 + fwdZ * 2.34,
     );
-    reusableVehicleForward.set(fwdX, 0, fwdZ);
     RoadProps.syncRetroreflectorEnvironment({
       headlightPosL: reusableHeadlightPosL,
       headlightPosR: reusableHeadlightPosR,
@@ -2135,13 +2151,6 @@ async function bootstrap(): Promise<void> {
         wiperActive: store.get("wiperMode") !== "off",
       });
     }
-
-    const gazePan = inputManager.getGazePanDelta(dt);
-    if (Math.abs(gazePan.deltaYawRad) > 1e-6 || Math.abs(gazePan.deltaPitchRad) > 1e-6) {
-      cameraController.addGazeDelta(gazePan.deltaYawRad, gazePan.deltaPitchRad);
-    }
-    cameraController.update(dt, vehicleState, carModel.group);
-    syncGazeHud();
 
     weatherSystem.updateSky(currentTime * 0.001, cameraController.camera.position);
 

@@ -8,9 +8,153 @@ export interface NpcTrafficUpdateParams {
   dt: number;
   playerPos: THREE.Vector3;
   playerForward?: THREE.Vector3;
+  cameraPos?: THREE.Vector3;
+  cameraForward?: THREE.Vector3;
   headlightsOn: boolean;
   nightFactor: number;
   trafficSignalController?: TrafficSignalController;
+}
+
+export const NPC_SPAWN_EXCLUSION_SPEC = {
+  /** 視線・進行方向ベクトル未指定時のフォールバック最小離隔（m） */
+  fallbackNoForwardMinDistM: 28.0,
+  /** 進行方向・視線が与えられた場合の全方位最小安全半径（m: ミラー・直近出現を防止） */
+  omnidirectionalSafeRadiusM: 45.0,
+  /** 正面直進コリドー判定のコサイン閾値（約 ±30.7°） */
+  frontCorridorCosThreshold: 0.86,
+  /** 正面直進コリドーのスポーン禁止距離（m） */
+  frontCorridorExcludeDistM: 200.0,
+  /** 前方広角 FOV コーン判定のコサイン閾値（約 ±67.7°） */
+  forwardFovCosThreshold: 0.38,
+  /** 前方広角 FOV コーンのスポーン禁止距離（m） */
+  forwardFovExcludeDistM: 155.0,
+  /** 左右周辺・サイドウィンドウ帯判定のコサイン閾値（約 ±98.6°） */
+  sidePeripheralCosThreshold: -0.15,
+  /** 左右周辺帯のスポーン禁止距離（m） */
+  sidePeripheralExcludeDistM: 80.0,
+  /** スポーン許可最大距離（m） */
+  maxActiveRadiusM: 350.0,
+  /** エッジ候補収集半径（m） */
+  candidateEdgeRadiusM: 360.0,
+  /** アクティブ車両を維持する最大距離（m） */
+  maxActiveDistM: 380.0,
+  /** NPC 同士の最小スポーン離隔（m） */
+  minInterAgentGapM: 14.0,
+  /** 初期シード後の 1 フレームあたり最大リスポーン台数 */
+  maxRespawnsPerFrameAfterSeed: 3,
+} as const;
+
+function isBlockedByViewRay(
+  spawnX: number,
+  spawnZ: number,
+  originX: number,
+  originZ: number,
+  fwdX: number,
+  fwdZ: number,
+): boolean {
+  const fwdLen = Math.hypot(fwdX, fwdZ);
+  const hasValidRay = Number.isFinite(fwdLen) && fwdLen > 1e-4;
+  if (!hasValidRay) {
+    return false;
+  }
+  const dx = spawnX - originX;
+  const dz = spawnZ - originZ;
+  const dist = Math.hypot(dx, dz);
+  const isInsideSafeRadius = dist < NPC_SPAWN_EXCLUSION_SPEC.omnidirectionalSafeRadiusM;
+  if (isInsideSafeRadius) {
+    return true;
+  }
+
+  const dirX = fwdX / fwdLen;
+  const dirZ = fwdZ / fwdLen;
+  const cosAngle = (dx * dirX + dz * dirZ) / dist;
+
+  const isInFrontCorridor =
+    cosAngle >= NPC_SPAWN_EXCLUSION_SPEC.frontCorridorCosThreshold &&
+    dist < NPC_SPAWN_EXCLUSION_SPEC.frontCorridorExcludeDistM;
+  if (isInFrontCorridor) {
+    return true;
+  }
+
+  const isInForwardFov =
+    cosAngle >= NPC_SPAWN_EXCLUSION_SPEC.forwardFovCosThreshold &&
+    dist < NPC_SPAWN_EXCLUSION_SPEC.forwardFovExcludeDistM;
+  if (isInForwardFov) {
+    return true;
+  }
+
+  const isInSidePeripheral =
+    cosAngle >= NPC_SPAWN_EXCLUSION_SPEC.sidePeripheralCosThreshold &&
+    dist < NPC_SPAWN_EXCLUSION_SPEC.sidePeripheralExcludeDistM;
+  if (isInSidePeripheral) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * 候補スポーン座標 `(spawnX, spawnZ)` がプレイヤー自車の前方視界コーン・カメラ視線・近傍安全半径に入るかを判定する。
+ *
+ * Why not 単一半径 16m チェックだけで済ませないか:
+ * 車速や広角カメラ視界下では 20m〜180m 前方の車線でも「目の前に突然車が湧いた」と視認されるため、
+ * 進行方向・実際のカメラ向きの両方の視線コーンに対して 80m〜200m の段階的除外を適用する。
+ */
+export function isNpcSpawnBlockedByView(
+  spawnX: number,
+  spawnZ: number,
+  playerPos: THREE.Vector3,
+  playerForward?: THREE.Vector3,
+  cameraPos?: THREE.Vector3,
+  cameraForward?: THREE.Vector3,
+): boolean {
+  const distToPlayer = Math.hypot(spawnX - playerPos.x, spawnZ - playerPos.z);
+  const hasPlayerFwd = Boolean(
+    playerForward && Math.hypot(playerForward.x, playerForward.z) > 1e-4,
+  );
+  const hasCameraFwd = Boolean(
+    cameraForward && Math.hypot(cameraForward.x, cameraForward.z) > 1e-4,
+  );
+
+  if (!hasPlayerFwd && !hasCameraFwd) {
+    return distToPlayer < NPC_SPAWN_EXCLUSION_SPEC.fallbackNoForwardMinDistM;
+  }
+
+  const isTooCloseToPlayer = distToPlayer < NPC_SPAWN_EXCLUSION_SPEC.omnidirectionalSafeRadiusM;
+  if (isTooCloseToPlayer) {
+    return true;
+  }
+
+  const blockedByPlayerForward =
+    hasPlayerFwd &&
+    isBlockedByViewRay(
+      spawnX,
+      spawnZ,
+      playerPos.x,
+      playerPos.z,
+      playerForward!.x,
+      playerForward!.z,
+    );
+  if (blockedByPlayerForward) {
+    return true;
+  }
+
+  if (hasCameraFwd) {
+    const camOrigin = cameraPos ?? playerPos;
+    const blockedByCamera = isBlockedByViewRay(
+      spawnX,
+      spawnZ,
+      camOrigin.x,
+      camOrigin.z,
+      cameraForward!.x,
+      cameraForward!.z,
+    );
+    if (blockedByCamera) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 interface CompiledLaneEdge {
@@ -19,8 +163,10 @@ interface CompiledLaneEdge {
   centerX: number;
   centerZ: number;
   startX: number;
+  startY: number;
   startZ: number;
   endX: number;
+  endY: number;
   endZ: number;
   endTx: number;
   endTz: number;
@@ -45,6 +191,18 @@ interface NpcAgent {
   worldZ: number;
   yaw: number;
   pitch: number;
+  inBridge: boolean;
+  bridgeS: number;
+  bridgeLength: number;
+  bridgeStartX: number;
+  bridgeStartY: number;
+  bridgeStartZ: number;
+  bridgeEndX: number;
+  bridgeEndY: number;
+  bridgeEndZ: number;
+  bridgeNextEdgeIndex: number;
+  bridgeYaw: number;
+  bridgePitch: number;
 }
 
 /** 東京の街並み（渋谷・丸の内）でよく見られる実車カラーパレット（セダン・プリウス・JPN TAXI・商用車等） */
@@ -257,6 +415,8 @@ export class NpcTrafficSystem {
     string,
     { axisA: string; axisB: string; isScramble: boolean }
   >();
+  private readonly candidateEdgeIndices: number[] = [];
+  private hasCompletedInitialSeed = false;
   private rngState = 20261210;
   private isDisposed = false;
 
@@ -369,6 +529,18 @@ export class NpcTrafficSystem {
         worldZ: 0,
         yaw: 0,
         pitch: 0,
+        inBridge: false,
+        bridgeS: 0,
+        bridgeLength: 0,
+        bridgeStartX: 0,
+        bridgeStartY: 0,
+        bridgeStartZ: 0,
+        bridgeEndX: 0,
+        bridgeEndY: 0,
+        bridgeEndZ: 0,
+        bridgeNextEdgeIndex: -1,
+        bridgeYaw: 0,
+        bridgePitch: 0,
       });
 
       tempColor.setHex(TOKYO_VEHICLE_PALETTE[colorIdx]);
@@ -419,8 +591,10 @@ export class NpcTrafficSystem {
         centerX: mid.x,
         centerZ: mid.z,
         startX: first.x,
+        startY: first.y,
         startZ: first.z,
         endX: last.x,
+        endY: last.y,
         endZ: last.z,
         endTx: last.tx,
         endTz: last.tz,
@@ -488,38 +662,65 @@ export class NpcTrafficSystem {
     return { x, y, z, yaw, pitch, tx, tz };
   }
 
-  private findSpawnEdgeNear(playerPos: THREE.Vector3): number {
-    if (this.compiledEdges.length === 0) return -1;
-    const candidates: number[] = [];
+  private collectSpawnCandidates(playerPos: THREE.Vector3): void {
+    this.candidateEdgeIndices.length = 0;
+    const radius = NPC_SPAWN_EXCLUSION_SPEC.candidateEdgeRadiusM;
     for (let i = 0; i < this.compiledEdges.length; i++) {
       const ce = this.compiledEdges[i];
-      const dist = Math.hypot(ce.centerX - playerPos.x, ce.centerZ - playerPos.z);
-      if (dist <= 320.0) {
-        candidates.push(i);
+      const dStart = Math.hypot(ce.startX - playerPos.x, ce.startZ - playerPos.z);
+      const dCenter = Math.hypot(ce.centerX - playerPos.x, ce.centerZ - playerPos.z);
+      const dEnd = Math.hypot(ce.endX - playerPos.x, ce.endZ - playerPos.z);
+      const minDist = Math.min(dStart, dCenter, dEnd);
+      if (minDist <= radius) {
+        this.candidateEdgeIndices.push(i);
       }
     }
-    if (candidates.length === 0) {
-      return -1;
-    }
-    const picked = candidates[Math.floor(this.nextRand() * candidates.length)];
-    return picked;
   }
 
-  private tryRespawnAgent(agentIndex: number, playerPos: THREE.Vector3): void {
+  private tryRespawnAgent(
+    agentIndex: number,
+    playerPos: THREE.Vector3,
+    playerForward?: THREE.Vector3,
+    cameraPos?: THREE.Vector3,
+    cameraForward?: THREE.Vector3,
+  ): void {
     const agent = this.agents[agentIndex];
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const edgeIdx = this.findSpawnEdgeNear(playerPos);
-      if (edgeIdx < 0) {
-        agent.active = false;
-        return;
-      }
+    if (this.candidateEdgeIndices.length === 0) {
+      agent.active = false;
+      agent.inBridge = false;
+      return;
+    }
+
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const edgeIdx =
+        this.candidateEdgeIndices[Math.floor(this.nextRand() * this.candidateEdgeIndices.length)];
       const ce = this.compiledEdges[edgeIdx];
       const arcS = this.nextRand() * Math.max(4.0, ce.totalLength - 10.0);
-      const pose = this.sampleEdgePose(ce.edge, arcS);
 
-      // プレイヤー直近（16m 以内）には突然湧かせない
+      // 行き止まりエッジの終端手前では即消滅を避けるためリスポーンしない
+      const isDeadEndTooClose =
+        ce.nextEdgeIndices.length === 0 && ce.totalLength >= 45.0 && ce.totalLength - arcS < 40.0;
+      if (isDeadEndTooClose) {
+        continue;
+      }
+
+      const pose = this.sampleEdgePose(ce.edge, arcS);
       const distToPlayer = Math.hypot(pose.x - playerPos.x, pose.z - playerPos.z);
-      if (distToPlayer < 16.0) {
+      const isOutsideActiveRadius = distToPlayer > NPC_SPAWN_EXCLUSION_SPEC.maxActiveRadiusM;
+      if (isOutsideActiveRadius) {
+        continue;
+      }
+
+      // プレイヤーの目の前（視界コーン・進行方向・近傍安全半径）への突然出現を禁止する
+      const isBlockedInView = isNpcSpawnBlockedByView(
+        pose.x,
+        pose.z,
+        playerPos,
+        playerForward,
+        cameraPos,
+        cameraForward,
+      );
+      if (isBlockedInView) {
         continue;
       }
 
@@ -528,7 +729,10 @@ export class NpcTrafficSystem {
       for (let j = 0; j < this.agents.length; j++) {
         if (j === agentIndex || !this.agents[j].active) continue;
         const other = this.agents[j];
-        if (Math.hypot(pose.x - other.worldX, pose.z - other.worldZ) < 11.0) {
+        if (
+          Math.hypot(pose.x - other.worldX, pose.z - other.worldZ) <
+          NPC_SPAWN_EXCLUSION_SPEC.minInterAgentGapM
+        ) {
           overlaps = true;
           break;
         }
@@ -537,6 +741,7 @@ export class NpcTrafficSystem {
 
       const limitMps = Math.max(5.5, Math.min(16.0, (ce.edge.speedLimit * 1000) / 3600));
       agent.active = true;
+      agent.inBridge = false;
       agent.edgeIndex = edgeIdx;
       agent.arcS = arcS;
       agent.targetCruiseMps = limitMps * (0.78 + this.nextRand() * 0.28);
@@ -549,7 +754,66 @@ export class NpcTrafficSystem {
       agent.pitch = pose.pitch;
       return;
     }
+    // 視界外に安全な候補が見つからない場合でも絶対に目の前には出現させず非表示維持する
     agent.active = false;
+    agent.inBridge = false;
+  }
+
+  /**
+   * エリア切替やテレポート時に全 NPC 車両を一旦クリアし、次回更新で新しいエリア周辺から再シードする。
+   */
+  public clearAllAgents(): void {
+    this.hasCompletedInitialSeed = false;
+    for (let i = 0; i < this.agents.length; i++) {
+      const agent = this.agents[i];
+      agent.active = false;
+      agent.inBridge = false;
+      agent.edgeIndex = -1;
+      agent.worldY = -100;
+      this.setAgentHidden(i);
+    }
+    this.bodyInstanced.instanceMatrix.needsUpdate = true;
+    this.glassInstanced.instanceMatrix.needsUpdate = true;
+    this.wheelInstanced.instanceMatrix.needsUpdate = true;
+    this.headlightInstanced.instanceMatrix.needsUpdate = true;
+    this.taillightInstanced.instanceMatrix.needsUpdate = true;
+    this.shadowInstanced.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * アクティブな全 NPC 車両の現在ワールド姿勢一覧を返す（検証・監査用）。
+   */
+  public getActiveAgentPoses(): Array<{
+    id: number;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    inBridge: boolean;
+  }> {
+    const poses: Array<{
+      id: number;
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      inBridge: boolean;
+    }> = [];
+    for (let i = 0; i < this.agents.length; i++) {
+      const agent = this.agents[i];
+      if (!agent.active) {
+        continue;
+      }
+      poses.push({
+        id: i,
+        x: agent.worldX,
+        y: agent.worldY,
+        z: agent.worldZ,
+        yaw: agent.yaw,
+        inBridge: agent.inBridge,
+      });
+    }
+    return poses;
   }
 
   private isRedSignalForEdge(ce: CompiledLaneEdge): boolean {
@@ -653,7 +917,15 @@ export class NpcTrafficSystem {
       return;
     }
     const dt = Math.max(0.0, Math.min(0.1, params.dt));
-    const { playerPos, headlightsOn, nightFactor, trafficSignalController } = params;
+    const {
+      playerPos,
+      playerForward,
+      cameraPos,
+      cameraForward,
+      headlightsOn,
+      nightFactor,
+      trafficSignalController,
+    } = params;
 
     // 信号フェーズの軽量スナップショット更新
     this.signalStateCache.clear();
@@ -672,104 +944,211 @@ export class NpcTrafficSystem {
     this.headlightMat.emissiveIntensity = headlightsOn ? 3.8 + nightFactor * 2.2 : 0.45;
     this.taillightMat.emissiveIntensity = headlightsOn ? 2.6 + nightFactor * 1.6 : 1.1;
 
-    const maxActiveDist = 360.0;
+    this.collectSpawnCandidates(playerPos);
+    const maxActiveDist = NPC_SPAWN_EXCLUSION_SPEC.maxActiveDistM;
+    const spawnBudgetThisFrame = this.hasCompletedInitialSeed
+      ? NPC_SPAWN_EXCLUSION_SPEC.maxRespawnsPerFrameAfterSeed
+      : this.agents.length;
+    let respawnsThisFrame = 0;
     let tailColorDirty = false;
+
+    const respawnWithBudget = (agentIndex: number, agent: NpcAgent): boolean => {
+      const canSpawn = respawnsThisFrame < spawnBudgetThisFrame;
+      if (!canSpawn) {
+        agent.active = false;
+        agent.inBridge = false;
+        return false;
+      }
+      this.tryRespawnAgent(agentIndex, playerPos, playerForward, cameraPos, cameraForward);
+      if (agent.active) {
+        respawnsThisFrame += 1;
+        return true;
+      }
+      return false;
+    };
 
     for (let i = 0; i < this.agents.length; i++) {
       const agent = this.agents[i];
       if (!agent.active) {
-        this.tryRespawnAgent(i, playerPos);
-        if (!agent.active) {
+        if (!respawnWithBudget(i, agent)) {
           this.setAgentHidden(i);
           continue;
         }
-      }
-
-      const distToPlayer = Math.hypot(agent.worldX - playerPos.x, agent.worldZ - playerPos.z);
-      if (distToPlayer > maxActiveDist) {
-        this.tryRespawnAgent(i, playerPos);
-        if (!agent.active) {
-          this.setAgentHidden(i);
-          continue;
-        }
-      }
-
-      const curEdge = this.compiledEdges[agent.edgeIndex];
-      const remainingToEnd = curEdge.totalLength - agent.arcS;
-
-      // 1. 信号停止判定（停止線手前 3m〜18m の区間で赤・黄なら減速停止）
-      let desiredSpeed = agent.targetCruiseMps;
-      if (remainingToEnd < 18.0 && remainingToEnd > 1.5 && this.isRedSignalForEdge(curEdge)) {
-        const stopDist = Math.max(0.0, remainingToEnd - 4.0);
-        desiredSpeed = Math.min(desiredSpeed, stopDist * 0.9);
-      }
-
-      // 2. 同一車線の先行 NPC との車間距離制御
-      for (let j = 0; j < this.agents.length; j++) {
-        if (i === j || !this.agents[j].active) continue;
-        const other = this.agents[j];
-        if (other.edgeIndex !== agent.edgeIndex) continue;
-        const gap = other.arcS - agent.arcS;
-        if (gap > 0.0 && gap < 16.0) {
-          const safeSpeed = gap <= 7.5 ? 0.0 : ((gap - 7.5) / 8.5) * other.speedMps;
-          desiredSpeed = Math.min(desiredSpeed, safeSpeed);
-        }
-      }
-
-      // 3. プレイヤー自車との前方衝突回避（自車の直前・進行方向上にいる場合のみ減速）
-      const toPlayerX = playerPos.x - agent.worldX;
-      const toPlayerZ = playerPos.z - agent.worldZ;
-      const fwdX = Math.sin(agent.yaw);
-      const fwdZ = Math.cos(agent.yaw);
-      const forwardProj = toPlayerX * fwdX + toPlayerZ * fwdZ;
-      const lateralOffset = Math.abs(toPlayerX * fwdZ - toPlayerZ * fwdX);
-      if (forwardProj > 0.0 && forwardProj < 16.0 && lateralOffset < 2.3) {
-        const safeSpeed = forwardProj <= 7.8 ? 0.0 : ((forwardProj - 7.8) / 8.2) * desiredSpeed;
-        desiredSpeed = Math.min(desiredSpeed, safeSpeed);
-      }
-
-      // 4. 加減速シミュレーション
-      const accelRate = desiredSpeed < agent.speedMps ? 7.5 : 3.2;
-      const nextSpeed =
-        agent.speedMps +
-        Math.sign(desiredSpeed - agent.speedMps) *
-          Math.min(Math.abs(desiredSpeed - agent.speedMps), accelRate * dt);
-      const isBrakingNow = desiredSpeed < agent.speedMps - 0.35 || nextSpeed < 0.8;
-      if (agent.braking !== isBrakingNow) {
-        agent.braking = isBrakingNow;
-        this.taillightInstanced.setColorAt(
-          i,
-          isBrakingNow ? BRAKE_ON_COLOR : headlightsOn ? TAIL_NORMAL_COLOR : TAIL_DAY_OFF_COLOR,
-        );
-        tailColorDirty = true;
-      }
-
-      agent.speedMps = Math.max(0.0, nextSpeed);
-      agent.arcS += agent.speedMps * dt;
-
-      // 5. 車線エッジ終端の次エッジ遷移またはリスポーン
-      if (agent.arcS >= curEdge.totalLength) {
-        if (curEdge.nextEdgeIndices.length > 0) {
-          const nextIdx =
-            curEdge.nextEdgeIndices[Math.floor(this.nextRand() * curEdge.nextEdgeIndices.length)];
-          agent.edgeIndex = nextIdx;
-          agent.arcS = 0.5;
-        } else {
-          this.tryRespawnAgent(i, playerPos);
-          if (!agent.active) {
+      } else {
+        const distToPlayer = Math.hypot(agent.worldX - playerPos.x, agent.worldZ - playerPos.z);
+        if (distToPlayer > maxActiveDist) {
+          if (!respawnWithBudget(i, agent)) {
             this.setAgentHidden(i);
             continue;
           }
         }
       }
 
-      const activeEdge = this.compiledEdges[agent.edgeIndex];
-      const pose = this.sampleEdgePose(activeEdge.edge, agent.arcS);
-      agent.worldX = pose.x;
-      agent.worldY = pose.y;
-      agent.worldZ = pose.z;
-      agent.yaw = pose.yaw;
-      agent.pitch = pose.pitch;
+      if (agent.inBridge) {
+        let desiredSpeed = agent.targetCruiseMps;
+        const toPlayerX = playerPos.x - agent.worldX;
+        const toPlayerZ = playerPos.z - agent.worldZ;
+        const fwdX = Math.sin(agent.yaw);
+        const fwdZ = Math.cos(agent.yaw);
+        const forwardProj = toPlayerX * fwdX + toPlayerZ * fwdZ;
+        const lateralOffset = Math.abs(toPlayerX * fwdZ - toPlayerZ * fwdX);
+        if (forwardProj > 0.0 && forwardProj < 16.0 && lateralOffset < 2.3) {
+          const safeSpeed = forwardProj <= 7.8 ? 0.0 : ((forwardProj - 7.8) / 8.2) * desiredSpeed;
+          desiredSpeed = Math.min(desiredSpeed, safeSpeed);
+        }
+
+        const accelRate = desiredSpeed < agent.speedMps ? 7.5 : 3.2;
+        const nextSpeed =
+          agent.speedMps +
+          Math.sign(desiredSpeed - agent.speedMps) *
+            Math.min(Math.abs(desiredSpeed - agent.speedMps), accelRate * dt);
+        const isBrakingNow = desiredSpeed < agent.speedMps - 0.35 || nextSpeed < 0.8;
+        if (agent.braking !== isBrakingNow) {
+          agent.braking = isBrakingNow;
+          this.taillightInstanced.setColorAt(
+            i,
+            isBrakingNow ? BRAKE_ON_COLOR : headlightsOn ? TAIL_NORMAL_COLOR : TAIL_DAY_OFF_COLOR,
+          );
+          tailColorDirty = true;
+        }
+
+        agent.speedMps = Math.max(0.0, nextSpeed);
+        agent.bridgeS += agent.speedMps * dt;
+
+        const hasFinishedBridge = agent.bridgeS >= agent.bridgeLength;
+        if (hasFinishedBridge) {
+          const overshootS = Math.max(0, agent.bridgeS - agent.bridgeLength);
+          agent.inBridge = false;
+          agent.edgeIndex = agent.bridgeNextEdgeIndex;
+          agent.arcS = overshootS;
+          const activeEdge = this.compiledEdges[agent.edgeIndex];
+          const pose = this.sampleEdgePose(activeEdge.edge, agent.arcS);
+          agent.worldX = pose.x;
+          agent.worldY = pose.y;
+          agent.worldZ = pose.z;
+          agent.yaw = pose.yaw;
+          agent.pitch = pose.pitch;
+        } else {
+          const t = agent.bridgeLength > 1e-4 ? agent.bridgeS / agent.bridgeLength : 1.0;
+          agent.worldX = agent.bridgeStartX + (agent.bridgeEndX - agent.bridgeStartX) * t;
+          agent.worldY = agent.bridgeStartY + (agent.bridgeEndY - agent.bridgeStartY) * t;
+          agent.worldZ = agent.bridgeStartZ + (agent.bridgeEndZ - agent.bridgeStartZ) * t;
+          agent.yaw = agent.bridgeYaw;
+          agent.pitch = agent.bridgePitch;
+        }
+      } else {
+        const curEdge = this.compiledEdges[agent.edgeIndex];
+        const remainingToEnd = curEdge.totalLength - agent.arcS;
+
+        // 1. 信号停止判定（停止線手前 3m〜18m の区間で赤・黄なら減速停止）
+        let desiredSpeed = agent.targetCruiseMps;
+        if (remainingToEnd < 18.0 && remainingToEnd > 1.5 && this.isRedSignalForEdge(curEdge)) {
+          const stopDist = Math.max(0.0, remainingToEnd - 4.0);
+          desiredSpeed = Math.min(desiredSpeed, stopDist * 0.9);
+        }
+
+        // 2. 同一車線の先行 NPC との車間距離制御
+        for (let j = 0; j < this.agents.length; j++) {
+          if (i === j || !this.agents[j].active || this.agents[j].inBridge) continue;
+          const other = this.agents[j];
+          if (other.edgeIndex !== agent.edgeIndex) continue;
+          const gap = other.arcS - agent.arcS;
+          if (gap > 0.0 && gap < 16.0) {
+            const safeSpeed = gap <= 7.5 ? 0.0 : ((gap - 7.5) / 8.5) * other.speedMps;
+            desiredSpeed = Math.min(desiredSpeed, safeSpeed);
+          }
+        }
+
+        // 3. プレイヤー自車との前方衝突回避（自車の直前・進行方向上にいる場合のみ減速）
+        const toPlayerX = playerPos.x - agent.worldX;
+        const toPlayerZ = playerPos.z - agent.worldZ;
+        const fwdX = Math.sin(agent.yaw);
+        const fwdZ = Math.cos(agent.yaw);
+        const forwardProj = toPlayerX * fwdX + toPlayerZ * fwdZ;
+        const lateralOffset = Math.abs(toPlayerX * fwdZ - toPlayerZ * fwdX);
+        if (forwardProj > 0.0 && forwardProj < 16.0 && lateralOffset < 2.3) {
+          const safeSpeed = forwardProj <= 7.8 ? 0.0 : ((forwardProj - 7.8) / 8.2) * desiredSpeed;
+          desiredSpeed = Math.min(desiredSpeed, safeSpeed);
+        }
+
+        // 4. 加減速シミュレーション
+        const accelRate = desiredSpeed < agent.speedMps ? 7.5 : 3.2;
+        const nextSpeed =
+          agent.speedMps +
+          Math.sign(desiredSpeed - agent.speedMps) *
+            Math.min(Math.abs(desiredSpeed - agent.speedMps), accelRate * dt);
+        const isBrakingNow = desiredSpeed < agent.speedMps - 0.35 || nextSpeed < 0.8;
+        if (agent.braking !== isBrakingNow) {
+          agent.braking = isBrakingNow;
+          this.taillightInstanced.setColorAt(
+            i,
+            isBrakingNow ? BRAKE_ON_COLOR : headlightsOn ? TAIL_NORMAL_COLOR : TAIL_DAY_OFF_COLOR,
+          );
+          tailColorDirty = true;
+        }
+
+        agent.speedMps = Math.max(0.0, nextSpeed);
+        agent.arcS += agent.speedMps * dt;
+
+        // 5. 車線エッジ終端の次エッジ遷移（ギャップ > 2.5m の交差点は連続ブリッジ補間、行き止まりは視界外リスポーン）
+        if (agent.arcS >= curEdge.totalLength) {
+          if (curEdge.nextEdgeIndices.length > 0) {
+            const nextIdx =
+              curEdge.nextEdgeIndices[Math.floor(this.nextRand() * curEdge.nextEdgeIndices.length)];
+            const nextEdge = this.compiledEdges[nextIdx];
+            const gapDx = nextEdge.startX - curEdge.endX;
+            const gapDy = nextEdge.startY - curEdge.endY;
+            const gapDz = nextEdge.startZ - curEdge.endZ;
+            const gapDist = Math.hypot(gapDx, gapDz);
+            const overshootS = Math.max(0, agent.arcS - curEdge.totalLength);
+
+            const needsJunctionBridge = gapDist > 2.5;
+            if (needsJunctionBridge) {
+              agent.inBridge = true;
+              agent.bridgeLength = gapDist;
+              agent.bridgeS = Math.min(gapDist, overshootS);
+              agent.bridgeStartX = curEdge.endX;
+              agent.bridgeStartY = curEdge.endY;
+              agent.bridgeStartZ = curEdge.endZ;
+              agent.bridgeEndX = nextEdge.startX;
+              agent.bridgeEndY = nextEdge.startY;
+              agent.bridgeEndZ = nextEdge.startZ;
+              agent.bridgeNextEdgeIndex = nextIdx;
+              agent.bridgeYaw = Math.atan2(gapDx, gapDz);
+              agent.bridgePitch = -Math.atan2(gapDy, Math.max(0.01, gapDist));
+
+              const t = agent.bridgeS / Math.max(1e-4, gapDist);
+              agent.worldX = agent.bridgeStartX + gapDx * t;
+              agent.worldY = agent.bridgeStartY + gapDy * t;
+              agent.worldZ = agent.bridgeStartZ + gapDz * t;
+              agent.yaw = agent.bridgeYaw;
+              agent.pitch = agent.bridgePitch;
+            } else {
+              agent.edgeIndex = nextIdx;
+              agent.arcS = overshootS;
+              const pose = this.sampleEdgePose(nextEdge.edge, agent.arcS);
+              agent.worldX = pose.x;
+              agent.worldY = pose.y;
+              agent.worldZ = pose.z;
+              agent.yaw = pose.yaw;
+              agent.pitch = pose.pitch;
+            }
+          } else {
+            if (!respawnWithBudget(i, agent)) {
+              this.setAgentHidden(i);
+              continue;
+            }
+          }
+        } else {
+          const activeEdge = this.compiledEdges[agent.edgeIndex];
+          const pose = this.sampleEdgePose(activeEdge.edge, agent.arcS);
+          agent.worldX = pose.x;
+          agent.worldY = pose.y;
+          agent.worldZ = pose.z;
+          agent.yaw = pose.yaw;
+          agent.pitch = pose.pitch;
+        }
+      }
 
       this.dummy.position.set(agent.worldX, agent.worldY, agent.worldZ);
       this.dummy.rotation.set(agent.pitch, agent.yaw, 0, "YXZ");
@@ -783,6 +1162,8 @@ export class NpcTrafficSystem {
       this.taillightInstanced.setMatrixAt(i, this.dummy.matrix);
       this.shadowInstanced.setMatrixAt(i, this.dummy.matrix);
     }
+
+    this.hasCompletedInitialSeed = true;
 
     this.bodyInstanced.instanceMatrix.needsUpdate = true;
     this.glassInstanced.instanceMatrix.needsUpdate = true;
