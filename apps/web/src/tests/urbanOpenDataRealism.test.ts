@@ -8,6 +8,7 @@ import { UrbanStreetscapeSystem } from "../city/urbanStreetscapeSystem";
 import { UrbanTransitSystem } from "../city/urbanTransitSystem";
 import { parseAppUrlQuery } from "../core/appStore";
 import { GIS_ANCHOR_LOCAL, GIS_ANCHOR_WGS84 } from "../openData/geoCoords";
+import { sampleShibuyaTerrainY } from "../openData/gsiPlateauLoader";
 import {
   computeB3dmLocalTransformMatrix,
   ecefToWgs84,
@@ -215,14 +216,80 @@ describe("大東京実測オープンデータ統合・街並みリアル化・3
     setUrbanOpenDataForTest(FALLBACK_URBAN_OPEN_DATA);
   });
 
-  it("UrbanTransitSystem が実測鉄道路線上で編成をアニメーションさせ、NpcTrafficSystem が道路交通センサス連動の多車種構成で稼働することを保証する", () => {
+  it("UrbanTransitSystem が全鉄道路線へ1:1高架橋・接地橋脚・レール・地上道床を構築して宙浮きゼロを保証し、NpcTrafficSystem が道路交通センサス連動の多車種構成で稼働することを保証する", () => {
     setUrbanOpenDataForTest(parsedBundle);
-    const transit = new UrbanTransitSystem();
+    // 三軒茶屋の東急世田谷線レコードが light_rail 誤分類で高架ゆりかもめ化していないことを保証
+    const sangenjayaRails = parsedBundle.railways.filter((r) => r.area === "sangenjaya");
+    expect(sangenjayaRails.length).toBeGreaterThan(0);
+    for (const rail of sangenjayaRails) {
+      expect(rail.kind).toBe("setagaya");
+      expect(rail.isElevated).toBe(false);
+      expect(rail.elevationM).toBeLessThan(1.0);
+    }
+
+    const transit = new UrbanTransitSystem({
+      // 軌道直下を平行に走る車道（門型ラーメン橋脚が左右歩道へ跨ぐケース）＋直交横断車道（車道回避ケース）を同時検証
+      isBlockedByRoad: (x, z) =>
+        (Math.abs(z - -108) < 5.0 && Math.abs(x) < 60) || Math.abs(x - 160) < 12,
+    });
     transit.buildFromOpenData();
     const tStats = transit.getStats();
+    const audit = transit.getTrackSupportAudit();
+
     expect(tStats.compiledTrackCount).toBeGreaterThanOrEqual(10);
     expect(tStats.activeTrainCount).toBeGreaterThanOrEqual(tStats.compiledTrackCount);
     expect(tStats.totalCarInstances).toBeGreaterThanOrEqual(60);
+    expect(tStats.unsupportedFloatingTracks).toBe(0);
+    expect(tStats.builtViaductDeckCount).toBeGreaterThan(100);
+    expect(tStats.builtPierCount).toBeGreaterThan(80);
+    expect(tStats.builtPortalCrossbeamCount).toBeGreaterThanOrEqual(1);
+    expect(tStats.builtBallastCount).toBeGreaterThan(100);
+    expect(tStats.builtRailSegmentCount).toBeGreaterThan(400);
+
+    expect(audit.unsupportedFloatingTracks).toBe(0);
+    expect(audit.maxWheelToRailGapM).toBeLessThan(1e-5);
+    expect(audit.existingViaductTracks).toBeGreaterThanOrEqual(2);
+    expect(audit.generatedViaductTracks).toBeGreaterThanOrEqual(2);
+    expect(audit.groundBallastTracks).toBeGreaterThanOrEqual(1);
+    for (const entry of audit.tracks) {
+      expect(entry.isSupported).toBe(true);
+      expect(entry.railSegments).toBeGreaterThan(0);
+    }
+
+    const meshNames = new Set(transit.group.children.map((child) => child.name));
+    expect(meshNames.has("UrbanRailViaductDeck")).toBe(true);
+    expect(meshNames.has("UrbanRailParapets")).toBe(true);
+    expect(meshNames.has("UrbanRailPiers")).toBe(true);
+    expect(meshNames.has("UrbanRailPortalCrossbeams")).toBe(true);
+    expect(meshNames.has("UrbanRailBallastBed")).toBe(true);
+    expect(meshNames.has("UrbanRailSteelRails")).toBe(true);
+    expect(meshNames.has("UrbanTrainsBogies")).toBe(true);
+
+    // 渋谷 JR 山手線が既存 JR ガードスラブ上面 (groundY + 9.05 + 0.14) へ 5cm 以内で一致することを保証
+    const trackElevs = transit.getTrackElevationSamples();
+    const shibuyaJrTracks = trackElevs.filter((tr) => tr.id.startsWith("sig-shibuya-jr-"));
+    expect(shibuyaJrTracks.length).toBe(2);
+    for (const jrTr of shibuyaJrTracks) {
+      for (const sample of jrTr.samples) {
+        const expectedRailTopY = sample.groundY + 9.05 + 0.14;
+        expect(Math.abs(sample.y - expectedRailTopY)).toBeLessThan(0.05);
+      }
+    }
+
+    // 渋谷銀座線が駅舎内では M字アーチ駅舎床面 (+15.20 + 0.14) に一致し、ヒカリエ外周に干渉しないことを保証
+    const shibuyaGinza = trackElevs.find((tr) => tr.id === "sig-shibuya-ginza");
+    expect(shibuyaGinza).toBeDefined();
+    const expectedGinzaVaultRailTopY = sampleShibuyaTerrainY(-835.0, 315.0) + 15.2 + 0.14;
+    for (const sample of shibuyaGinza!.samples) {
+      const isInsideVault = sample.x <= -773.5;
+      if (isInsideVault) {
+        expect(Math.abs(sample.y - expectedGinzaVaultRailTopY)).toBeLessThan(0.05);
+      }
+      const isInsideHikarie =
+        sample.x >= -745.6 && sample.x <= -701.6 && sample.z >= 303.9 && sample.z <= 351.9;
+      expect(isInsideHikarie).toBe(false);
+    }
+
     transit.setNightFactor(0.9);
     transit.update(0.5);
     transit.dispose();

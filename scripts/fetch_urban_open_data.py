@@ -451,20 +451,23 @@ def classify_poi(tags: dict[str, str]) -> tuple[str, str] | None:
 
 def classify_rail_line(name: str, tags: dict[str, str], area_id: str) -> tuple[str, float]:
     n = name
+    # Why 世田谷線を light_rail 判定より先に評価するか:
+    # OSM 上で東急世田谷線は railway=light_rail タグを持つため、後置するとゆりかもめ高架 (11.5m) へ誤分類され
+    # 地上路面電車が空中に浮いて走行してしまうため。
+    if "世田谷" in n or "Setagaya" in n or tags.get("railway") == "tram":
+        return ("setagaya", 0.16)
     if "新幹線" in n or "Shinkansen" in n:
         return ("shinkansen", 7.8)
     if "山手" in n or "Yamanote" in n:
         return ("yamanote", 7.2)
     if "銀座" in n or "Ginza" in n:
-        return ("ginza", 11.4 if area_id == "shibuya" else 7.2)
+        return ("ginza", 15.2 if area_id == "shibuya" else 7.2)
     if "ゆりかもめ" in n or "Yurikamome" in n or tags.get("railway") == "light_rail":
         return ("yurikamome", 11.5)
     if "スカイツリー" in n or "東武" in n or "伊勢崎" in n or "Tobu" in n:
         return ("tobu_skytree", 8.2)
     if "中央" in n or "総武" in n or "Chuo" in n:
         return ("chuo", 7.4)
-    if "世田谷" in n or "Setagaya" in n or tags.get("railway") == "tram":
-        return ("setagaya", 0.15)
     if "埼京" in n or "湘南" in n or "東海道" in n or "京浜" in n:
         return ("jr_main", 7.2)
     return ("jr_other", 7.2)

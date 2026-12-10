@@ -491,7 +491,10 @@ async function bootstrap(): Promise<void> {
   urbanStreetscape.buildFromOpenData();
   scene.add(urbanStreetscape.group);
 
-  const urbanTransit = new UrbanTransitSystem();
+  const urbanTransit = new UrbanTransitSystem({
+    sampleGroundY: (x, z) => (isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0),
+    isBlockedByRoad: (x, z, clearanceM) => cityMap.isPointOnDrivableRoad(x, z, clearanceM),
+  });
   urbanTransit.setGraphicsQuality(initialQuality);
   urbanTransit.buildFromOpenData();
   scene.add(urbanTransit.group);
@@ -510,6 +513,7 @@ async function bootstrap(): Promise<void> {
   ).__DEEP_DRIVE_URBAN_SYSTEMS__ = () => ({
     streetscape: urbanStreetscape.getStats(),
     transit: urbanTransit.getStats(),
+    transitAudit: urbanTransit.getTrackSupportAudit(),
     plateau3dTiles: plateau3dTiles.getStats(),
     gsiAerialLiveTiles: gsiAerialGround.getLoadedLiveTileCount(),
     npcFleet: npcTraffic.getFleetBreakdown(),

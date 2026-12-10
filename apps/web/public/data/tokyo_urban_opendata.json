@@ -225,14 +225,24 @@
   "aerialMosaics": {
     "global": {
       "texturePath": "/textures/tokyo_aerial_base.jpg",
-      "bounds": { "minX": -5600.0, "maxX": 9800.0, "minZ": -6000.0, "maxZ": 4600.0 },
+      "bounds": {
+        "minX": -5600.0,
+        "maxX": 9800.0,
+        "minZ": -6000.0,
+        "maxZ": 4600.0
+      },
       "zoom": 13,
       "resolution": 2048,
       "tilesFetched": 20
     },
     "marunouchi": {
       "texturePath": "/textures/marunouchi_aerial_base.jpg",
-      "bounds": { "minX": -600.0, "maxX": 900.0, "minZ": -950.0, "maxZ": 950.0 },
+      "bounds": {
+        "minX": -600.0,
+        "maxX": 900.0,
+        "minZ": -950.0,
+        "maxZ": 950.0
+      },
       "zoom": 15,
       "resolution": 1024,
       "tilesFetched": 9
@@ -17221,7 +17231,12 @@
       "road": "環状三号線"
     }
   ],
-  "streetTreeSpeciesSummary": { "broadleaf": 1458, "sakura": 28, "ginkgo": 144, "zelkova": 50 },
+  "streetTreeSpeciesSummary": {
+    "broadleaf": 1458,
+    "sakura": 28,
+    "ginkgo": 144,
+    "zelkova": 50
+  },
   "pois": [
     {
       "area": "shinjuku",
@@ -23158,7 +23173,13 @@
       "name": "都庁第一本庁舎",
       "operator": "東京都交通局"
     },
-    { "area": "shinjuku", "x": -1821.91, "z": -2523.13, "name": "西参道", "operator": "京王バス" },
+    {
+      "area": "shinjuku",
+      "x": -1821.91,
+      "z": -2523.13,
+      "name": "西参道",
+      "operator": "京王バス"
+    },
     {
       "area": "shinjuku",
       "x": -1705.9,
@@ -23306,7 +23327,13 @@
       "name": "都議会議事堂",
       "operator": "東京都交通局"
     },
-    { "area": "shinjuku", "x": -1914.44, "z": -2527.22, "name": "西参道", "operator": "京王バス" },
+    {
+      "area": "shinjuku",
+      "x": -1914.44,
+      "z": -2527.22,
+      "name": "西参道",
+      "operator": "京王バス"
+    },
     {
       "area": "shinjuku",
       "x": -1223.96,
@@ -23370,7 +23397,13 @@
       "name": "新宿駅西口",
       "operator": "京王バス;小田急バス;小田急ハイウェイバ"
     },
-    { "area": "shinjuku", "x": -1950.75, "z": -2544.62, "name": "西参道", "operator": "京王バス" },
+    {
+      "area": "shinjuku",
+      "x": -1950.75,
+      "z": -2544.62,
+      "name": "西参道",
+      "operator": "京王バス"
+    },
     {
       "area": "shinjuku",
       "x": -874.09,
@@ -23392,7 +23425,13 @@
       "name": "新宿駅東口",
       "operator": "はとバス"
     },
-    { "area": "shinjuku", "x": -984.26, "z": -2917.84, "name": "バスタ新宿", "operator": "" },
+    {
+      "area": "shinjuku",
+      "x": -984.26,
+      "z": -2917.84,
+      "name": "バスタ新宿",
+      "operator": ""
+    },
     {
       "area": "sangenjaya",
       "x": -3779.06,
@@ -23407,7 +23446,13 @@
       "name": "三軒茶屋銀座",
       "operator": "小田急バス"
     },
-    { "area": "sangenjaya", "x": -3721.05, "z": 1919.69, "name": "三軒茶屋", "operator": "" },
+    {
+      "area": "sangenjaya",
+      "x": -3721.05,
+      "z": 1919.69,
+      "name": "三軒茶屋",
+      "operator": ""
+    },
     {
       "area": "sangenjaya",
       "x": -3828.55,
@@ -23429,7 +23474,13 @@
       "name": "三軒茶屋",
       "operator": "東急バス;小田急バス"
     },
-    { "area": "sangenjaya", "x": -3346.2, "z": 2380.72, "name": "住宅前", "operator": "東急バス" },
+    {
+      "area": "sangenjaya",
+      "x": -3346.2,
+      "z": 2380.72,
+      "name": "住宅前",
+      "operator": "東急バス"
+    },
     {
       "area": "sangenjaya",
       "x": -3597.64,
@@ -23451,7 +23502,13 @@
       "name": "三軒茶屋",
       "operator": "東急バス"
     },
-    { "area": "sangenjaya", "x": -3914.97, "z": 2431.5, "name": "中里", "operator": "東急バス" },
+    {
+      "area": "sangenjaya",
+      "x": -3914.97,
+      "z": 2431.5,
+      "name": "中里",
+      "operator": "東急バス"
+    },
     {
       "area": "sangenjaya",
       "x": -3795.37,
@@ -23543,9 +23600,27 @@
       "name": "道玄坂上（交番前）",
       "operator": "東急バス;小田急バス"
     },
-    { "area": "shibuya", "x": -987.85, "z": 389.96, "name": "渋谷駅", "operator": "東急バス" },
-    { "area": "shibuya", "x": -504.92, "z": 661.11, "name": "並木橋", "operator": "東急バス" },
-    { "area": "shibuya", "x": -471.16, "z": 695.96, "name": "並木橋", "operator": "東京都交通局" },
+    {
+      "area": "shibuya",
+      "x": -987.85,
+      "z": 389.96,
+      "name": "渋谷駅",
+      "operator": "東急バス"
+    },
+    {
+      "area": "shibuya",
+      "x": -504.92,
+      "z": 661.11,
+      "name": "並木橋",
+      "operator": "東急バス"
+    },
+    {
+      "area": "shibuya",
+      "x": -471.16,
+      "z": 695.96,
+      "name": "並木橋",
+      "operator": "東京都交通局"
+    },
     {
       "area": "shibuya",
       "x": -290.61,
@@ -23567,8 +23642,20 @@
       "name": "渋谷駅前(東口)",
       "operator": "東京都交通局"
     },
-    { "area": "shibuya", "x": -1070.87, "z": 25.19, "name": "神南一丁目", "operator": "京王バス" },
-    { "area": "shibuya", "x": -1026.9, "z": 47.06, "name": "神南一丁目", "operator": "京王バス" },
+    {
+      "area": "shibuya",
+      "x": -1070.87,
+      "z": 25.19,
+      "name": "神南一丁目",
+      "operator": "京王バス"
+    },
+    {
+      "area": "shibuya",
+      "x": -1026.9,
+      "z": 47.06,
+      "name": "神南一丁目",
+      "operator": "京王バス"
+    },
     {
       "area": "shibuya",
       "x": -361.97,
@@ -23590,7 +23677,13 @@
       "name": "渋谷駅西口",
       "operator": "東京都交通局"
     },
-    { "area": "shibuya", "x": -838.64, "z": 203.03, "name": "渋谷駅東口", "operator": "" },
+    {
+      "area": "shibuya",
+      "x": -838.64,
+      "z": 203.03,
+      "name": "渋谷駅東口",
+      "operator": ""
+    },
     {
       "area": "shibuya",
       "x": -839.24,
@@ -23598,8 +23691,20 @@
       "name": "渋谷駅東口",
       "operator": "東京都交通局"
     },
-    { "area": "shibuya", "x": -695.83, "z": 409.78, "name": "渋谷駅東口", "operator": "" },
-    { "area": "shibuya", "x": -921.29, "z": 955.44, "name": "乗泉寺", "operator": "東急バス" },
+    {
+      "area": "shibuya",
+      "x": -695.83,
+      "z": 409.78,
+      "name": "渋谷駅東口",
+      "operator": ""
+    },
+    {
+      "area": "shibuya",
+      "x": -921.29,
+      "z": 955.44,
+      "name": "乗泉寺",
+      "operator": "東急バス"
+    },
     {
       "area": "shibuya",
       "x": -823.34,
@@ -23621,7 +23726,13 @@
       "name": "消防署入口",
       "operator": "渋谷区コミュニティバス"
     },
-    { "area": "shibuya", "x": -773.52, "z": 346.75, "name": "渋谷駅東口", "operator": "東急バス" },
+    {
+      "area": "shibuya",
+      "x": -773.52,
+      "z": 346.75,
+      "name": "渋谷駅東口",
+      "operator": "東急バス"
+    },
     {
       "area": "shibuya",
       "x": -1402.38,
@@ -23629,7 +23740,13 @@
       "name": "道玄坂上",
       "operator": "東急バス;小田急バス"
     },
-    { "area": "shibuya", "x": -1368.58, "z": -82.63, "name": "宇田川町", "operator": "" },
+    {
+      "area": "shibuya",
+      "x": -1368.58,
+      "z": -82.63,
+      "name": "宇田川町",
+      "operator": ""
+    },
     {
       "area": "shibuya",
       "x": -1113.29,
@@ -23651,13 +23768,55 @@
       "name": "渋谷駅西口",
       "operator": "渋谷区コミュニティバス"
     },
-    { "area": "shibuya", "x": -1019.59, "z": 410.26, "name": "渋谷駅", "operator": "東急バス" },
-    { "area": "shibuya", "x": -1000.68, "z": 455.7, "name": "渋谷駅", "operator": "" },
-    { "area": "shibuya", "x": -1101.04, "z": 592.47, "name": "渋谷駅", "operator": "東急バス" },
-    { "area": "shibuya", "x": -976.5, "z": 405.07, "name": "渋谷駅", "operator": "東急バス" },
-    { "area": "shibuya", "x": -1013.83, "z": 422.46, "name": "渋谷駅", "operator": "東急バス" },
-    { "area": "shibuya", "x": -1008.63, "z": 333.79, "name": "渋谷駅", "operator": "東急バス" },
-    { "area": "shibuya", "x": -1013.59, "z": 475.81, "name": "渋谷駅", "operator": "東急バス" },
+    {
+      "area": "shibuya",
+      "x": -1019.59,
+      "z": 410.26,
+      "name": "渋谷駅",
+      "operator": "東急バス"
+    },
+    {
+      "area": "shibuya",
+      "x": -1000.68,
+      "z": 455.7,
+      "name": "渋谷駅",
+      "operator": ""
+    },
+    {
+      "area": "shibuya",
+      "x": -1101.04,
+      "z": 592.47,
+      "name": "渋谷駅",
+      "operator": "東急バス"
+    },
+    {
+      "area": "shibuya",
+      "x": -976.5,
+      "z": 405.07,
+      "name": "渋谷駅",
+      "operator": "東急バス"
+    },
+    {
+      "area": "shibuya",
+      "x": -1013.83,
+      "z": 422.46,
+      "name": "渋谷駅",
+      "operator": "東急バス"
+    },
+    {
+      "area": "shibuya",
+      "x": -1008.63,
+      "z": 333.79,
+      "name": "渋谷駅",
+      "operator": "東急バス"
+    },
+    {
+      "area": "shibuya",
+      "x": -1013.59,
+      "z": 475.81,
+      "name": "渋谷駅",
+      "operator": "東急バス"
+    },
     {
       "area": "shibuya",
       "x": -846.82,
@@ -23679,8 +23838,20 @@
       "name": "渋谷駅前(東口)",
       "operator": "東京都交通局"
     },
-    { "area": "shibuya", "x": -1006.87, "z": 372.55, "name": "渋谷駅", "operator": "東急バス" },
-    { "area": "shibuya", "x": -500.42, "z": 692.84, "name": "並木橋", "operator": "東京都交通局" },
+    {
+      "area": "shibuya",
+      "x": -1006.87,
+      "z": 372.55,
+      "name": "渋谷駅",
+      "operator": "東急バス"
+    },
+    {
+      "area": "shibuya",
+      "x": -500.42,
+      "z": 692.84,
+      "name": "並木橋",
+      "operator": "東京都交通局"
+    },
     {
       "area": "shibuya",
       "x": -352.69,
@@ -23688,12 +23859,48 @@
       "name": "渋谷車庫前",
       "operator": "東京都交通局"
     },
-    { "area": "shibuya", "x": -1024.9, "z": 392.1, "name": "渋谷駅", "operator": "東急バス" },
-    { "area": "tokyo", "x": -337.9, "z": -268.94, "name": "呉服橋", "operator": "東京都交通局" },
-    { "area": "tokyo", "x": -367.27, "z": -278.3, "name": "呉服橋", "operator": "東京都交通局" },
-    { "area": "tokyo", "x": -322.95, "z": -256.97, "name": "東京駅日本橋口", "operator": "" },
-    { "area": "tokyo", "x": 68.0, "z": -310.49, "name": "東京駅八重洲口", "operator": "" },
-    { "area": "tokyo", "x": 57.48, "z": 34.66, "name": "東京駅南口", "operator": "東急バス" },
+    {
+      "area": "shibuya",
+      "x": -1024.9,
+      "z": 392.1,
+      "name": "渋谷駅",
+      "operator": "東急バス"
+    },
+    {
+      "area": "tokyo",
+      "x": -337.9,
+      "z": -268.94,
+      "name": "呉服橋",
+      "operator": "東京都交通局"
+    },
+    {
+      "area": "tokyo",
+      "x": -367.27,
+      "z": -278.3,
+      "name": "呉服橋",
+      "operator": "東京都交通局"
+    },
+    {
+      "area": "tokyo",
+      "x": -322.95,
+      "z": -256.97,
+      "name": "東京駅日本橋口",
+      "operator": ""
+    },
+    {
+      "area": "tokyo",
+      "x": 68.0,
+      "z": -310.49,
+      "name": "東京駅八重洲口",
+      "operator": ""
+    },
+    {
+      "area": "tokyo",
+      "x": 57.48,
+      "z": 34.66,
+      "name": "東京駅南口",
+      "operator": "東急バス"
+    },
     {
       "area": "tokyo",
       "x": 86.22,
@@ -23729,7 +23936,13 @@
       "name": "東京駅八重洲口",
       "operator": "東京都交通局"
     },
-    { "area": "tokyo", "x": 97.03, "z": -553.27, "name": "通り三丁目", "operator": "東京都交通局" },
+    {
+      "area": "tokyo",
+      "x": 97.03,
+      "z": -553.27,
+      "name": "通り三丁目",
+      "operator": "東京都交通局"
+    },
     {
       "area": "tokyo",
       "x": 89.61,
@@ -23821,8 +24034,20 @@
       "name": "東京駅八重洲北口・鉄鋼ビル",
       "operator": ""
     },
-    { "area": "tokyo", "x": 439.82, "z": 191.84, "name": "馬場先門", "operator": "" },
-    { "area": "tokyo", "x": 415.05, "z": 215.75, "name": "馬場先門", "operator": "" },
+    {
+      "area": "tokyo",
+      "x": 439.82,
+      "z": 191.84,
+      "name": "馬場先門",
+      "operator": ""
+    },
+    {
+      "area": "tokyo",
+      "x": 415.05,
+      "z": 215.75,
+      "name": "馬場先門",
+      "operator": ""
+    },
     {
       "area": "tokyo",
       "x": 199.22,
@@ -23830,9 +24055,27 @@
       "name": "丸の内三菱ビル",
       "operator": "日の丸自動車興業"
     },
-    { "area": "tokyo", "x": -435.78, "z": 305.9, "name": "大手町", "operator": "東京都交通局" },
-    { "area": "tokyo", "x": -423.77, "z": 277.9, "name": "大手町", "operator": "東京都交通局" },
-    { "area": "tokyo", "x": -329.47, "z": 421.12, "name": "はとバスのりば", "operator": "" },
+    {
+      "area": "tokyo",
+      "x": -435.78,
+      "z": 305.9,
+      "name": "大手町",
+      "operator": "東京都交通局"
+    },
+    {
+      "area": "tokyo",
+      "x": -423.77,
+      "z": 277.9,
+      "name": "大手町",
+      "operator": "東京都交通局"
+    },
+    {
+      "area": "tokyo",
+      "x": -329.47,
+      "z": 421.12,
+      "name": "はとバスのりば",
+      "operator": ""
+    },
     {
       "area": "tokyo",
       "x": -184.88,
@@ -23854,13 +24097,55 @@
       "name": "八重洲地下街",
       "operator": "日の丸自動車興業"
     },
-    { "area": "tokyo", "x": -112.41, "z": 64.93, "name": "新丸ビル", "operator": "" },
-    { "area": "tokyo", "x": -432.38, "z": 62.52, "name": "大手町タワー", "operator": "" },
-    { "area": "tokyo", "x": -290.33, "z": 267.98, "name": "三井住友銀行", "operator": "" },
-    { "area": "tokyo", "x": 67.43, "z": 263.52, "name": "郵船ビル", "operator": "" },
-    { "area": "tokyo", "x": 297.46, "z": 266.01, "name": "丸の内マイプラザ", "operator": "" },
-    { "area": "tokyo", "x": 504.87, "z": 273.3, "name": "東京會館", "operator": "" },
-    { "area": "tokyo", "x": 379.15, "z": -558.93, "name": "京橋二丁目", "operator": "" },
+    {
+      "area": "tokyo",
+      "x": -112.41,
+      "z": 64.93,
+      "name": "新丸ビル",
+      "operator": ""
+    },
+    {
+      "area": "tokyo",
+      "x": -432.38,
+      "z": 62.52,
+      "name": "大手町タワー",
+      "operator": ""
+    },
+    {
+      "area": "tokyo",
+      "x": -290.33,
+      "z": 267.98,
+      "name": "三井住友銀行",
+      "operator": ""
+    },
+    {
+      "area": "tokyo",
+      "x": 67.43,
+      "z": 263.52,
+      "name": "郵船ビル",
+      "operator": ""
+    },
+    {
+      "area": "tokyo",
+      "x": 297.46,
+      "z": 266.01,
+      "name": "丸の内マイプラザ",
+      "operator": ""
+    },
+    {
+      "area": "tokyo",
+      "x": 504.87,
+      "z": 273.3,
+      "name": "東京會館",
+      "operator": ""
+    },
+    {
+      "area": "tokyo",
+      "x": 379.15,
+      "z": -558.93,
+      "name": "京橋二丁目",
+      "operator": ""
+    },
     {
       "area": "odaiba",
       "x": 5392.77,
@@ -23868,7 +24153,13 @@
       "name": "潮風公園入口",
       "operator": "東京都交通局"
     },
-    { "area": "odaiba", "x": 5478.3, "z": 3982.92, "name": "台場駅前", "operator": "東京都交通局" },
+    {
+      "area": "odaiba",
+      "x": 5478.3,
+      "z": 3982.92,
+      "name": "台場駅前",
+      "operator": "東京都交通局"
+    },
     {
       "area": "odaiba",
       "x": 5767.72,
@@ -23946,8 +24237,20 @@
       "name": "ヒルトン東京お台場",
       "operator": "ケイエム観光バス"
     },
-    { "area": "odaiba", "x": 6132.41, "z": 3878.06, "name": "東京テレポート駅", "operator": "" },
-    { "area": "skytree", "x": 9205.58, "z": -5205.88, "name": "押上", "operator": "東京都交通局" },
+    {
+      "area": "odaiba",
+      "x": 6132.41,
+      "z": 3878.06,
+      "name": "東京テレポート駅",
+      "operator": ""
+    },
+    {
+      "area": "skytree",
+      "x": 9205.58,
+      "z": -5205.88,
+      "name": "押上",
+      "operator": "東京都交通局"
+    },
     {
       "area": "skytree",
       "x": 8909.32,
@@ -23976,9 +24279,27 @@
       "name": "とうきょうスカイツリー駅入口",
       "operator": "東京都交通局"
     },
-    { "area": "skytree", "x": 9329.44, "z": -5142.05, "name": "押上", "operator": "東京都交通局" },
-    { "area": "skytree", "x": 9233.62, "z": -5231.05, "name": "押上", "operator": "東京都交通局" },
-    { "area": "skytree", "x": 9251.04, "z": -5232.12, "name": "押上", "operator": "東京都交通局" },
+    {
+      "area": "skytree",
+      "x": 9329.44,
+      "z": -5142.05,
+      "name": "押上",
+      "operator": "東京都交通局"
+    },
+    {
+      "area": "skytree",
+      "x": 9233.62,
+      "z": -5231.05,
+      "name": "押上",
+      "operator": "東京都交通局"
+    },
+    {
+      "area": "skytree",
+      "x": 9251.04,
+      "z": -5232.12,
+      "name": "押上",
+      "operator": "東京都交通局"
+    },
     {
       "area": "skytree",
       "x": 9385.65,
@@ -24007,7 +24328,13 @@
       "name": "東京スカイツリータウン前",
       "operator": "京成タウンバス"
     },
-    { "area": "skytree", "x": 8634.0, "z": -5618.2, "name": "言問橋", "operator": "東京都交通局" },
+    {
+      "area": "skytree",
+      "x": 8634.0,
+      "z": -5618.2,
+      "name": "言問橋",
+      "operator": "東京都交通局"
+    },
     {
       "area": "skytree",
       "x": 8840.42,
@@ -24120,15 +24447,45 @@
       "name": "向島三丁目",
       "operator": "東京都交通局"
     },
-    { "area": "skytree", "x": 8666.46, "z": -5617.52, "name": "言問橋", "operator": "東京都交通局" }
+    {
+      "area": "skytree",
+      "x": 8666.46,
+      "z": -5617.52,
+      "name": "言問橋",
+      "operator": "東京都交通局"
+    }
   ],
   "utilityPoles": [
-    { "area": "shibuya", "x": -318.29, "z": 154.3 },
-    { "area": "shibuya", "x": -335.02, "z": 131.92 },
-    { "area": "shibuya", "x": -338.57, "z": 126.36 },
-    { "area": "shibuya", "x": -397.27, "z": 169.33 },
-    { "area": "shibuya", "x": -431.26, "z": 123.33 },
-    { "area": "shibuya", "x": -1515.23, "z": -148.36 }
+    {
+      "area": "shibuya",
+      "x": -318.29,
+      "z": 154.3
+    },
+    {
+      "area": "shibuya",
+      "x": -335.02,
+      "z": 131.92
+    },
+    {
+      "area": "shibuya",
+      "x": -338.57,
+      "z": 126.36
+    },
+    {
+      "area": "shibuya",
+      "x": -397.27,
+      "z": 169.33
+    },
+    {
+      "area": "shibuya",
+      "x": -431.26,
+      "z": 123.33
+    },
+    {
+      "area": "shibuya",
+      "x": -1515.23,
+      "z": -148.36
+    }
   ],
   "parks": [
     {
@@ -26031,9 +26388,9 @@
     {
       "area": "sangenjaya",
       "name": "東急電鉄世田谷線",
-      "kind": "yurikamome",
-      "elevationM": 11.5,
-      "isElevated": true,
+      "kind": "setagaya",
+      "elevationM": 0.16,
+      "isElevated": false,
       "points": [
         [-3916.42, 1984.89],
         [-3925.74, 1984.86],
@@ -26250,9 +26607,9 @@
     {
       "area": "sangenjaya",
       "name": "東急電鉄世田谷線",
-      "kind": "yurikamome",
-      "elevationM": 11.5,
-      "isElevated": true,
+      "kind": "setagaya",
+      "elevationM": 0.16,
+      "isElevated": false,
       "points": [
         [-3864.78, 1984.3],
         [-3881.78, 1985.23],
@@ -26263,9 +26620,9 @@
     {
       "area": "sangenjaya",
       "name": "東京急行電鉄世田谷線",
-      "kind": "yurikamome",
-      "elevationM": 11.5,
-      "isElevated": true,
+      "kind": "setagaya",
+      "elevationM": 0.16,
+      "isElevated": false,
       "points": [
         [-6339.61, -430.45],
         [-6332.11, -422.16],

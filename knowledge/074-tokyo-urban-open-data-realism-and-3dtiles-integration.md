@@ -70,7 +70,14 @@ trust_signals:
 3. **日本の街並みディテール（[`apps/web/src/city/urbanStreetscapeSystem.ts`](../apps/web/src/city/urbanStreetscapeSystem.ts)）**:
    - 実在 OSM POI 連動の 10 業種日本語 CanvasTexture 縦型突き出し電飾袖看板、東京都街路樹 1,680 本の樹種別 InstancedMesh 配置、非無電柱化エリア（三軒茶屋・押上/墨田）の電柱＆カテナリー架空電線、沿道自販機・室外機、OSM 公園芝生を展開。`TokyoStationMap.isPointOnDrivableRoad()` により全配置物の車道侵入ゼロを保証。
 4. **実路線鉄道＆センサス連動モビリティ（[`apps/web/src/city/urbanTransitSystem.ts`](../apps/web/src/city/urbanTransitSystem.ts), [`apps/web/src/city/npcTrafficSystem.ts`](../apps/web/src/city/npcTrafficSystem.ts)）**:
-   - JR 山手線（E235系）・東京メトロ銀座線（1000系）・東海道新幹線（N700S）・ゆりかもめ（7500系）・東武スカイツリーライン等の複数両編成が実測軌道上を走行（象徴路線は上下2編成）。
+   - JR 山手線（E235系）・東京メトロ銀座線（1000系）・東海道新幹線（N700S）・ゆりかもめ（7500系）・東武スカイツリーライン・東急世田谷線（300系）の複数両編成が実測軌道上を走行。
+   - **電車宙浮き防止アーキテクチャ（2026-12-11 修正）**:
+     - 初版実装では以下の 4 要因により「電車が宙を走る」視覚破綻が発生していた:
+       1. `UrbanTransitSystem` が車両メッシュのみを `y = 7.2〜12.2m` に描画し、高架橋桁・橋脚・レールを一切生成していなかった。
+       2. 渋谷の象徴 JR 軌道が既存 `RoadInfra_ShibuyaJrGuardUnderpassGroup`（`CatmullRomCurve3` / スラブ上面 `terrainY + 9.05m`）から東側へ約 50m・標高もズレており、銀座線も `ShibuyaGinzaLineStationVault`（`+15.20m`）から外れていた。
+       3. OSM で東急世田谷線（地上路面電車）に `railway=light_rail` が付いていたため `classify_rail_line` が `yurikamome`（高架 `11.5m`）へ誤分類していた。
+       4. 車体に台車（bogie）がなく底面が約 `0.47m` 浮いていたほか、軌道終端で車体半長分がはみ出す余地があった。
+     - 対策として、(a) 渋谷 JR 山手線複線を `RoadInfra_ShibuyaJrGuardUnderpassGroup` と 100% 同一の 72 分割弧長曲線・中心線標高 (`+9.05m + 0.14m`) へ厳密同期、(b) 渋谷銀座線を駅舎内 (`X <= -773.5`) は既存床面 (`+15.20m`) 上のレールのみ、東口延伸部はヒカリエ北側回避の自前高架橋へ切替、(c) 全高架路線を `20m` 以下へ細分割して高架桁 (`UrbanRailViaductDeck`)・防音パラペット (`UrbanRailParapets`)・スチールレール (`UrbanRailSteelRails`)・24m 間隔の地面接地コンクリート橋脚 (`UrbanRailPiers`)・車道跨ぎ門型ラーメン横梁 (`UrbanRailPortalCrossbeams`) を 1:1 自動構築、(d) 世田谷線を `setagaya` (`isElevated: false`) に分類修正し地上バラスト道床 (`UrbanRailBallastBed`) へ接地、(e) 台車 (`UrbanTrainsBogies`, `min.y = 0`) 追加＋車体半長マージン可視化＋`getTrackSupportAudit()` による構造監査を導入した。
    - `NpcTrafficSystem` を 6 → 9 InstancedMesh レイヤーへ拡張し、道路交通センサスと時間帯に応じた都営バス・東急バス・JPN TAXI（発光行灯）・商用バン・一般乗用車のリアルな混成交通を実現。
 5. **フォトリアルシェーダー強化（[`apps/web/src/shaders/buildingInteriorShader.ts`](../apps/web/src/shaders/buildingInteriorShader.ts), [`apps/web/src/roads/japaneseRoadMaterial.ts`](../apps/web/src/roads/japaneseRoadMaterial.ts)）**:
    - 統一建築シェーダー (`arch_3d_tex_unified_v4`) へ **3D 視差 Interior Mapping**（天井ベースライト・床・奥壁・ブラインドの擬似 3D レイキャスト）と **建築足元 Contact AO** を注入。
@@ -80,6 +87,6 @@ trust_signals:
 
 ## 5. 検証結果（Trust Signals）
 
-- **単体テスト**: [`apps/web/src/tests/urbanOpenDataRealism.test.ts`](../apps/web/src/tests/urbanOpenDataRealism.test.ts) を新設し、全 **39 テストファイル / 290 テスト** PASS。
+- **単体テスト**: [`apps/web/src/tests/urbanOpenDataRealism.test.ts`](../apps/web/src/tests/urbanOpenDataRealism.test.ts) にて全軌道支持監査 (`unsupportedFloatingTracks === 0`, `maxWheelToRailGapM < 1e-5`, 渋谷 JR ガード・銀座線駅舎床面標高同期、世田谷線地上分類、門型ラーメン橋脚生成) を含む全 **39 テストファイル / 290 テスト** PASS。
 - **品質ゲート**: `just format-code` / `just verify-all`（`actionlint`, `pinact`, `okf-lint`, `tsc`, `oxlint`, `oxfmt`, `ruff`, `vitest`, `vite build`）および `just build-pages` 全通過。
-- **実機 WebGL2 ブラウザ検証**: ローカルプレビューにて渋谷（夕暮れ）・三軒茶屋（夜間）・東京駅丸の内（昼間）の 3 エリアで描画確認。WebGL シェーダーコンパイルエラー・コンソールエラー 0 件、Interior Mapping 夜間窓奥行き・路面ウェザリング・車道侵入ゼロを確認。
+- **実機 WebGL2 ブラウザ検証**: ローカルプレビューにて渋谷（昼・夕暮れ）・お台場（昼）・東京駅丸の内（昼）・三軒茶屋（昼・夜間）の 4 エリアで描画確認。WebGL シェーダーエラー・コンソールエラー 0 件、渋谷銀座線の M 字アーチ駅舎〜高架桁密着走行、お台場ゆりかもめ高架橋＋24m間隔接地橋脚、三軒茶屋・東京駅での宙浮き電車ゼロを確認。
