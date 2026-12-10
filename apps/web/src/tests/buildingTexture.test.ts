@@ -49,7 +49,7 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
       const mat = new THREE.MeshStandardMaterial({ color: 0xcccccc });
       cityMapInternal.attachArchitecture3DVolumeShader(mat, mode);
 
-      expect(mat.customProgramCacheKey()).toBe("arch_3d_tex_unified_v3");
+      expect(mat.customProgramCacheKey()).toBe("arch_3d_tex_unified_v4");
       expect(mat.userData.hasArch3DVolumeShader).toBe(true);
 
       const mockShader = {

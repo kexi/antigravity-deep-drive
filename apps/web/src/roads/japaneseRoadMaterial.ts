@@ -82,8 +82,8 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
     this.uRoadWidth = { value: options.roadWidth ?? 15.0 };
     this.customProgramCacheKey = () =>
       isIntersectionPad
-        ? "japanese-road-mat-3d-intersection-v5"
-        : "japanese-road-mat-3d-segment-v5";
+        ? "japanese-road-mat-3d-intersection-v6"
+        : "japanese-road-mat-3d-segment-v6";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uRainWetness = this.uRainWetness;
@@ -512,6 +512,17 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         baseAsphaltAlbedo *= mix(1.0, 0.65, poreCrevice * 0.55);
         // タイヤ走行帯の微細なポリッシュ感（わずかな色調変化と滑らかさ）
         baseAsphaltAlbedo = mix(baseAsphaltAlbedo, baseAsphaltAlbedo * 1.15 + vec3(0.015, 0.018, 0.022), tireTrackWear * 0.38);
+        // 車線中央のオイル染み・排気ウェザリング帯（左右タイヤ間 |x| ≈ 2.10m, 5.40m に微細な暗化）
+        float laneCenterOil =
+          exp(-pow((absRoadX - 2.10) * 2.2, 2.0)) +
+          exp(-pow((absRoadX - 5.40) * 2.2, 2.0));
+        float oilNoise = smoothstep(0.30, 0.78, voxelMacro.g * 0.65 + voxelCoarse.b * 0.35);
+        float oilMask = clamp(laneCenterOil, 0.0, 1.0) * oilNoise * (1.0 - max(uIsIntersection, uIsIntersectionPad));
+        baseAsphaltAlbedo *= mix(1.0, 0.78, oilMask * 0.42);
+        // 路肩・歩道縁石際の Gutter AO（砂塵・雨水排水溝・縁石直下の接地暗化）
+        float halfRoadW = max(3.5, uRoadWidth * 0.5);
+        float curbGutterAo = smoothstep(halfRoadW - 1.10, halfRoadW - 0.06, absRoadX) * (1.0 - max(uIsIntersection, uIsIntersectionPad));
+        baseAsphaltAlbedo *= mix(1.0, 0.66, curbGutterAo * 0.75);
         baseAsphaltAlbedo *= mix(0.88, 1.12, binderTone);
 
         // Gチャンネル: 微細クラック（経年変化）とアスファルトフィニッシャー車線境界の縦断施工目地（|x| = 0m, 3.5m, 7.0m）

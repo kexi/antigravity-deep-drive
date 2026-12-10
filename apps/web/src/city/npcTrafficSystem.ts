@@ -1,8 +1,12 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { logger } from "../core/logger";
+import { resolveTrafficCensusProfile } from "../openData/urbanOpenData";
 import type { LaneCenterlineSample, LaneGraph, LaneGraphEdge } from "../roads/lanes/laneSchema";
 import type { TrafficSignalController } from "../roads/signals/trafficSignalController";
+import type { TimeOfDay } from "../types";
+
+export type NpcVehicleKind = "sedan" | "taxi" | "van" | "bus_toei" | "bus_tokyu";
 
 export interface NpcTrafficUpdateParams {
   dt: number;
@@ -12,6 +16,7 @@ export interface NpcTrafficUpdateParams {
   cameraForward?: THREE.Vector3;
   headlightsOn: boolean;
   nightFactor: number;
+  timeOfDay?: TimeOfDay;
   trafficSignalController?: TrafficSignalController;
 }
 
@@ -177,6 +182,7 @@ interface CompiledLaneEdge {
 
 interface NpcAgent {
   active: boolean;
+  vehicleKind: NpcVehicleKind;
   edgeIndex: number;
   arcS: number;
   speedMps: number;
@@ -248,6 +254,9 @@ function buildNpcVehicleGeometries(): {
   headlightGeo: THREE.BufferGeometry;
   taillightGeo: THREE.BufferGeometry;
   shadowGeo: THREE.BufferGeometry;
+  taxiRoofGeo: THREE.BufferGeometry;
+  busBodyGeo: THREE.BufferGeometry;
+  busStripeGeo: THREE.BufferGeometry;
 } {
   // 1. ボディ（ロアシャシー + ボンネット + キャビンルーフ + リアトランク + バンパー）
   const bodyParts: THREE.BufferGeometry[] = [];
@@ -348,7 +357,43 @@ function buildNpcVehicleGeometries(): {
   shadowGeo.rotateX(-Math.PI / 2);
   shadowGeo.translate(0, 0.04, 0);
 
-  return { bodyGeo, glassGeo, wheelGeo, headlightGeo, taillightGeo, shadowGeo };
+  // 7. 東京タクシー屋根行灯（JPN TAXI / 東京イエロータクシー用）
+  const taxiRoofGeo = new THREE.BoxGeometry(0.42, 0.14, 0.22);
+  taxiRoofGeo.translate(0, 1.52, 0.08);
+
+  // 8. 都営バス / 東急バス専用ボックス車体（基準サイズ: 2.38m × 2.85m × 9.2m → スケール1でそのまま実寸路線バス）
+  const busParts: THREE.BufferGeometry[] = [];
+  const busMain = new THREE.BoxGeometry(2.38, 2.52, 9.2);
+  busMain.translate(0, 1.66, 0);
+  busParts.push(normalizeForMerge(busMain));
+  const busAcPod = new THREE.BoxGeometry(1.55, 0.24, 3.2);
+  busAcPod.translate(0, 3.04, 0.2);
+  busParts.push(normalizeForMerge(busAcPod));
+  const busBodyGeo = mergeGeometries(busParts, false);
+  for (const p of busParts) p.dispose();
+
+  // 9. 路線バス側面カラー帯＋前面オレンジ行先LED帯
+  const busStripeParts: THREE.BufferGeometry[] = [];
+  const sideBand = new THREE.BoxGeometry(2.43, 0.34, 9.05);
+  sideBand.translate(0, 1.16, 0);
+  busStripeParts.push(normalizeForMerge(sideBand));
+  const destLed = new THREE.BoxGeometry(1.52, 0.28, 0.08);
+  destLed.translate(0, 2.66, 4.62);
+  busStripeParts.push(normalizeForMerge(destLed));
+  const busStripeGeo = mergeGeometries(busStripeParts, false);
+  for (const p of busStripeParts) p.dispose();
+
+  return {
+    bodyGeo,
+    glassGeo,
+    wheelGeo,
+    headlightGeo,
+    taillightGeo,
+    shadowGeo,
+    taxiRoofGeo,
+    busBodyGeo,
+    busStripeGeo,
+  };
 }
 
 function createSoftShadowTexture(): THREE.Texture | null {
@@ -404,9 +449,14 @@ export class NpcTrafficSystem {
   private readonly headlightInstanced: THREE.InstancedMesh;
   private readonly taillightInstanced: THREE.InstancedMesh;
   private readonly shadowInstanced: THREE.InstancedMesh;
+  private readonly taxiRoofInstanced: THREE.InstancedMesh;
+  private readonly busBodyInstanced: THREE.InstancedMesh;
+  private readonly busStripeInstanced: THREE.InstancedMesh;
 
   private readonly headlightMat: THREE.MeshStandardMaterial;
   private readonly taillightMat: THREE.MeshStandardMaterial;
+  private readonly taxiRoofMat: THREE.MeshStandardMaterial;
+  private readonly busStripeMat: THREE.MeshStandardMaterial;
   private readonly shadowTexture: THREE.Texture | null;
 
   private readonly dummy = new THREE.Object3D();
@@ -426,8 +476,17 @@ export class NpcTrafficSystem {
 
     this.compileLaneGraph(laneGraph);
 
-    const { bodyGeo, glassGeo, wheelGeo, headlightGeo, taillightGeo, shadowGeo } =
-      buildNpcVehicleGeometries();
+    const {
+      bodyGeo,
+      glassGeo,
+      wheelGeo,
+      headlightGeo,
+      taillightGeo,
+      shadowGeo,
+      taxiRoofGeo,
+      busBodyGeo,
+      busStripeGeo,
+    } = buildNpcVehicleGeometries();
 
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -468,13 +527,36 @@ export class NpcTrafficSystem {
     this.shadowTexture = createSoftShadowTexture();
     const shadowMat = new THREE.MeshBasicMaterial({
       color: 0x05070c,
-      map: this.shadowTexture ?? undefined,
+      ...(this.shadowTexture ? { map: this.shadowTexture } : {}),
       transparent: true,
       opacity: this.shadowTexture ? 0.85 : 0.35,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
+    });
+
+    this.taxiRoofMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: new THREE.Color(0xffb830),
+      emissiveIntensity: 0.45,
+      roughness: 0.22,
+      metalness: 0.1,
+    });
+
+    const busBodyMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.34,
+      metalness: 0.32,
+      envMapIntensity: 1.2,
+    });
+
+    this.busStripeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: new THREE.Color(0xff9a1f),
+      emissiveIntensity: 0.16,
+      roughness: 0.32,
+      metalness: 0.2,
     });
 
     this.bodyInstanced = new THREE.InstancedMesh(bodyGeo, bodyMat, this.maxVehicles);
@@ -491,6 +573,17 @@ export class NpcTrafficSystem {
       this.maxVehicles,
     );
     this.shadowInstanced = new THREE.InstancedMesh(shadowGeo, shadowMat, this.maxVehicles);
+    this.taxiRoofInstanced = new THREE.InstancedMesh(
+      taxiRoofGeo,
+      this.taxiRoofMat,
+      this.maxVehicles,
+    );
+    this.busBodyInstanced = new THREE.InstancedMesh(busBodyGeo, busBodyMat, this.maxVehicles);
+    this.busStripeInstanced = new THREE.InstancedMesh(
+      busStripeGeo,
+      this.busStripeMat,
+      this.maxVehicles,
+    );
 
     const allMeshes = [
       this.bodyInstanced,
@@ -499,12 +592,15 @@ export class NpcTrafficSystem {
       this.headlightInstanced,
       this.taillightInstanced,
       this.shadowInstanced,
+      this.taxiRoofInstanced,
+      this.busBodyInstanced,
+      this.busStripeInstanced,
     ];
     for (const mesh of allMeshes) {
       mesh.frustumCulled = false;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.castShadow = mesh === this.bodyInstanced;
-      mesh.receiveShadow = mesh === this.bodyInstanced;
+      mesh.castShadow = mesh === this.bodyInstanced || mesh === this.busBodyInstanced;
+      mesh.receiveShadow = mesh === this.bodyInstanced || mesh === this.busBodyInstanced;
       this.group.add(mesh);
     }
 
@@ -515,6 +611,7 @@ export class NpcTrafficSystem {
       const isCompact = i % 4 === 2;
       this.agents.push({
         active: false,
+        vehicleKind: "sedan",
         edgeIndex: -1,
         arcS: 0,
         speedMps: 0,
@@ -545,6 +642,8 @@ export class NpcTrafficSystem {
 
       tempColor.setHex(TOKYO_VEHICLE_PALETTE[colorIdx]);
       this.bodyInstanced.setColorAt(i, tempColor);
+      this.busBodyInstanced.setColorAt(i, new THREE.Color(0xf1f5f9));
+      this.busStripeInstanced.setColorAt(i, new THREE.Color(0x16a34a));
       this.taillightInstanced.setColorAt(i, TAIL_NORMAL_COLOR);
       for (const mesh of allMeshes) {
         mesh.setMatrixAt(i, this.hiddenMatrix);
@@ -553,6 +652,12 @@ export class NpcTrafficSystem {
 
     if (this.bodyInstanced.instanceColor) {
       this.bodyInstanced.instanceColor.needsUpdate = true;
+    }
+    if (this.busBodyInstanced.instanceColor) {
+      this.busBodyInstanced.instanceColor.needsUpdate = true;
+    }
+    if (this.busStripeInstanced.instanceColor) {
+      this.busStripeInstanced.instanceColor.needsUpdate = true;
     }
     if (this.taillightInstanced.instanceColor) {
       this.taillightInstanced.instanceColor.needsUpdate = true;
@@ -683,6 +788,7 @@ export class NpcTrafficSystem {
     playerForward?: THREE.Vector3,
     cameraPos?: THREE.Vector3,
     cameraForward?: THREE.Vector3,
+    timeOfDay: TimeOfDay = "day",
   ): void {
     const agent = this.agents[agentIndex];
     if (this.candidateEdgeIndices.length === 0) {
@@ -740,11 +846,78 @@ export class NpcTrafficSystem {
       if (overlaps) continue;
 
       const limitMps = Math.max(5.5, Math.min(16.0, (ce.edge.speedLimit * 1000) / 3600));
+      // 道路交通センサスに基づく路線別車種比率の適用（都営バス / 東急バス / JPN TAXI / 商用バン / 一般乗用車）
+      const census = resolveTrafficCensusProfile(ce.edge.roadId, timeOfDay);
+      const kindRoll = this.nextRand();
+      const isWestSideTokyuArea = pose.x < -380;
+      let nextKind: NpcVehicleKind = "sedan";
+      if (kindRoll < census.busRatio && ce.totalLength >= 42.0) {
+        nextKind = isWestSideTokyuArea && this.nextRand() < 0.65 ? "bus_tokyu" : "bus_toei";
+      } else if (kindRoll < census.busRatio + census.taxiRatio) {
+        nextKind = "taxi";
+      } else if (kindRoll < census.busRatio + census.taxiRatio + census.heavyRatio) {
+        nextKind = "van";
+      }
+
+      agent.vehicleKind = nextKind;
+      const bodyColor = new THREE.Color();
+      if (nextKind === "bus_toei") {
+        agent.scaleX = 1.32;
+        agent.scaleY = 1.0;
+        agent.scaleZ = 2.04;
+        this.busBodyInstanced.setColorAt(agentIndex, bodyColor.setHex(0xf3f5f0)); // 都営バス アイボリー
+        this.busStripeInstanced.setColorAt(agentIndex, bodyColor.setHex(0x15803d)); // 都営グリーン
+        if (this.busBodyInstanced.instanceColor)
+          this.busBodyInstanced.instanceColor.needsUpdate = true;
+        if (this.busStripeInstanced.instanceColor)
+          this.busStripeInstanced.instanceColor.needsUpdate = true;
+      } else if (nextKind === "bus_tokyu") {
+        agent.scaleX = 1.32;
+        agent.scaleY = 1.0;
+        agent.scaleZ = 2.04;
+        this.busBodyInstanced.setColorAt(agentIndex, bodyColor.setHex(0xd4dae2)); // 東急バス メタリックシルバー
+        this.busStripeInstanced.setColorAt(agentIndex, bodyColor.setHex(0xdc2626)); // 東急レッド帯
+        if (this.busBodyInstanced.instanceColor)
+          this.busBodyInstanced.instanceColor.needsUpdate = true;
+        if (this.busStripeInstanced.instanceColor)
+          this.busStripeInstanced.instanceColor.needsUpdate = true;
+      } else if (nextKind === "taxi") {
+        agent.scaleX = 0.99;
+        agent.scaleY = 1.12;
+        agent.scaleZ = 0.98;
+        const isYellowTaxi = this.nextRand() < 0.28;
+        this.bodyInstanced.setColorAt(
+          agentIndex,
+          bodyColor.setHex(isYellowTaxi ? 0xd99b1e : 0x182742), // JPN TAXI 深藍 or 東京イエロー
+        );
+        if (this.bodyInstanced.instanceColor) this.bodyInstanced.instanceColor.needsUpdate = true;
+      } else if (nextKind === "van") {
+        agent.scaleX = 1.03;
+        agent.scaleY = 1.28;
+        agent.scaleZ = 1.06;
+        this.bodyInstanced.setColorAt(
+          agentIndex,
+          bodyColor.setHex(this.nextRand() < 0.7 ? 0xeef2f6 : 0xb4beca),
+        );
+        if (this.bodyInstanced.instanceColor) this.bodyInstanced.instanceColor.needsUpdate = true;
+      } else {
+        const isCompact = agentIndex % 4 === 2;
+        agent.scaleX = isCompact ? 0.94 : 1.0;
+        agent.scaleY = isCompact ? 0.96 : 1.02;
+        agent.scaleZ = isCompact ? 0.9 : 1.0;
+        this.bodyInstanced.setColorAt(
+          agentIndex,
+          bodyColor.setHex(TOKYO_VEHICLE_PALETTE[agent.colorIndex]),
+        );
+        if (this.bodyInstanced.instanceColor) this.bodyInstanced.instanceColor.needsUpdate = true;
+      }
+
+      const isBus = nextKind === "bus_toei" || nextKind === "bus_tokyu";
       agent.active = true;
       agent.inBridge = false;
       agent.edgeIndex = edgeIdx;
       agent.arcS = arcS;
-      agent.targetCruiseMps = limitMps * (0.78 + this.nextRand() * 0.28);
+      agent.targetCruiseMps = limitMps * (isBus ? 0.72 : 0.78 + this.nextRand() * 0.28);
       agent.speedMps = agent.targetCruiseMps * 0.65;
       agent.braking = false;
       agent.worldX = pose.x;
@@ -778,6 +951,29 @@ export class NpcTrafficSystem {
     this.headlightInstanced.instanceMatrix.needsUpdate = true;
     this.taillightInstanced.instanceMatrix.needsUpdate = true;
     this.shadowInstanced.instanceMatrix.needsUpdate = true;
+    this.taxiRoofInstanced.instanceMatrix.needsUpdate = true;
+    this.busBodyInstanced.instanceMatrix.needsUpdate = true;
+    this.busStripeInstanced.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * 稼働中の車種別内訳（セダン・JPN TAXI・商用バン・都営バス・東急バス）を返す。
+   */
+  public getFleetBreakdown(): Record<NpcVehicleKind, number> {
+    const counts: Record<NpcVehicleKind, number> = {
+      sedan: 0,
+      taxi: 0,
+      van: 0,
+      bus_toei: 0,
+      bus_tokyu: 0,
+    };
+    for (let i = 0; i < this.agents.length; i++) {
+      const a = this.agents[i];
+      if (a.active) {
+        counts[a.vehicleKind] += 1;
+      }
+    }
+    return counts;
   }
 
   /**
@@ -871,7 +1067,7 @@ export class NpcTrafficSystem {
       if (centerDist < nearestDistanceM) {
         nearestDistanceM = centerDist;
       }
-      const isTooFarForCollision = centerDist > 12.0;
+      const isTooFarForCollision = centerDist > 15.0;
       if (isTooFarForCollision) {
         continue;
       }
@@ -924,6 +1120,7 @@ export class NpcTrafficSystem {
       cameraForward,
       headlightsOn,
       nightFactor,
+      timeOfDay = "day",
       trafficSignalController,
     } = params;
 
@@ -940,9 +1137,11 @@ export class NpcTrafficSystem {
       }
     }
 
-    // 時間帯・天候に応じてヘッドライト＆テールランプの HDR 発光強度を同期（Bloom と連動）
+    // 時間帯・天候に応じてヘッドライト＆テールランプ＆タクシー行灯＆バスLEDの HDR 発光強度を同期（Bloom と連動）
     this.headlightMat.emissiveIntensity = headlightsOn ? 3.8 + nightFactor * 2.2 : 0.45;
     this.taillightMat.emissiveIntensity = headlightsOn ? 2.6 + nightFactor * 1.6 : 1.1;
+    this.taxiRoofMat.emissiveIntensity = headlightsOn ? 1.85 + nightFactor * 1.2 : 0.38;
+    this.busStripeMat.emissiveIntensity = headlightsOn ? 0.52 + nightFactor * 0.65 : 0.14;
 
     this.collectSpawnCandidates(playerPos);
     const maxActiveDist = NPC_SPAWN_EXCLUSION_SPEC.maxActiveDistM;
@@ -959,7 +1158,14 @@ export class NpcTrafficSystem {
         agent.inBridge = false;
         return false;
       }
-      this.tryRespawnAgent(agentIndex, playerPos, playerForward, cameraPos, cameraForward);
+      this.tryRespawnAgent(
+        agentIndex,
+        playerPos,
+        playerForward,
+        cameraPos,
+        cameraForward,
+        timeOfDay,
+      );
       if (agent.active) {
         respawnsThisFrame += 1;
         return true;
@@ -1150,17 +1356,40 @@ export class NpcTrafficSystem {
         }
       }
 
+      const isBus = agent.vehicleKind === "bus_toei" || agent.vehicleKind === "bus_tokyu";
+      const isTaxi = agent.vehicleKind === "taxi";
+
       this.dummy.position.set(agent.worldX, agent.worldY, agent.worldZ);
       this.dummy.rotation.set(agent.pitch, agent.yaw, 0, "YXZ");
-      this.dummy.scale.set(agent.scaleX, agent.scaleY, agent.scaleZ);
-      this.dummy.updateMatrix();
+      if (isBus) {
+        // 大型路線バスは busBodyGeo (2.38×2.85×9.2m) を等倍で配置し、セダンボディは非表示化
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        this.busBodyInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.busStripeInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.bodyInstanced.setMatrixAt(i, this.hiddenMatrix);
+        this.glassInstanced.setMatrixAt(i, this.hiddenMatrix);
+        this.taxiRoofInstanced.setMatrixAt(i, this.hiddenMatrix);
 
-      this.bodyInstanced.setMatrixAt(i, this.dummy.matrix);
-      this.glassInstanced.setMatrixAt(i, this.dummy.matrix);
-      this.wheelInstanced.setMatrixAt(i, this.dummy.matrix);
-      this.headlightInstanced.setMatrixAt(i, this.dummy.matrix);
-      this.taillightInstanced.setMatrixAt(i, this.dummy.matrix);
-      this.shadowInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.dummy.scale.set(agent.scaleX, 1.15, agent.scaleZ);
+        this.dummy.updateMatrix();
+        this.wheelInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.headlightInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.taillightInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.shadowInstanced.setMatrixAt(i, this.dummy.matrix);
+      } else {
+        this.dummy.scale.set(agent.scaleX, agent.scaleY, agent.scaleZ);
+        this.dummy.updateMatrix();
+        this.bodyInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.glassInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.wheelInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.headlightInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.taillightInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.shadowInstanced.setMatrixAt(i, this.dummy.matrix);
+        this.taxiRoofInstanced.setMatrixAt(i, isTaxi ? this.dummy.matrix : this.hiddenMatrix);
+        this.busBodyInstanced.setMatrixAt(i, this.hiddenMatrix);
+        this.busStripeInstanced.setMatrixAt(i, this.hiddenMatrix);
+      }
     }
 
     this.hasCompletedInitialSeed = true;
@@ -1171,6 +1400,9 @@ export class NpcTrafficSystem {
     this.headlightInstanced.instanceMatrix.needsUpdate = true;
     this.taillightInstanced.instanceMatrix.needsUpdate = true;
     this.shadowInstanced.instanceMatrix.needsUpdate = true;
+    this.taxiRoofInstanced.instanceMatrix.needsUpdate = true;
+    this.busBodyInstanced.instanceMatrix.needsUpdate = true;
+    this.busStripeInstanced.instanceMatrix.needsUpdate = true;
     if (tailColorDirty && this.taillightInstanced.instanceColor) {
       this.taillightInstanced.instanceColor.needsUpdate = true;
     }
@@ -1183,6 +1415,9 @@ export class NpcTrafficSystem {
     this.headlightInstanced.setMatrixAt(index, this.hiddenMatrix);
     this.taillightInstanced.setMatrixAt(index, this.hiddenMatrix);
     this.shadowInstanced.setMatrixAt(index, this.hiddenMatrix);
+    this.taxiRoofInstanced.setMatrixAt(index, this.hiddenMatrix);
+    this.busBodyInstanced.setMatrixAt(index, this.hiddenMatrix);
+    this.busStripeInstanced.setMatrixAt(index, this.hiddenMatrix);
   }
 
   public dispose(): void {
@@ -1196,6 +1431,9 @@ export class NpcTrafficSystem {
       this.headlightInstanced,
       this.taillightInstanced,
       this.shadowInstanced,
+      this.taxiRoofInstanced,
+      this.busBodyInstanced,
+      this.busStripeInstanced,
     ];
     for (const mesh of meshes) {
       mesh.geometry.dispose();
