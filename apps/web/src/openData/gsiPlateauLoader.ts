@@ -5,11 +5,14 @@ import {
   findNearestGreaterTokyoRoad,
 } from "../city/greaterTokyoExpansion";
 import {
+  detectDriveArea,
   localToWgs84 as unifiedLocalToWgs84,
   wgs84ToLocal as unifiedWgs84ToLocal,
+  type DriveAreaId,
   type LocalCoordinate,
   type Wgs84Coordinate,
 } from "./geoCoords";
+import { GREATER_TOKYO_PLATEAU_BUILDINGS } from "./greaterTokyoPlateauCatalog";
 
 export type { LocalCoordinate, Wgs84Coordinate };
 
@@ -1305,9 +1308,103 @@ export function findNearestGsiRoad(x: number, z: number): NearestGsiRoadResult {
 }
 
 /**
- * 現在座標 (x, z) から最も近い東京都 Project PLATEAU 千代田区 (13101) / 渋谷区 (13113) 建築物を検索する。
+ * 5外周・都心エリア（東京駅・西新宿・お台場・スカイツリー・三軒茶屋）の 2025年版 PLATEAU 建築物カタログを
+ * カーナビ地図・StreetReader 向け `PlateauBuildingRenderSpec` 配列として返す。
+ */
+export function getGreaterTokyoPlateauBuildingsForMap(
+  area?: DriveAreaId,
+): PlateauBuildingRenderSpec[] {
+  const filtered =
+    area && area !== "shibuya"
+      ? GREATER_TOKYO_PLATEAU_BUILDINGS.filter((b) => b.area === area)
+      : area === "shibuya"
+        ? []
+        : GREATER_TOKYO_PLATEAU_BUILDINGS;
+
+  return filtered.map((b) => {
+    const isHighRise = b.measuredHeight >= 90;
+    const isHospitality = b.usage.includes("宿泊") || b.usage.includes("文教");
+    return {
+      buildingId: b.buildingId,
+      gmlId: b.gmlId,
+      name: b.name,
+      nameEn: b.nameEn,
+      usage: b.usage,
+      x: b.localX,
+      z: b.localZ,
+      w: b.width,
+      h: b.measuredHeight,
+      d: b.depth,
+      podiumHeight: Math.min(24, Number((b.measuredHeight * 0.22).toFixed(1))),
+      groundElevationM: 8.0,
+      storeysAboveGround: b.storeysAboveGround,
+      color: isHighRise ? 0x1e293b : isHospitality ? 0x475569 : 0x334155,
+      podiumColor: isHighRise ? 0x94a3b8 : 0xb0a999,
+      glass: isHighRise ? 0x60a5fa : 0x93c5fd,
+      warmInterior: 0xfde68a,
+    };
+  });
+}
+
+/**
+ * 現在座標 (x, z) から最も近い東京都 Project PLATEAU 実測建築物（全6ドライブエリア）を検索する。
  */
 export function findNearestPlateauBuilding(x: number, z: number): NearestPlateauBuildingResult {
+  const area = detectDriveArea(x, z);
+  const greaterLandmark = findNearestGreaterTokyoLandmark(x, z);
+
+  if (area === "shinjuku" || area === "odaiba" || area === "skytree" || area === "sangenjaya") {
+    const areaCatalog = GREATER_TOKYO_PLATEAU_BUILDINGS.filter((b) => b.area === area);
+    let bestCatalog = areaCatalog[0];
+    let minCatalogEdgeDist = Number.POSITIVE_INFINITY;
+    let bestCatalogCenterDist = Number.POSITIVE_INFINITY;
+
+    for (const b of areaCatalog) {
+      const centerDist = Math.hypot(x - b.localX, z - b.localZ);
+      const dx = Math.max(0, Math.abs(x - b.localX) - b.width / 2);
+      const dz = Math.max(0, Math.abs(z - b.localZ) - b.depth / 2);
+      const edgeDist = Math.hypot(dx, dz);
+      if (edgeDist < minCatalogEdgeDist) {
+        minCatalogEdgeDist = edgeDist;
+        bestCatalogCenterDist = centerDist;
+        bestCatalog = b;
+      }
+    }
+
+    if (greaterLandmark !== null && greaterLandmark.edgeDistanceMeters <= minCatalogEdgeDist) {
+      const lm = greaterLandmark.landmark;
+      return {
+        buildingId: lm.id,
+        gmlId: `13100-${lm.id}`,
+        name: lm.nameJa,
+        nameEn: lm.nameEn,
+        usage: lm.usage,
+        measuredHeight: lm.height,
+        storeysAboveGround: lm.storeys,
+        storeysBelowGround: 2,
+        groundElevationM: 12.0,
+        centerDistanceMeters: greaterLandmark.centerDistanceMeters,
+        edgeDistanceMeters: greaterLandmark.edgeDistanceMeters,
+      };
+    }
+
+    if (bestCatalog) {
+      return {
+        buildingId: bestCatalog.buildingId,
+        gmlId: bestCatalog.gmlId,
+        name: bestCatalog.name,
+        nameEn: bestCatalog.nameEn,
+        usage: bestCatalog.usage,
+        measuredHeight: bestCatalog.measuredHeight,
+        storeysAboveGround: bestCatalog.storeysAboveGround,
+        storeysBelowGround: 1,
+        groundElevationM: 8.0,
+        centerDistanceMeters: Number(bestCatalogCenterDist.toFixed(1)),
+        edgeDistanceMeters: Number(minCatalogEdgeDist.toFixed(1)),
+      };
+    }
+  }
+
   const bundleShibuyaList = (
     activeOpenData as TokyoOpenDataBundle & {
       shibuyaPlateauBuildings?: ReadonlyArray<ShibuyaPlateauBuildingRecord>;
@@ -1344,7 +1441,6 @@ export function findNearestPlateauBuilding(x: number, z: number): NearestPlateau
 
   // 大東京外周7大ランドマーク（東京都庁・東京タワー・東京スカイツリー・レインボーブリッジ等）が
   // 既存コア建築物より近い場合は外周ランドマークを返す
-  const greaterLandmark = findNearestGreaterTokyoLandmark(x, z);
   const isGreaterLandmarkCloser =
     greaterLandmark !== null && greaterLandmark.edgeDistanceMeters < minEdgeDistance;
   if (isGreaterLandmarkCloser && greaterLandmark) {

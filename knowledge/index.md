@@ -15,9 +15,10 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 50本）
+## 現行アーキテクチャ SSOT（Active: 51本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
+- [073-all-maps-plateau-2025-multi-district-integration.md](./073-all-maps-plateau-2025-multi-district-integration.md): Project PLATEAU 2025 全6ドライブエリア全面展開（Blender マルチ地区 LOD GLB & 統合ランタイム）
 - [069-full-modernization-overhaul.md](./069-full-modernization-overhaul.md): 全面モダン化リファクタリング（Phase 0〜3: 品質・単一GIS座標系・描画/物理/GLB最適化・テスト＆OKF基盤刷新）
 - [068-greater-tokyo-tenfold-expansion-86sqkm-open-world.md](./068-greater-tokyo-tenfold-expansion-86sqkm-open-world.md): 大東京10倍大拡張（86.0km²・48空間チャンク・125km超幹線網・2,200棟ビル・7大ランドマーク）アーキテクチャ
 - [028-open-world-chunk-streaming-and-memory-management.md](./028-open-world-chunk-streaming-and-memory-management.md): オープンワールド型空間チャンクストリーミングとメモリバジェット管理アーキテクチャ

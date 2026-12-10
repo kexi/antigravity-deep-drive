@@ -259,7 +259,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 200,
     bounds: { minX: -465, maxX: -320, minZ: 60, maxZ: 340 },
     estimatedMemoryMb: 16,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   {
@@ -272,7 +272,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 110,
     bounds: { minX: -320, maxX: -120, minZ: -200, maxZ: 420 },
     estimatedMemoryMb: 24,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   {
@@ -285,7 +285,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 75,
     bounds: { minX: -120, maxX: 125, minZ: -200, maxZ: 235 },
     estimatedMemoryMb: 38,
-    associatedGlbModelIds: ["tokyo_station", "street_tree"],
+    associatedGlbModelIds: ["tokyo_station", "tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: true,
   },
   {
@@ -298,7 +298,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 320,
     bounds: { minX: -120, maxX: 125, minZ: 235, maxZ: 460 },
     estimatedMemoryMb: 22,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   {
@@ -311,7 +311,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 120,
     bounds: { minX: 125, maxX: 520, minZ: -200, maxZ: 460 },
     estimatedMemoryMb: 22,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   {
@@ -389,7 +389,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 810,
     bounds: { minX: -320, maxX: -120, minZ: 420, maxZ: 1400 },
     estimatedMemoryMb: 20,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   {
@@ -402,7 +402,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 830,
     bounds: { minX: -120, maxX: 125, minZ: 460, maxZ: 1400 },
     estimatedMemoryMb: 20,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   {
@@ -415,7 +415,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 830,
     bounds: { minX: 125, maxX: 1200, minZ: 460, maxZ: 1400 },
     estimatedMemoryMb: 22,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   {
@@ -428,7 +428,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -425,
     bounds: { minX: -320, maxX: 520, minZ: -650, maxZ: -200 },
     estimatedMemoryMb: 24,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   {
@@ -441,7 +441,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -925,
     bounds: { minX: -320, maxX: 1200, minZ: -1200, maxZ: -650 },
     estimatedMemoryMb: 22,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   {
@@ -454,7 +454,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -95,
     bounds: { minX: 520, maxX: 1200, minZ: -650, maxZ: 460 },
     estimatedMemoryMb: 20,
-    associatedGlbModelIds: ["street_tree"],
+    associatedGlbModelIds: ["tokyo_plateau_buildings", "street_tree"],
     isPrimaryHub: false,
   },
   // === 大東京 10倍拡張 外周リング（28チャンク: 単一右手法線 GIS 座標系 +X=東, -Z=北） ===
@@ -469,7 +469,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -3600,
     bounds: { minX: -5600, maxX: -3700, minZ: -6000, maxZ: -1200 },
     estimatedMemoryMb: 12,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["shinjuku_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -482,7 +482,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -3600,
     bounds: { minX: -3700, maxX: -1800, minZ: -6000, maxZ: -1200 },
     estimatedMemoryMb: 16,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["shinjuku_plateau_buildings"],
     isPrimaryHub: true,
   },
   {
@@ -495,7 +495,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -500,
     bounds: { minX: -5600, maxX: -3700, minZ: -1200, maxZ: 200 },
     estimatedMemoryMb: 12,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["sangenjaya_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -508,7 +508,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -500,
     bounds: { minX: -3700, maxX: -1800, minZ: -1200, maxZ: 200 },
     estimatedMemoryMb: 14,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["shinjuku_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -521,7 +521,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 1300,
     bounds: { minX: -5600, maxX: -4200, minZ: 200, maxZ: 2400 },
     estimatedMemoryMb: 12,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["sangenjaya_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -534,7 +534,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 1300,
     bounds: { minX: -4200, maxX: -1800, minZ: 200, maxZ: 2400 },
     estimatedMemoryMb: 14,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["sangenjaya_plateau_buildings"],
     isPrimaryHub: true,
   },
   {
@@ -560,7 +560,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 3500,
     bounds: { minX: -3700, maxX: -1800, minZ: 2400, maxZ: 4600 },
     estimatedMemoryMb: 12,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["sangenjaya_plateau_buildings"],
     isPrimaryHub: false,
   },
   // 2. 北側回廊外周 (X: -1800..+1200, Z: -6000..-1200, 6チャンク: -Z = 北)
@@ -574,7 +574,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -2400,
     bounds: { minX: -1800, maxX: -610, minZ: -3600, maxZ: -1200 },
     estimatedMemoryMb: 14,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["shinjuku_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -587,7 +587,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -4800,
     bounds: { minX: -1800, maxX: -610, minZ: -6000, maxZ: -3600 },
     estimatedMemoryMb: 14,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["shinjuku_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -639,7 +639,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -4800,
     bounds: { minX: 200, maxX: 1200, minZ: -6000, maxZ: -3600 },
     estimatedMemoryMb: 14,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["skytree_plateau_buildings"],
     isPrimaryHub: false,
   },
   // 3. 南側回廊外周 (X: -1800..+1200, Z: +1400..+4600, 6チャンク: +Z = 南)
@@ -653,7 +653,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 2200,
     bounds: { minX: -1800, maxX: -610, minZ: 1400, maxZ: 3000 },
     estimatedMemoryMb: 14,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["sangenjaya_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -745,7 +745,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -4500,
     bounds: { minX: 5400, maxX: 9800, minZ: -6000, maxZ: -3000 },
     estimatedMemoryMb: 16,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["skytree_plateau_buildings"],
     isPrimaryHub: true,
   },
   {
@@ -758,7 +758,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -1500,
     bounds: { minX: 1200, maxX: 5400, minZ: -3000, maxZ: 0 },
     estimatedMemoryMb: 14,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["skytree_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -771,7 +771,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: -1500,
     bounds: { minX: 5400, maxX: 9800, minZ: -3000, maxZ: 0 },
     estimatedMemoryMb: 13,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["skytree_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -784,7 +784,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 900,
     bounds: { minX: 1200, maxX: 5400, minZ: 0, maxZ: 1800 },
     estimatedMemoryMb: 12,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["odaiba_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -797,7 +797,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 900,
     bounds: { minX: 5400, maxX: 9800, minZ: 0, maxZ: 1800 },
     estimatedMemoryMb: 14,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["odaiba_plateau_buildings"],
     isPrimaryHub: false,
   },
   {
@@ -810,7 +810,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 3200,
     bounds: { minX: 1200, maxX: 5400, minZ: 1800, maxZ: 4600 },
     estimatedMemoryMb: 16,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["odaiba_plateau_buildings"],
     isPrimaryHub: true,
   },
   {
@@ -823,7 +823,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     centerZ: 3200,
     bounds: { minX: 5400, maxX: 9800, minZ: 1800, maxZ: 4600 },
     estimatedMemoryMb: 13,
-    associatedGlbModelIds: [],
+    associatedGlbModelIds: ["odaiba_plateau_buildings"],
     isPrimaryHub: false,
   },
 ] as const;

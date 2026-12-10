@@ -100,6 +100,10 @@ export interface GreaterTokyoExpansionBundle {
   readonly totalOuterBuildingCount: number;
   readonly activateOuterChunkColliders: (chunkId: WorldChunkId) => RAPIER.Collider[];
   readonly deactivateOuterChunkColliders: (chunkId: WorldChunkId) => RAPIER.Collider[];
+  readonly setPlateauCoverageSuppression: (
+    districtId: string,
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null,
+  ) => void;
 }
 
 /**
@@ -1916,7 +1920,30 @@ export function buildGreaterTokyoExpansion(params: {
 
   const outerChunkGroups = new Map<WorldChunkId, THREE.Group>();
   const outerChunkBuildingSpecs = new Map<WorldChunkId, OuterBuildingBox[]>();
-  const activeOuterChunkColliders = new Map<WorldChunkId, RAPIER.Collider[]>();
+  const activeOuterChunkColliders = new Map<
+    WorldChunkId,
+    Array<{ spec: OuterBuildingBox; collider: RAPIER.Collider }>
+  >();
+  const outerChunkInstancedBuckets = new Map<
+    WorldChunkId,
+    Array<{
+      inst: THREE.InstancedMesh;
+      items: OuterBuildingBox[];
+      origMatrices: THREE.Matrix4[];
+    }>
+  >();
+  const suppressedPlateauBounds = new Map<
+    string,
+    { minX: number; maxX: number; minZ: number; maxZ: number }
+  >();
+  const isBuildingSuppressedByPlateau = (bx: number, bz: number): boolean => {
+    for (const b of suppressedPlateauBounds.values()) {
+      if (bx >= b.minX - 15 && bx <= b.maxX + 15 && bz >= b.minZ - 15 && bz <= b.maxZ + 15) {
+        return true;
+      }
+    }
+    return false;
+  };
   let totalOuterBuildingCount = 0;
 
   const dummyMat4 = new THREE.Object3D();
@@ -2032,6 +2059,12 @@ export function buildGreaterTokyoExpansion(params: {
       },
     ];
 
+    const chunkInstBuckets: Array<{
+      inst: THREE.InstancedMesh;
+      items: OuterBuildingBox[];
+      origMatrices: THREE.Matrix4[];
+    }> = [];
+
     for (let bIdx = 0; bIdx < buckets.length; bIdx++) {
       const bucket = buckets[bIdx];
       if (bucket.items.length === 0) {
@@ -2041,6 +2074,7 @@ export function buildGreaterTokyoExpansion(params: {
       inst.name = `GreaterTokyo_${def.id}_${bucket.label}`;
       inst.castShadow = false;
       inst.receiveShadow = true;
+      const origMatrices: THREE.Matrix4[] = [];
       for (let i = 0; i < bucket.items.length; i++) {
         const b = bucket.items[i];
         const gy = b.x < -395 ? sampleTerrainY(b.x, b.z) : 0;
@@ -2048,6 +2082,7 @@ export function buildGreaterTokyoExpansion(params: {
         dummyMat4.rotation.set(0, b.yaw, 0);
         dummyMat4.scale.set(b.w, b.h, b.d);
         dummyMat4.updateMatrix();
+        origMatrices.push(dummyMat4.matrix.clone());
         inst.setMatrixAt(i, dummyMat4.matrix);
         colorHelper.setHex(b.tint);
         inst.setColorAt(i, colorHelper);
@@ -2057,11 +2092,13 @@ export function buildGreaterTokyoExpansion(params: {
         inst.instanceColor.needsUpdate = true;
       }
       chunkGroup.add(inst);
+      chunkInstBuckets.push({ inst, items: bucket.items, origMatrices });
     }
 
     if (buildings.length > 0) {
       const roofInst = new THREE.InstancedMesh(roofCapGeo, sharedRoofCapMat, buildings.length);
       roofInst.name = `GreaterTokyo_${def.id}_RoofCaps`;
+      const roofOrigMatrices: THREE.Matrix4[] = [];
       for (let i = 0; i < buildings.length; i++) {
         const b = buildings[i];
         const gy = b.x < -395 ? sampleTerrainY(b.x, b.z) : 0;
@@ -2069,12 +2106,15 @@ export function buildGreaterTokyoExpansion(params: {
         dummyMat4.rotation.set(0, b.yaw, 0);
         dummyMat4.scale.set(b.w + 0.35, 0.9, b.d + 0.35);
         dummyMat4.updateMatrix();
+        roofOrigMatrices.push(dummyMat4.matrix.clone());
         roofInst.setMatrixAt(i, dummyMat4.matrix);
       }
       roofInst.instanceMatrix.needsUpdate = true;
       chunkGroup.add(roofInst);
+      chunkInstBuckets.push({ inst: roofInst, items: buildings, origMatrices: roofOrigMatrices });
     }
 
+    outerChunkInstancedBuckets.set(def.id, chunkInstBuckets);
     outerChunkGroups.set(def.id, chunkGroup);
     rootGroup.add(chunkGroup);
   }
@@ -2316,6 +2356,7 @@ export function buildGreaterTokyoExpansion(params: {
     if (!specs || specs.length === 0) {
       return [];
     }
+    const entries: Array<{ spec: OuterBuildingBox; collider: RAPIER.Collider }> = [];
     const created: RAPIER.Collider[] = [];
     for (let i = 0; i < specs.length; i++) {
       const b = specs[i];
@@ -2324,9 +2365,14 @@ export function buildGreaterTokyoExpansion(params: {
         .setTranslation(b.x, gy + b.h * 0.5, b.z)
         .setFriction(0.65)
         .setRestitution(0.08);
-      created.push(world.createCollider(colDesc, staticBody));
+      const col = world.createCollider(colDesc, staticBody);
+      if (typeof col.setEnabled === "function" && isBuildingSuppressedByPlateau(b.x, b.z)) {
+        col.setEnabled(false);
+      }
+      entries.push({ spec: b, collider: col });
+      created.push(col);
     }
-    activeOuterChunkColliders.set(chunkId, created);
+    activeOuterChunkColliders.set(chunkId, entries);
     return created;
   };
 
@@ -2335,15 +2381,52 @@ export function buildGreaterTokyoExpansion(params: {
     if (!existing || existing.length === 0) {
       return [];
     }
+    const removed: RAPIER.Collider[] = [];
     for (let i = 0; i < existing.length; i++) {
+      const col = existing[i].collider;
+      removed.push(col);
       try {
-        world.removeCollider(existing[i], false);
+        world.removeCollider(col, false);
       } catch {
         // 既に解放済みのコライダーは無視
       }
     }
     activeOuterChunkColliders.delete(chunkId);
-    return existing;
+    return removed;
+  };
+
+  const zeroScaleMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+  const setPlateauCoverageSuppression = (
+    districtId: string,
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null,
+  ): void => {
+    if (bounds) {
+      suppressedPlateauBounds.set(districtId, bounds);
+    } else {
+      suppressedPlateauBounds.delete(districtId);
+    }
+    for (const buckets of outerChunkInstancedBuckets.values()) {
+      for (let bIdx = 0; bIdx < buckets.length; bIdx++) {
+        const bucket = buckets[bIdx];
+        if (!bucket || bucket.items.length === 0) {
+          continue;
+        }
+        for (let i = 0; i < bucket.items.length; i++) {
+          const item = bucket.items[i]!;
+          const suppressed = isBuildingSuppressedByPlateau(item.x, item.z);
+          bucket.inst.setMatrixAt(i, suppressed ? zeroScaleMatrix : bucket.origMatrices[i]!);
+        }
+        bucket.inst.instanceMatrix.needsUpdate = true;
+      }
+    }
+    for (const entries of activeOuterChunkColliders.values()) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]!;
+        if (typeof entry.collider.setEnabled === "function") {
+          entry.collider.setEnabled(!isBuildingSuppressedByPlateau(entry.spec.x, entry.spec.z));
+        }
+      }
+    }
   };
 
   return {
@@ -2357,5 +2440,6 @@ export function buildGreaterTokyoExpansion(params: {
     totalOuterBuildingCount,
     activateOuterChunkColliders,
     deactivateOuterChunkColliders,
+    setPlateauCoverageSuppression,
   };
 }

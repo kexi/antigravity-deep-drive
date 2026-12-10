@@ -30,6 +30,7 @@ import {
   i18n,
   isSupportedLocale,
   localizeGamepadStatusText,
+  localizeGisAreaHeader,
   localizeGraphicsQualityTexts,
   resolveInitialLocale,
 } from "./core/i18n";
@@ -391,7 +392,7 @@ async function bootstrap(): Promise<void> {
     async () => {
       await Promise.all([assetManager.loadFromUrl(), loadTokyoOpenData()]);
     },
-    { target: "assets.yml + plateau_13101_13113 + gsi_dem5a" },
+    { target: "assets.yml + plateau_all_6_districts_2025 + gsi_dem5a" },
   );
   updateLoadingProgress(40, "loadingStageTextures");
 
@@ -2207,8 +2208,7 @@ async function bootstrap(): Promise<void> {
         syncAreaButtons(detectedArea);
       }
       if (gisAreaHeader) {
-        const areaDef = DRIVE_AREA_DEFINITIONS[detectedArea];
-        const nextAreaHeaderText = currentLocale === "en" ? areaDef.labelEn : areaDef.labelJa;
+        const nextAreaHeaderText = localizeGisAreaHeader(detectedArea, currentLocale);
         if (nextAreaHeaderText !== lastGisAreaHeaderText) {
           lastGisAreaHeaderText = nextAreaHeaderText;
           gisAreaHeader.textContent = nextAreaHeaderText;

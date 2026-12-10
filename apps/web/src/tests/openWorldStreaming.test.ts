@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeAll } from "vitest";
 import * as THREE from "three";
+import publicAssetsYaml from "../../public/config/assets.yml?raw";
 import { useSilentTestLogger } from "./testHelpers";
 import {
   computeChunkPriorityScore,
@@ -11,8 +12,9 @@ import {
   WORLD_CHUNK_DEFINITIONS,
   type WorldChunkId,
 } from "../city/openWorldStreaming";
-import { TokyoStationMap, type DriveAreaId } from "../city/tokyoStationMap";
+import { PLATEAU_DISTRICT_SPECS, TokyoStationMap, type DriveAreaId } from "../city/tokyoStationMap";
 import {
+  buildGreaterTokyoExpansion,
   GREATER_TOKYO_ARTERIAL_ROADS,
   GREATER_TOKYO_LANDMARKS,
   GREATER_TOKYO_WORLD_BOUNDS,
@@ -1347,5 +1349,76 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
         `${inter.label} (${inter.name}) open arm at (${inter.openProbe.x}, ${inter.openProbe.z}) must not be blocked by sidewalk/curb`,
       ).toEqual([]);
     }
+  });
+
+  it("全6ドライブエリアの PLATEAU 2025年版 Draco GLB アセット定義・実ファイル・チャンク関連付け・外周プロシージャル抑制＆復元が一貫していることを保証する", async () => {
+    const fsModuleId = "node:fs";
+    const nodeFs = (await import(/* @vite-ignore */ fsModuleId)) as {
+      existsSync: (fileUrl: URL) => boolean;
+      statSync: (fileUrl: URL) => { size: number };
+    };
+
+    expect(PLATEAU_DISTRICT_SPECS).toHaveLength(6);
+    const coveredAreaIds = new Set<DriveAreaId>();
+
+    for (const spec of PLATEAU_DISTRICT_SPECS) {
+      coveredAreaIds.add(spec.districtId);
+      expect(publicAssetsYaml).toContain(`id: "${spec.assetId}"`);
+      expect(publicAssetsYaml).toContain(`path: "${spec.defaultPath}"`);
+
+      const glbUrl = new URL(`../../public${spec.defaultPath}`, import.meta.url);
+      expect(nodeFs.existsSync(glbUrl), `Missing GLB file: ${glbUrl.pathname}`).toBe(true);
+      const sizeBytes = nodeFs.statSync(glbUrl).size;
+      expect(sizeBytes).toBeGreaterThan(100_000);
+      expect(sizeBytes).toBeLessThanOrEqual(11 * 1024 * 1024);
+
+      for (const chunkId of spec.chunkIds) {
+        const chunkDef = WORLD_CHUNK_DEFINITIONS.find((c) => c.id === chunkId);
+        expect(chunkDef, `Missing chunk def ${chunkId}`).toBeDefined();
+        expect(chunkDef!.associatedGlbModelIds).toContain(spec.assetId);
+      }
+    }
+
+    expect(coveredAreaIds).toEqual(
+      new Set<DriveAreaId>(["shibuya", "tokyo", "shinjuku", "odaiba", "skytree", "sangenjaya"]),
+    );
+
+    // 外周エリア向けプロシージャルビル＆コライダーの抑制・復元検証
+    const ctx = createMockPhysicsContext();
+    let colliderHandleSeq = 100;
+    const statefulMockWorld = {
+      ...ctx.mockWorld,
+      createCollider: () => {
+        colliderHandleSeq += 1;
+        let enabledState = true;
+        return {
+          handle: colliderHandleSeq,
+          setEnabled: (v: boolean) => {
+            enabledState = v;
+          },
+          isEnabled: () => enabledState,
+        };
+      },
+    } as unknown as typeof ctx.mockWorld;
+
+    const expansion = buildGreaterTokyoExpansion({
+      world: statefulMockWorld,
+      rapier: ctx.mockRapier,
+      staticBody: statefulMockWorld.createRigidBody(ctx.mockRapier.RigidBodyDesc.fixed()),
+      sampleTerrainY: () => 0,
+      isNightActive: false,
+      registerObstacleCollider: () => {},
+    });
+
+    const shinjukuSpec = PLATEAU_DISTRICT_SPECS.find((s) => s.districtId === "shinjuku")!;
+    const activatedColliders = expansion.activateOuterChunkColliders("shinjuku-west-tocho");
+    expect(activatedColliders.length).toBeGreaterThan(0);
+    expect(activatedColliders.every((col) => col.isEnabled())).toBe(true);
+
+    expansion.setPlateauCoverageSuppression("shinjuku", shinjukuSpec.coverageBounds);
+    expect(activatedColliders.some((col) => !col.isEnabled())).toBe(true);
+
+    expansion.setPlateauCoverageSuppression("shinjuku", null);
+    expect(activatedColliders.every((col) => col.isEnabled())).toBe(true);
   });
 });

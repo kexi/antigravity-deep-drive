@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { DRIVE_AREA_DEFINITIONS, type DriveAreaId } from "../openData/geoCoords";
+import { GREATER_TOKYO_PLATEAU_BUILDINGS } from "../openData/greaterTokyoPlateauCatalog";
+import { sampleStreetReaderTelemetry } from "../core/streetReader";
 import {
   findNearestGsiRoad,
   findNearestPlateauBuilding,
+  getGreaterTokyoPlateauBuildingsForMap,
   getNavigationIntersections,
   getNavigationRoadCorridors,
   getOpenDataCurvedRoadCorridors,
@@ -584,6 +588,41 @@ describe("東京都 Project PLATEAU (千代田区 13101) & 国土地理院 (GSI 
       ).toBe(true);
       expect(nearestBldg.buildingId).not.toBe("13101-bldg-5105");
       expect(nearestBldg.name).not.toContain("読売新聞");
+    }
+  });
+
+  it("全6ドライブエリア（渋谷・東京駅・西新宿・お台場・スカイツリー・三軒茶屋）で 2025年版 PLATEAU カタログと最寄り建築・StreetReader 検索が機能することを保証する", () => {
+    const outerCatalogAreas: Exclude<DriveAreaId, "shibuya">[] = [
+      "tokyo",
+      "shinjuku",
+      "odaiba",
+      "skytree",
+      "sangenjaya",
+    ];
+    for (const area of outerCatalogAreas) {
+      const areaRecords = GREATER_TOKYO_PLATEAU_BUILDINGS.filter((b) => b.area === area);
+      expect(areaRecords.length, `Missing catalog buildings for ${area}`).toBeGreaterThanOrEqual(8);
+      const mapItems = getGreaterTokyoPlateauBuildingsForMap(area);
+      expect(mapItems.length).toBe(areaRecords.length);
+    }
+
+    const allAreas = Object.keys(DRIVE_AREA_DEFINITIONS) as DriveAreaId[];
+    expect(allAreas).toHaveLength(6);
+    for (const area of allAreas) {
+      const def = DRIVE_AREA_DEFINITIONS[area];
+      const nearest = findNearestPlateauBuilding(def.spawnLocal.x, def.spawnLocal.z);
+      expect(nearest.buildingId.length).toBeGreaterThan(0);
+      expect(nearest.name.length).toBeGreaterThan(0);
+      expect(nearest.measuredHeight).toBeGreaterThan(0);
+
+      const telemetry = sampleStreetReaderTelemetry(
+        def.spawnLocal.x,
+        def.spawnLocal.z,
+        def.spawnYawRadians,
+        "ja",
+        3,
+      );
+      expect(telemetry.context.nearbyPois.length).toBeGreaterThan(0);
     }
   });
 });

@@ -7,6 +7,7 @@ import {
   formatLabelPair,
   formatPlateauBuildingTelemetry,
   formatSignValidationStatus,
+  getGisAreaHeaderKey,
   getNextLocale,
   getNavigationMapLabels,
   getUiTranslations,
@@ -15,6 +16,7 @@ import {
   isSupportedLocale,
   localizeBuildingName,
   localizeGazePresetLabel,
+  localizeGisAreaHeader,
   localizeGraphicsQualityTexts,
   localizeRoadCategory,
   localizeRoadDisplayName,
@@ -33,6 +35,7 @@ import {
 } from "../core/i18n";
 import { WeatherSystem } from "../weather/weatherSystem";
 import { CameraController } from "../core/cameraController";
+import { DRIVE_AREA_DEFINITIONS, type DriveAreaId } from "../openData/geoCoords";
 import { ROAD_SIGN_CATALOG } from "../roads/roadSignSystem";
 import { CarModel } from "../vehicle/carModel";
 import { TOKYO_MARUNOUCHI_OPEN_DATA } from "../openData/tokyoMarunouchiOpenData";
@@ -517,5 +520,43 @@ describe("Multi-language i18n & Browser Default Locale", () => {
       expect(anchorTag).toContain('target="_blank"');
       expect(anchorTag).toContain('rel="noopener noreferrer"');
     }
+  });
+
+  it("全6ドライブエリアの PLATEAU 区コードヘッダーおよび複数区 PLATEAU 建築物名が日・英・中でローカライズされることを保証する", () => {
+    const areas = Object.keys(DRIVE_AREA_DEFINITIONS) as DriveAreaId[];
+    expect(areas).toHaveLength(6);
+
+    for (const locale of SUPPORTED_LOCALES) {
+      const headers = new Set<string>();
+      for (const area of areas) {
+        const key = getGisAreaHeaderKey(area);
+        expect(getUiTranslations(locale)[key].length).toBeGreaterThan(0);
+        const headerText = localizeGisAreaHeader(area, locale);
+        expect(headerText).toContain("PLATEAU");
+        headers.add(headerText);
+      }
+      expect(headers.size).toBe(6);
+    }
+
+    expect(
+      localizeBuildingName(
+        {
+          buildingId: "13104-bldg-1695",
+          name: "新宿三井ビル",
+          nameEn: "Shinjuku Mitsui Building",
+        },
+        "zh",
+      ),
+    ).toBe("新宿三井大厦");
+    expect(
+      localizeBuildingName(
+        {
+          buildingId: "13103-bldg-2275",
+          name: "お台場海浜公園前郵便局",
+          nameEn: "Odaiba Kaihin Koen-mae Post Office",
+        },
+        "zh",
+      ),
+    ).toBe("台场海滨公园前邮局");
   });
 });

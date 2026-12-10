@@ -1,4 +1,6 @@
 import type { RoadSignType } from "../assets/schema";
+import type { DriveAreaId } from "../openData/geoCoords";
+import { GREATER_TOKYO_PLATEAU_BUILDINGS } from "../openData/greaterTokyoPlateauCatalog";
 import type {
   CameraMode,
   GazePreset,
@@ -82,6 +84,10 @@ export interface UiTranslationDictionary {
   menuCloseBtn: string;
   gisHeaderMarunouchi: string;
   gisHeaderShibuya: string;
+  gisHeaderShinjuku: string;
+  gisHeaderOdaiba: string;
+  gisHeaderSkytree: string;
+  gisHeaderSangenjaya: string;
   gisCoordLabel: string;
   gisRoadLabel: string;
   gisBldgLabel: string;
@@ -966,6 +972,7 @@ const ROAD_WIDTH_RANK_TRANSLATIONS: Readonly<Record<string, { en: string; zh: st
  * PLATEAU 建築物 ID に対する中国語名称辞書（英語はオープンデータ既存の `nameEn` を活用）
  */
 const BUILDING_NAME_ZH_BY_ID: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(GREATER_TOKYO_PLATEAU_BUILDINGS.map((b) => [b.buildingId, b.nameZh])),
   "13101-bldg-3741": "丸之内二重桥大厦北座",
   "13101-bldg-3449": "明治安田生命大厦 (明治生命馆街区)",
   "13101-bldg-768": "丸之内仲通岸本大厦街区",
@@ -1152,6 +1159,10 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     menuCloseBtn: "設定を閉じる",
     gisHeaderMarunouchi: "東京都 PLATEAU 13101 × 国土地理院 GIS",
     gisHeaderShibuya: "東京都 PLATEAU 13113 (渋谷区) × 国土地理院 GIS",
+    gisHeaderShinjuku: "東京都 PLATEAU 13104 (新宿区・渋谷区) × 国土地理院 GIS",
+    gisHeaderOdaiba: "東京都 PLATEAU 13103 / 13108 (臨海部) × 国土地理院 GIS",
+    gisHeaderSkytree: "東京都 PLATEAU 13107 (墨田区) × 国土地理院 GIS",
+    gisHeaderSangenjaya: "東京都 PLATEAU 13112 (世田谷区) × 国土地理院 GIS",
     gisCoordLabel: "座標 / 標高:",
     gisRoadLabel: "GSI 道路網:",
     gisBldgLabel: "PLATEAU 建築:",
@@ -1374,6 +1385,10 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     menuCloseBtn: "Close",
     gisHeaderMarunouchi: "TOKYO PLATEAU 13101 × GSI Japan GIS",
     gisHeaderShibuya: "TOKYO PLATEAU 13113 (Shibuya) × GSI Japan GIS",
+    gisHeaderShinjuku: "TOKYO PLATEAU 13104 (Shinjuku) × GSI Japan GIS",
+    gisHeaderOdaiba: "TOKYO PLATEAU 13103 / 13108 (Odaiba) × GSI Japan GIS",
+    gisHeaderSkytree: "TOKYO PLATEAU 13107 (Sumida) × GSI Japan GIS",
+    gisHeaderSangenjaya: "TOKYO PLATEAU 13112 (Setagaya) × GSI Japan GIS",
     gisCoordLabel: "Coord / Elev:",
     gisRoadLabel: "GSI Road:",
     gisBldgLabel: "PLATEAU Bldg:",
@@ -1596,6 +1611,10 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     menuCloseBtn: "关闭设置",
     gisHeaderMarunouchi: "东京都 PLATEAU 13101 × 国土地理院 GIS",
     gisHeaderShibuya: "东京都 PLATEAU 13113 (涩谷区) × 国土地理院 GIS",
+    gisHeaderShinjuku: "东京都 PLATEAU 13104 (新宿区・涩谷区) × 国土地理院 GIS",
+    gisHeaderOdaiba: "东京都 PLATEAU 13103 / 13108 (临海副都心) × 国土地理院 GIS",
+    gisHeaderSkytree: "东京都 PLATEAU 13107 (墨田区) × 国土地理院 GIS",
+    gisHeaderSangenjaya: "东京都 PLATEAU 13112 (世田谷区) × 国土地理院 GIS",
     gisCoordLabel: "坐标 / 海拔:",
     gisRoadLabel: "GSI 道路网:",
     gisBldgLabel: "PLATEAU 建筑:",
@@ -1920,6 +1939,23 @@ export function localizeRoadWidthRank(rnkWidthJa: string, locale: SupportedLocal
     return rnkWidthJa;
   }
   return locale === "en" ? entry.en : entry.zh;
+}
+
+const GIS_AREA_HEADER_KEYS: Readonly<Record<DriveAreaId, keyof UiTranslationDictionary>> = {
+  tokyo: "gisHeaderMarunouchi",
+  shibuya: "gisHeaderShibuya",
+  shinjuku: "gisHeaderShinjuku",
+  odaiba: "gisHeaderOdaiba",
+  skytree: "gisHeaderSkytree",
+  sangenjaya: "gisHeaderSangenjaya",
+};
+
+export function getGisAreaHeaderKey(area: DriveAreaId): keyof UiTranslationDictionary {
+  return GIS_AREA_HEADER_KEYS[area];
+}
+
+export function localizeGisAreaHeader(area: DriveAreaId, locale: SupportedLocale = "ja"): string {
+  return getUiTranslations(locale)[GIS_AREA_HEADER_KEYS[area]];
 }
 
 export function localizeBuildingName(

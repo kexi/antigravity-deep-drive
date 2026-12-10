@@ -81,6 +81,10 @@ generate-tree:
 generate-textures:
     uv run --script blender/scripts/generate_3d_pbr_textures.py
 
+# Project PLATEAU 全5追加地区（東京駅・新宿・お台場・スカイツリー・三軒茶屋）400m分割GLBをBlenderで生成する
+generate-plateau-all:
+    uv run --script blender/scripts/generate_plateau_districts.py
+
 # Blender公式MCPサーバーをバックグラウンドソケット待受モードで起動する
 start-blender-mcp:
     /Applications/Blender.app/Contents/MacOS/Blender --background --online-mode --command blender_mcp --port 9876

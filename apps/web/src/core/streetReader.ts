@@ -1,6 +1,7 @@
 import {
   findNearestGsiRoad,
   findNearestPlateauBuilding,
+  getGreaterTokyoPlateauBuildingsForMap,
   getNavigationIntersections,
   getPlateauBuildingsForMap,
   getShibuyaPlateauBuildingsForMap,
@@ -105,10 +106,14 @@ export function sampleStreetReaderTelemetry(
   const nearestRoad = findNearestGsiRoad(x, z);
   const nearestBldg = findNearestPlateauBuilding(x, z);
   const area = detectDriveArea(x, z);
-  const candidateBuildings =
-    area === "shibuya" || area === "sangenjaya"
+  const rawCandidateBuildings =
+    area === "shibuya"
       ? getShibuyaPlateauBuildingsForMap()
-      : getPlateauBuildingsForMap();
+      : area === "tokyo"
+        ? getPlateauBuildingsForMap()
+        : getGreaterTokyoPlateauBuildingsForMap(area);
+  const candidateBuildings =
+    rawCandidateBuildings.length > 0 ? rawCandidateBuildings : getPlateauBuildingsForMap();
 
   const limit = Math.max(1, maxPoiItems);
   const topPois: Array<{ dist: number; bldg: PlateauMapBuildingItem }> = [];

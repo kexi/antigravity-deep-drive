@@ -88,6 +88,46 @@ models:
       city: "ShibuyaPlateauCity"
     fallbackColor: 0x334155
 
+  - id: "tokyo_plateau_buildings"
+    path: "/models/tokyo_plateau_buildings.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      city: "TokyoPlateauCity"
+    fallbackColor: 0x334155
+
+  - id: "shinjuku_plateau_buildings"
+    path: "/models/shinjuku_plateau_buildings.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      city: "ShinjukuPlateauCity"
+    fallbackColor: 0x334155
+
+  - id: "odaiba_plateau_buildings"
+    path: "/models/odaiba_plateau_buildings.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      city: "OdaibaPlateauCity"
+    fallbackColor: 0x334155
+
+  - id: "skytree_plateau_buildings"
+    path: "/models/skytree_plateau_buildings.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      city: "SkytreePlateauCity"
+    fallbackColor: 0x334155
+
+  - id: "sangenjaya_plateau_buildings"
+    path: "/models/sangenjaya_plateau_buildings.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      city: "SangenjayaPlateauCity"
+    fallbackColor: 0x334155
+
 textures3d:
   - id: "asphalt_3d"
     resolution: 64

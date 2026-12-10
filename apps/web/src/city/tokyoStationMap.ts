@@ -95,6 +95,130 @@ export interface AreaSpawnTransform {
 
 export type ModelLodTier = "high" | "medium" | "low" | "culled";
 
+export interface PlateauDistrictSpec {
+  readonly districtId: DriveAreaId;
+  readonly assetId: string;
+  readonly defaultPath: string;
+  readonly primaryChunkId: WorldChunkId;
+  readonly chunkIds: ReadonlyArray<WorldChunkId>;
+  readonly coverageBounds: {
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minZ: number;
+    readonly maxZ: number;
+  };
+  readonly isTokyoCore?: boolean;
+  readonly isOuterDistrict?: boolean;
+}
+
+export interface PlateauDistrictRuntime {
+  readonly spec: PlateauDistrictSpec;
+  group: THREE.Group | null;
+  tileMeshes: THREE.Mesh[];
+  loadingPromise: Promise<void> | null;
+  colliders: RAPIER.Collider[];
+  body: RAPIER.RigidBody | null;
+}
+
+export const PLATEAU_DISTRICT_SPECS: ReadonlyArray<PlateauDistrictSpec> = [
+  {
+    districtId: "shibuya",
+    assetId: "shibuya_plateau_buildings",
+    defaultPath: "/models/shibuya_plateau_buildings.glb",
+    primaryChunkId: "shibuya-core",
+    chunkIds: [
+      "shibuya-core",
+      "shibuya-north",
+      "shibuya-south",
+      "shibuya-west",
+      "harajuku-yoyogi",
+      "ebisu-daikanyama",
+      "aoyama-west",
+      "roppongi-nishiazabu",
+      "omotesando-aoyama-north",
+    ],
+    coverageBounds: { minX: -1740, maxX: -345, minZ: -560, maxZ: 1270 },
+  },
+  {
+    districtId: "tokyo",
+    assetId: "tokyo_plateau_buildings",
+    defaultPath: "/models/tokyo_plateau_buildings.glb",
+    primaryChunkId: "marunouchi-core",
+    chunkIds: [
+      "marunouchi-core",
+      "otemachi-west",
+      "kokyo-north",
+      "yurakucho-east",
+      "ginza-sukiyabashi",
+      "shimbashi-shiodome",
+      "yaesu-showadori-east",
+      "kanda-akihabara",
+      "kokyo-west-hanzomon",
+      "kokyo-north-takebashi",
+      "aoyama-east",
+    ],
+    coverageBounds: { minX: -345, maxX: 820, minZ: -880, maxZ: 920 },
+    isTokyoCore: true,
+  },
+  {
+    districtId: "shinjuku",
+    assetId: "shinjuku_plateau_buildings",
+    defaultPath: "/models/shinjuku_plateau_buildings.glb",
+    primaryChunkId: "shinjuku-west-tocho",
+    chunkIds: [
+      "shinjuku-west-tocho",
+      "yoyogi-shinjuku-south",
+      "shinjuku-kabukicho-east",
+      "hatsudai-sasazuka",
+      "nakano-sakaue-honcho",
+    ],
+    coverageBounds: { minX: -2650, maxX: -750, minZ: -3750, maxZ: -2050 },
+    isOuterDistrict: true,
+  },
+  {
+    districtId: "odaiba",
+    assetId: "odaiba_plateau_buildings",
+    defaultPath: "/models/odaiba_plateau_buildings.glb",
+    primaryChunkId: "odaiba-rainbow-bridge",
+    chunkIds: [
+      "odaiba-rainbow-bridge",
+      "ariake-tokyo-bigsight",
+      "toyosu-harumi",
+      "kiba-toyosu-east",
+    ],
+    coverageBounds: { minX: 3500, maxX: 6650, minZ: 1950, maxZ: 4450 },
+    isOuterDistrict: true,
+  },
+  {
+    districtId: "skytree",
+    assetId: "skytree_plateau_buildings",
+    defaultPath: "/models/skytree_plateau_buildings.glb",
+    primaryChunkId: "kinshicho-skytree",
+    chunkIds: ["kinshicho-skytree", "asakusa-kuramae", "ryogoku-sumida", "monzennakacho-kiyosumi"],
+    coverageBounds: { minX: 7950, maxX: 9750, minZ: -5980, maxZ: -4300 },
+    isOuterDistrict: true,
+  },
+  {
+    districtId: "sangenjaya",
+    assetId: "sangenjaya_plateau_buildings",
+    defaultPath: "/models/sangenjaya_plateau_buildings.glb",
+    primaryChunkId: "sangenjaya-ikejiri",
+    chunkIds: [
+      "sangenjaya-ikejiri",
+      "setagaya-komazawa",
+      "shimokitazawa-daita",
+      "gakugeidaigaku-yutenji",
+      "meguro-nakameguro",
+    ],
+    coverageBounds: { minX: -4580, maxX: -2700, minZ: 1180, maxZ: 2880 },
+    isOuterDistrict: true,
+  },
+];
+
+export const PLATEAU_DISTRICT_SPEC_MAP: ReadonlyMap<DriveAreaId, PlateauDistrictSpec> = new Map(
+  PLATEAU_DISTRICT_SPECS.map((s) => [s.districtId, s]),
+);
+
 export interface DistanceLodStats {
   /** 現在 visible = true になっているトップレベルシーンオブジェクト数 */
   visibleObjects: number;
@@ -144,6 +268,7 @@ export class TokyoStationMap {
   public glbShibuyaStreamGroup: THREE.Group | null = null;
   public glbShibuyaPlateauGroup: THREE.Group | null = null;
   public plateauTileMeshes: THREE.Mesh[] = [];
+  public plateauDistrictRuntimes = new Map<DriveAreaId, PlateauDistrictRuntime>();
   public glbTreeTemplate: THREE.Group | null = null;
   public readonly signSystem: RoadSignSystem;
   public readonly lightingSystem: RoadLightingSystem;
@@ -225,7 +350,6 @@ export class TokyoStationMap {
   private readonly chunkTransitionAlphas = new Map<WorldChunkId, number>();
   private stationGlbLoadingPromise: Promise<void> | null = null;
   private shibuyaStreamGlbLoadingPromise: Promise<void> | null = null;
-  private shibuyaPlateauGlbLoadingPromise: Promise<void> | null = null;
   private treeTemplateLoadingPromise: Promise<void> | null = null;
   private readonly sharedTextures = new WeakSet<THREE.Texture>();
   private isDisposed = false;
@@ -336,6 +460,31 @@ export class TokyoStationMap {
     this.disposeGlbColliderBundle(this.shibuyaPlateauGlbColliders, this.shibuyaPlateauGlbBody);
     this.shibuyaPlateauGlbBody = null;
 
+    const { body, colliders, triangleCount } = this.buildPlateauColliderBundle(
+      glbModel,
+      "shibuya",
+      enabled,
+    );
+    this.shibuyaPlateauGlbBody = body;
+    this.shibuyaPlateauGlbColliders.push(...colliders);
+    const shibuyaRuntime = this.plateauDistrictRuntimes.get("shibuya");
+    if (shibuyaRuntime) {
+      shibuyaRuntime.body = body;
+      shibuyaRuntime.colliders = colliders;
+    }
+    this.notifyObstacleCollidersChanged();
+    return triangleCount;
+  }
+
+  private buildPlateauColliderBundle(
+    glbModel: THREE.Object3D,
+    districtId: DriveAreaId,
+    enabled = true,
+  ): {
+    body: RAPIER.RigidBody | null;
+    colliders: RAPIER.Collider[];
+    triangleCount: number;
+  } {
     const isMidTileMesh = (obj: THREE.Object3D): boolean =>
       Boolean(obj.userData?.isPlateauMid) ||
       obj.name.startsWith("PlateauMidTile_") ||
@@ -349,21 +498,25 @@ export class TokyoStationMap {
     });
 
     const created = createGlbGroundSliceColliders(glbModel, this.physicsWorld, this.rapier, {
-      getGroundY: (x, z) => (x < -395 ? sampleShibuyaTerrainY(x, z) : 0),
+      getGroundY:
+        districtId === "shibuya" ? (x, z) => (x < -395 ? sampleShibuyaTerrainY(x, z) : 0) : () => 0,
       includeMidLodMeshes: hasMidTiles,
       shouldSkipMesh: hasMidTiles ? (mesh) => !isMidTileMesh(mesh) : undefined,
     });
-    this.shibuyaPlateauGlbBody = created.body;
+    const colliders: RAPIER.Collider[] = [];
     for (let i = 0; i < created.colliders.length; i += 1) {
       const col = created.colliders[i];
       if (typeof col.setEnabled === "function") {
         col.setEnabled(enabled);
       }
       this.registerCollider(col, true);
-      this.shibuyaPlateauGlbColliders.push(col);
+      colliders.push(col);
     }
-    this.notifyObstacleCollidersChanged();
-    return created.triangleCount;
+    return {
+      body: created.body,
+      colliders,
+      triangleCount: created.triangleCount,
+    };
   }
 
   constructor(
@@ -4222,21 +4375,250 @@ export class TokyoStationMap {
   }
 
   private loadGlbShibuyaPlateauModel(): Promise<void> {
+    return this.loadGlbPlateauDistrict("shibuya");
+  }
+
+  private getOrCreatePlateauRuntime(spec: PlateauDistrictSpec): PlateauDistrictRuntime {
+    let runtime = this.plateauDistrictRuntimes.get(spec.districtId);
+    if (!runtime) {
+      runtime = {
+        spec,
+        group: null,
+        tileMeshes: [],
+        loadingPromise: null,
+        colliders: [],
+        body: null,
+      };
+      this.plateauDistrictRuntimes.set(spec.districtId, runtime);
+    }
+    return runtime;
+  }
+
+  private hasActivePlateauDistrictChunk(spec: PlateauDistrictSpec): boolean {
+    for (let i = 0; i < spec.chunkIds.length; i += 1) {
+      if (!this.unloadedChunkIds.has(spec.chunkIds[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private setTokyoPlateauOverlappingProceduralVisible(
+    showProcedural: boolean,
+    bounds: PlateauDistrictSpec["coverageBounds"],
+  ): void {
+    const tokyoRuntime = this.plateauDistrictRuntimes.get("tokyo");
+    const hasTokyoColliders = (tokyoRuntime?.colliders.length ?? 0) > 0;
+    const enableProceduralColliders = showProcedural || !hasTokyoColliders;
+    const isPermanentlyHidden = !showProcedural;
+
+    for (let i = 0; i < this.plateauBuildingGroups.length; i += 1) {
+      const bGroup = this.plateauBuildingGroups[i];
+      const px = bGroup.position.x;
+      const pz = bGroup.position.z;
+      const isInsideTokyoBounds =
+        px >= bounds.minX && px <= bounds.maxX && pz >= bounds.minZ && pz <= bounds.maxZ;
+      if (!isInsideTokyoBounds) {
+        continue;
+      }
+      bGroup.userData.permanentlyHiddenByGlb = isPermanentlyHidden;
+      bGroup.visible = showProcedural;
+      const col = bGroup.userData.physicsCollider as RAPIER.Collider | undefined;
+      if (col && typeof col.setEnabled === "function") {
+        col.setEnabled(enableProceduralColliders);
+      }
+    }
+  }
+
+  private parsePlateauGlbTileMeshes(glbModel: THREE.Group): THREE.Mesh[] {
+    const tileMeshes: THREE.Mesh[] = [];
+    const detailedTileMeshes: THREE.Mesh[] = [];
+    const midTileMap = new Map<string, THREE.Object3D>();
+    const proxyTileMap = new Map<string, THREE.Mesh>();
+
+    glbModel.traverse((child) => {
+      const isMesh = (child as THREE.Mesh).isMesh;
+      if (!isMesh) {
+        if ((child.name || "").startsWith("PlateauMidTile_")) {
+          child.visible = false;
+          child.userData.isPlateauMid = true;
+          const tileId = child.name.replace("PlateauMidTile_", "");
+          midTileMap.set(tileId, child);
+        }
+        return;
+      }
+      const mesh = child as THREE.Mesh;
+      const meshName = mesh.name || "";
+      const parentName = mesh.parent?.name || "";
+      const isProxy =
+        meshName.startsWith("PlateauProxyTile_") || parentName.startsWith("PlateauProxyTile_");
+      const isMid =
+        meshName.startsWith("PlateauMidTile_") || parentName.startsWith("PlateauMidTile_");
+
+      if (isProxy) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        mesh.visible = false;
+        mesh.userData.isPlateauProxy = true;
+        const rawProxyName = parentName.startsWith("PlateauProxyTile_") ? parentName : meshName;
+        const tileId = rawProxyName.replace("PlateauProxyTile_", "");
+        proxyTileMap.set(tileId, mesh);
+
+        const isMaterialArray = Array.isArray(mesh.material);
+        if (isMaterialArray) {
+          const matList = mesh.material as THREE.Material[];
+          for (let i = 0; i < matList.length; i++) {
+            this.applyShibuyaPlateauGlbMaterial3DTexture(matList[i]);
+          }
+        } else {
+          this.applyShibuyaPlateauGlbMaterial3DTexture(mesh.material as THREE.Material);
+        }
+        return;
+      }
+
+      if (isMid) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        mesh.userData.isPlateauMid = true;
+        const isGroupedMid = parentName.startsWith("PlateauMidTile_");
+        if (isGroupedMid && mesh.parent) {
+          mesh.visible = true;
+          mesh.parent.visible = false;
+          const tileId = parentName.replace("PlateauMidTile_", "");
+          midTileMap.set(tileId, mesh.parent);
+        } else {
+          mesh.visible = false;
+          const tileId = meshName.replace("PlateauMidTile_", "");
+          midTileMap.set(tileId, mesh);
+        }
+
+        const isMaterialArray = Array.isArray(mesh.material);
+        if (isMaterialArray) {
+          const matList = mesh.material as THREE.Material[];
+          for (let i = 0; i < matList.length; i++) {
+            this.applyShibuyaPlateauGlbMaterial3DTexture(matList[i]);
+          }
+        } else {
+          this.applyShibuyaPlateauGlbMaterial3DTexture(mesh.material as THREE.Material);
+        }
+        return;
+      }
+
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.initialCastShadow = true;
+      mesh.userData.isLargeStructure = true;
+      mesh.userData.maxLodDrawDistance = 800;
+
+      const tileBounds = new THREE.Box3().setFromObject(mesh);
+      mesh.userData.cullingBounds = tileBounds;
+
+      const isMaterialArray = Array.isArray(mesh.material);
+      if (isMaterialArray) {
+        const matList = mesh.material as THREE.Material[];
+        for (let i = 0; i < matList.length; i++) {
+          this.applyShibuyaPlateauGlbMaterial3DTexture(matList[i]);
+        }
+      } else {
+        this.applyShibuyaPlateauGlbMaterial3DTexture(mesh.material as THREE.Material);
+      }
+      detailedTileMeshes.push(mesh);
+    });
+
+    const assignedMidTileIds = new Set<string>();
+    const assignedProxyTileIds = new Set<string>();
+    const tileBoundsCache = new Map<string, THREE.Box3>();
+    for (let i = 0; i < detailedTileMeshes.length; i++) {
+      const tileMesh = detailedTileMeshes[i];
+      const parentTileName = tileMesh.parent?.name || "";
+      const isGroupedUnderTileNode = parentTileName.startsWith("PlateauTile_");
+      const rawTileName = isGroupedUnderTileNode ? parentTileName : tileMesh.name || "";
+      const strippedName = rawTileName
+        .replace(/^PlateauTile_/, "")
+        .replace(/^ShibuyaPlateauTileMesh_/, "");
+      const tileId =
+        !isGroupedUnderTileNode && (tileMesh.name || "").startsWith("ShibuyaPlateauTileMesh_")
+          ? strippedName.replace(/_\d+$/, "")
+          : strippedName;
+
+      if (isGroupedUnderTileNode && tileMesh.parent) {
+        let sharedBounds = tileBoundsCache.get(tileId);
+        if (!sharedBounds) {
+          tileMesh.parent.updateMatrixWorld(true);
+          sharedBounds = new THREE.Box3().setFromObject(tileMesh.parent);
+          tileBoundsCache.set(tileId, sharedBounds);
+        }
+        // Why userData.cullingBounds も同一の共有バウンディングボックスへ統一するか:
+        // マルチマテリアルで分割された同一タイルのサブメッシュ同士で距離判定がズレると、
+        // 一部の材質だけ先に LOD1/LOD2 空ジオメトリへ切り替わりビル外壁やガラス面が部分消失するのを防ぐため。
+        tileMesh.userData.cullingBounds = sharedBounds;
+        this.cullingBoundsCache.set(tileMesh, sharedBounds);
+      }
+
+      tileMesh.userData.detailedGeometry = tileMesh.geometry;
+      tileMesh.userData.detailedMaterial = tileMesh.material;
+
+      const midNode = midTileMap.get(tileId);
+      if (midNode) {
+        const isPrimaryMidCarrier = !assignedMidTileIds.has(tileId);
+        assignedMidTileIds.add(tileId);
+        const isSingleMidMesh = (midNode as THREE.Mesh).isMesh === true;
+        if (isSingleMidMesh) {
+          const midMesh = midNode as THREE.Mesh;
+          tileMesh.userData.midMesh = midMesh;
+          tileMesh.userData.isSecondaryMidCarrier = !isPrimaryMidCarrier;
+          tileMesh.userData.midGeometry = isPrimaryMidCarrier
+            ? midMesh.geometry
+            : new THREE.BufferGeometry();
+          tileMesh.userData.midMaterial = midMesh.material;
+        } else {
+          // マルチマテリアル LOD1（512px Glass/Commercial/Alley + 256px Roof）グループ制御
+          tileMesh.userData.midGroup = midNode;
+          tileMesh.userData.isSecondaryMidCarrier = !isPrimaryMidCarrier;
+        }
+      }
+
+      const proxyMesh = proxyTileMap.get(tileId);
+      if (proxyMesh) {
+        const isPrimaryProxyCarrier = !assignedProxyTileIds.has(tileId);
+        assignedProxyTileIds.add(tileId);
+        tileMesh.userData.proxyMesh = proxyMesh;
+        tileMesh.userData.isSecondaryProxyCarrier = !isPrimaryProxyCarrier;
+        tileMesh.userData.proxyGeometry = isPrimaryProxyCarrier
+          ? proxyMesh.geometry
+          : new THREE.BufferGeometry();
+        tileMesh.userData.proxyMaterial = proxyMesh.material;
+      } else {
+        this.ensurePlateauTileProxy(tileMesh);
+      }
+      tileMeshes.push(tileMesh);
+    }
+
+    return tileMeshes;
+  }
+
+  public loadGlbPlateauDistrict(districtId: DriveAreaId): Promise<void> {
     const isBrowser = typeof window !== "undefined";
     if (!isBrowser) {
       return Promise.resolve();
     }
-    const isAlreadyLoaded = this.glbShibuyaPlateauGroup !== null;
-    if (isAlreadyLoaded) {
+    const spec = PLATEAU_DISTRICT_SPEC_MAP.get(districtId);
+    if (!spec) {
       return Promise.resolve();
     }
-    const hasInflightPromise = this.shibuyaPlateauGlbLoadingPromise !== null;
-    if (hasInflightPromise && this.shibuyaPlateauGlbLoadingPromise) {
-      return this.shibuyaPlateauGlbLoadingPromise;
+    const runtime = this.getOrCreatePlateauRuntime(spec);
+    if (runtime.group !== null) {
+      return Promise.resolve();
+    }
+    if (districtId === "shibuya" && this.glbShibuyaPlateauGroup !== null) {
+      return Promise.resolve();
+    }
+    if (runtime.loadingPromise) {
+      return runtime.loadingPromise;
     }
 
-    const config = assetManager.getModelConfig("shibuya_plateau_buildings");
-    const rawPath = config?.path ?? "/models/shibuya_plateau_buildings.glb";
+    const config = assetManager.getModelConfig(spec.assetId);
+    const rawPath = config?.path ?? spec.defaultPath;
     const modelPath = assetManager.resolveAssetUrl(rawPath);
     const loader = createGltfLoader();
     const loadPromise = new Promise<void>((resolve) => {
@@ -4246,7 +4628,7 @@ export class TokyoStationMap {
           const glbModel = gltf.scene;
           const hasLoadedScene = Boolean(glbModel);
           if (!hasLoadedScene) {
-            this.shibuyaPlateauGlbLoadingPromise = null;
+            runtime.loadingPromise = null;
             resolve();
             return;
           }
@@ -4258,201 +4640,297 @@ export class TokyoStationMap {
           glbModel.userData.basePositionY = offsetY;
           glbModel.userData.baseScaleY = 1;
           glbModel.userData.isLargeStructure = true;
+          glbModel.userData.isPlateauDistrictGroup = true;
+          glbModel.userData.plateauDistrictId = districtId;
           glbModel.userData.maxLodDrawDistance = 800;
 
-          this.plateauTileMeshes = [];
-          const detailedTileMeshes: THREE.Mesh[] = [];
-          const midTileMap = new Map<string, THREE.Object3D>();
-          const proxyTileMap = new Map<string, THREE.Mesh>();
+          const tileMeshes = this.parsePlateauGlbTileMeshes(glbModel);
+          runtime.group = glbModel;
+          runtime.tileMeshes = tileMeshes;
 
-          glbModel.traverse((child) => {
-            const isMesh = (child as THREE.Mesh).isMesh;
-            if (!isMesh) {
-              if ((child.name || "").startsWith("PlateauMidTile_")) {
-                child.visible = false;
-                child.userData.isPlateauMid = true;
-                const tileId = child.name.replace("PlateauMidTile_", "");
-                midTileMap.set(tileId, child);
-              }
-              return;
-            }
-            const mesh = child as THREE.Mesh;
-            const meshName = mesh.name || "";
-            const parentName = mesh.parent?.name || "";
-            const isProxy =
-              meshName.startsWith("PlateauProxyTile_") ||
-              parentName.startsWith("PlateauProxyTile_");
-            const isMid =
-              meshName.startsWith("PlateauMidTile_") || parentName.startsWith("PlateauMidTile_");
-
-            if (isProxy) {
-              mesh.castShadow = false;
-              mesh.receiveShadow = false;
-              mesh.visible = false;
-              mesh.userData.isPlateauProxy = true;
-              const rawProxyName = parentName.startsWith("PlateauProxyTile_")
-                ? parentName
-                : meshName;
-              const tileId = rawProxyName.replace("PlateauProxyTile_", "");
-              proxyTileMap.set(tileId, mesh);
-
-              const isMaterialArray = Array.isArray(mesh.material);
-              if (isMaterialArray) {
-                const matList = mesh.material as THREE.Material[];
-                for (let i = 0; i < matList.length; i++) {
-                  this.applyShibuyaPlateauGlbMaterial3DTexture(matList[i]);
-                }
-              } else {
-                this.applyShibuyaPlateauGlbMaterial3DTexture(mesh.material as THREE.Material);
-              }
-              return;
-            }
-
-            if (isMid) {
-              mesh.castShadow = false;
-              mesh.receiveShadow = true;
-              mesh.userData.isPlateauMid = true;
-              const isGroupedMid = parentName.startsWith("PlateauMidTile_");
-              if (isGroupedMid && mesh.parent) {
-                mesh.visible = true;
-                mesh.parent.visible = false;
-                const tileId = parentName.replace("PlateauMidTile_", "");
-                midTileMap.set(tileId, mesh.parent);
-              } else {
-                mesh.visible = false;
-                const tileId = meshName.replace("PlateauMidTile_", "");
-                midTileMap.set(tileId, mesh);
-              }
-
-              const isMaterialArray = Array.isArray(mesh.material);
-              if (isMaterialArray) {
-                const matList = mesh.material as THREE.Material[];
-                for (let i = 0; i < matList.length; i++) {
-                  this.applyShibuyaPlateauGlbMaterial3DTexture(matList[i]);
-                }
-              } else {
-                this.applyShibuyaPlateauGlbMaterial3DTexture(mesh.material as THREE.Material);
-              }
-              return;
-            }
-
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            mesh.userData.initialCastShadow = true;
-            mesh.userData.isLargeStructure = true;
-            mesh.userData.maxLodDrawDistance = 800;
-
-            const tileBounds = new THREE.Box3().setFromObject(mesh);
-            mesh.userData.cullingBounds = tileBounds;
-
-            const isMaterialArray = Array.isArray(mesh.material);
-            if (isMaterialArray) {
-              const matList = mesh.material as THREE.Material[];
-              for (let i = 0; i < matList.length; i++) {
-                this.applyShibuyaPlateauGlbMaterial3DTexture(matList[i]);
-              }
-            } else {
-              this.applyShibuyaPlateauGlbMaterial3DTexture(mesh.material as THREE.Material);
-            }
-            detailedTileMeshes.push(mesh);
-          });
-
-          const assignedMidTileIds = new Set<string>();
-          const assignedProxyTileIds = new Set<string>();
-          const tileBoundsCache = new Map<string, THREE.Box3>();
-          for (let i = 0; i < detailedTileMeshes.length; i++) {
-            const tileMesh = detailedTileMeshes[i];
-            const parentTileName = tileMesh.parent?.name || "";
-            const isGroupedUnderTileNode = parentTileName.startsWith("PlateauTile_");
-            const rawTileName = isGroupedUnderTileNode ? parentTileName : tileMesh.name || "";
-            const strippedName = rawTileName
-              .replace(/^PlateauTile_/, "")
-              .replace(/^ShibuyaPlateauTileMesh_/, "");
-            const tileId =
-              !isGroupedUnderTileNode && (tileMesh.name || "").startsWith("ShibuyaPlateauTileMesh_")
-                ? strippedName.replace(/_\d+$/, "")
-                : strippedName;
-
-            if (isGroupedUnderTileNode && tileMesh.parent) {
-              let sharedBounds = tileBoundsCache.get(tileId);
-              if (!sharedBounds) {
-                tileMesh.parent.updateMatrixWorld(true);
-                sharedBounds = new THREE.Box3().setFromObject(tileMesh.parent);
-                tileBoundsCache.set(tileId, sharedBounds);
-              }
-              // Why userData.cullingBounds も同一の共有バウンディングボックスへ統一するか:
-              // マルチマテリアルで分割された同一タイルのサブメッシュ同士で距離判定がズレると、
-              // 一部の材質だけ先に LOD1/LOD2 空ジオメトリへ切り替わりビル外壁やガラス面が部分消失するのを防ぐため。
-              tileMesh.userData.cullingBounds = sharedBounds;
-              this.cullingBoundsCache.set(tileMesh, sharedBounds);
-            }
-
-            tileMesh.userData.detailedGeometry = tileMesh.geometry;
-            tileMesh.userData.detailedMaterial = tileMesh.material;
-
-            const midNode = midTileMap.get(tileId);
-            if (midNode) {
-              const isPrimaryMidCarrier = !assignedMidTileIds.has(tileId);
-              assignedMidTileIds.add(tileId);
-              const isSingleMidMesh = (midNode as THREE.Mesh).isMesh === true;
-              if (isSingleMidMesh) {
-                const midMesh = midNode as THREE.Mesh;
-                tileMesh.userData.midMesh = midMesh;
-                tileMesh.userData.isSecondaryMidCarrier = !isPrimaryMidCarrier;
-                tileMesh.userData.midGeometry = isPrimaryMidCarrier
-                  ? midMesh.geometry
-                  : new THREE.BufferGeometry();
-                tileMesh.userData.midMaterial = midMesh.material;
-              } else {
-                // マルチマテリアル LOD1（512px Glass/Commercial/Alley + 256px Roof）グループ制御
-                tileMesh.userData.midGroup = midNode;
-                tileMesh.userData.isSecondaryMidCarrier = !isPrimaryMidCarrier;
-              }
-            }
-
-            const proxyMesh = proxyTileMap.get(tileId);
-            if (proxyMesh) {
-              const isPrimaryProxyCarrier = !assignedProxyTileIds.has(tileId);
-              assignedProxyTileIds.add(tileId);
-              tileMesh.userData.proxyMesh = proxyMesh;
-              tileMesh.userData.isSecondaryProxyCarrier = !isPrimaryProxyCarrier;
-              tileMesh.userData.proxyGeometry = isPrimaryProxyCarrier
-                ? proxyMesh.geometry
-                : new THREE.BufferGeometry();
-              tileMesh.userData.proxyMaterial = proxyMesh.material;
-            } else {
-              this.ensurePlateauTileProxy(tileMesh);
-            }
-            this.plateauTileMeshes.push(tileMesh);
+          if (districtId === "shibuya") {
+            this.glbShibuyaPlateauGroup = glbModel;
+            this.plateauTileMeshes = tileMeshes;
           }
 
-          this.glbShibuyaPlateauGroup = glbModel;
           this.group.add(glbModel);
-          this.registerObjectInChunk(glbModel, "shibuya-core");
+          this.registerObjectInChunk(glbModel, spec.primaryChunkId);
 
-          const isShibuyaInactive = !this.hasActiveShibuyaChunk();
-          glbModel.visible = !isShibuyaInactive;
-          this.attachShibuyaPlateauGlbColliders(glbModel, !isShibuyaInactive);
+          const isDistrictActive = this.hasActivePlateauDistrictChunk(spec);
+          glbModel.visible = isDistrictActive;
+
+          if (districtId === "shibuya") {
+            this.attachShibuyaPlateauGlbColliders(glbModel, isDistrictActive);
+          } else {
+            this.disposeGlbColliderBundle(runtime.colliders, runtime.body);
+            runtime.body = null;
+            const bundle = this.buildPlateauColliderBundle(glbModel, districtId, isDistrictActive);
+            runtime.body = bundle.body;
+            runtime.colliders.push(...bundle.colliders);
+            this.notifyObstacleCollidersChanged();
+          }
+
+          if (spec.isTokyoCore && isDistrictActive) {
+            this.setTokyoPlateauOverlappingProceduralVisible(false, spec.coverageBounds);
+          }
+          if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
+            this.greaterTokyoExpansion.setPlateauCoverageSuppression(
+              districtId,
+              isDistrictActive ? spec.coverageBounds : null,
+            );
+          }
 
           const hasValidLastFocus = !Number.isNaN(this.lastCulledFocusPos.x);
           if (hasValidLastFocus) {
             const prevFocus = this.lastCulledFocusPos.clone();
             this.updateDistanceCulling(prevFocus, 380, true);
           }
-          this.shibuyaPlateauGlbLoadingPromise = null;
+          runtime.loadingPromise = null;
           resolve();
         },
         undefined,
         (error) => {
-          console.warn("Notice: Plateau Shibuya buildings GLB load skipped:", error);
-          this.shibuyaPlateauGlbLoadingPromise = null;
+          console.warn(`Notice: Plateau ${districtId} buildings GLB load skipped:`, error);
+          runtime.loadingPromise = null;
           resolve();
         },
       );
     });
 
-    this.shibuyaPlateauGlbLoadingPromise = loadPromise;
+    runtime.loadingPromise = loadPromise;
     return loadPromise;
+  }
+
+  private evictPlateauDistrict(spec: PlateauDistrictSpec): void {
+    const runtime = this.plateauDistrictRuntimes.get(spec.districtId);
+    const group =
+      runtime?.group ?? (spec.districtId === "shibuya" ? this.glbShibuyaPlateauGroup : null);
+    if (!group) {
+      return;
+    }
+
+    this.disposeGlbHierarchy(group);
+    this.group.remove(group);
+    const list = this.chunkObjectsMap.get(spec.primaryChunkId);
+    if (list) {
+      const idx = list.indexOf(group);
+      if (idx !== -1) {
+        list.splice(idx, 1);
+      }
+    }
+    this.objectToChunkId.delete(group);
+    this.cullingBoundsCache.delete(group);
+
+    if (runtime) {
+      runtime.group = null;
+      runtime.tileMeshes = [];
+      if (spec.districtId !== "shibuya") {
+        this.disposeGlbColliderBundle(runtime.colliders, runtime.body);
+      } else {
+        runtime.colliders = [];
+      }
+      runtime.body = null;
+    }
+
+    if (spec.districtId === "shibuya") {
+      this.glbShibuyaPlateauGroup = null;
+      this.plateauTileMeshes = [];
+      this.disposeGlbColliderBundle(this.shibuyaPlateauGlbColliders, this.shibuyaPlateauGlbBody);
+      this.shibuyaPlateauGlbBody = null;
+    }
+
+    if (spec.isTokyoCore) {
+      this.setTokyoPlateauOverlappingProceduralVisible(true, spec.coverageBounds);
+    }
+    if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
+      this.greaterTokyoExpansion.setPlateauCoverageSuppression(spec.districtId, null);
+    }
+    this.notifyObstacleCollidersChanged();
+  }
+
+  private updatePlateauTileMeshesLod(
+    tileMeshes: ReadonlyArray<THREE.Mesh>,
+    isDistrictLoaded: boolean,
+    focusPosition: THREE.Vector3,
+    maxDrawDistance: number,
+  ): {
+    visibleCount: number;
+    lod0HighCount: number;
+    lod1MediumCount: number;
+    lod2LowCount: number;
+    culledByDistanceCount: number;
+    simplifiedSubMeshCount: number;
+  } {
+    let visibleCount = 0;
+    let lod0HighCount = 0;
+    let lod1MediumCount = 0;
+    let lod2LowCount = 0;
+    let culledByDistanceCount = 0;
+    let simplifiedSubMeshCount = 0;
+
+    for (let i = 0; i < tileMeshes.length; i++) {
+      const tileMesh = tileMeshes[i];
+      if (!isDistrictLoaded) {
+        tileMesh.visible = false;
+        tileMesh.userData.appliedLodTier = "culled";
+        tileMesh.userData.isMidLodActive = false;
+        tileMesh.userData.isProxyActive = false;
+        if (tileMesh.userData.midGroup) {
+          tileMesh.userData.midGroup.visible = false;
+        }
+        if (tileMesh.userData.midMesh) {
+          tileMesh.userData.midMesh.visible = false;
+        }
+        if (tileMesh.userData.proxyMesh) {
+          tileMesh.userData.proxyMesh.visible = false;
+        }
+        culledByDistanceCount += 1;
+        continue;
+      }
+
+      const tileBounds =
+        (tileMesh.userData.cullingBounds as THREE.Box3) ?? this.getOrComputeBounds(tileMesh);
+      const dist = tileBounds.distanceToPoint(focusPosition);
+      const tileMaxDist = Math.min(maxDrawDistance * 2.2, 800);
+      if (dist > tileMaxDist) {
+        tileMesh.visible = false;
+        tileMesh.userData.appliedLodTier = "culled";
+        tileMesh.userData.isMidLodActive = false;
+        tileMesh.userData.isProxyActive = false;
+        if (tileMesh.userData.midGroup) {
+          tileMesh.userData.midGroup.visible = false;
+        }
+        if (tileMesh.userData.midMesh) {
+          tileMesh.userData.midMesh.visible = false;
+        }
+        if (tileMesh.userData.proxyMesh) {
+          tileMesh.userData.proxyMesh.visible = false;
+        }
+        culledByDistanceCount += 1;
+        continue;
+      }
+
+      tileMesh.visible = true;
+      visibleCount += 1;
+      const tileTier: "high" | "medium" | "low" =
+        dist <= 135 ? "high" : dist <= 235 ? "medium" : "low";
+      tileMesh.userData.appliedLodTier = tileTier;
+
+      this.ensurePlateauTileProxy(tileMesh);
+
+      if (tileTier === "high") {
+        lod0HighCount += 1;
+        tileMesh.castShadow = true;
+        if (
+          tileMesh.userData.detailedGeometry &&
+          tileMesh.geometry !== tileMesh.userData.detailedGeometry
+        ) {
+          tileMesh.geometry = tileMesh.userData.detailedGeometry;
+        }
+        if (
+          tileMesh.userData.detailedMaterial &&
+          tileMesh.material !== tileMesh.userData.detailedMaterial
+        ) {
+          tileMesh.material = tileMesh.userData.detailedMaterial;
+        }
+        tileMesh.userData.isMidLodActive = false;
+        tileMesh.userData.isProxyActive = false;
+        if (tileMesh.userData.midGroup) {
+          tileMesh.userData.midGroup.visible = false;
+        }
+        if (tileMesh.userData.midMesh) {
+          tileMesh.userData.midMesh.visible = false;
+        }
+        if (tileMesh.userData.proxyMesh) {
+          tileMesh.userData.proxyMesh.visible = false;
+        }
+      } else if (tileTier === "medium") {
+        lod1MediumCount += 1;
+        tileMesh.castShadow = false;
+        const hasMidGroup = Boolean(tileMesh.userData.midGroup);
+        const hasMidGeometry = Boolean(tileMesh.userData.midGeometry);
+        if (hasMidGroup) {
+          tileMesh.visible = false;
+          tileMesh.userData.midGroup.visible = true;
+          tileMesh.userData.isMidLodActive = true;
+        } else if (hasMidGeometry) {
+          if (tileMesh.userData.isSecondaryMidCarrier) {
+            tileMesh.visible = false;
+          }
+          if (tileMesh.geometry !== tileMesh.userData.midGeometry) {
+            tileMesh.geometry = tileMesh.userData.midGeometry;
+          }
+          if (
+            tileMesh.userData.midMaterial &&
+            tileMesh.material !== tileMesh.userData.midMaterial
+          ) {
+            tileMesh.material = tileMesh.userData.midMaterial;
+          }
+          tileMesh.userData.isMidLodActive = true;
+        } else {
+          if (
+            tileMesh.userData.detailedGeometry &&
+            tileMesh.geometry !== tileMesh.userData.detailedGeometry
+          ) {
+            tileMesh.geometry = tileMesh.userData.detailedGeometry;
+          }
+          if (
+            tileMesh.userData.detailedMaterial &&
+            tileMesh.material !== tileMesh.userData.detailedMaterial
+          ) {
+            tileMesh.material = tileMesh.userData.detailedMaterial;
+          }
+          tileMesh.userData.isMidLodActive = false;
+        }
+        tileMesh.userData.isProxyActive = false;
+        if (tileMesh.userData.midMesh) {
+          tileMesh.userData.midMesh.visible = false;
+        }
+        if (tileMesh.userData.proxyMesh) {
+          tileMesh.userData.proxyMesh.visible = false;
+        }
+        simplifiedSubMeshCount += hasMidGroup || hasMidGeometry ? 3 : 1;
+      } else {
+        lod2LowCount += 1;
+        tileMesh.castShadow = false;
+        if (tileMesh.userData.midGroup) {
+          tileMesh.userData.midGroup.visible = false;
+        }
+        if (tileMesh.userData.isSecondaryProxyCarrier) {
+          tileMesh.visible = false;
+        }
+        if (
+          tileMesh.userData.proxyGeometry &&
+          tileMesh.geometry !== tileMesh.userData.proxyGeometry
+        ) {
+          tileMesh.geometry = tileMesh.userData.proxyGeometry;
+        }
+        if (
+          tileMesh.userData.proxyMaterial &&
+          tileMesh.material !== tileMesh.userData.proxyMaterial
+        ) {
+          tileMesh.material = tileMesh.userData.proxyMaterial;
+        }
+        tileMesh.userData.isMidLodActive = false;
+        tileMesh.userData.isProxyActive = true;
+        if (tileMesh.userData.midMesh) {
+          tileMesh.userData.midMesh.visible = false;
+        }
+        if (tileMesh.userData.proxyMesh) {
+          tileMesh.userData.proxyMesh.visible = false;
+        }
+        simplifiedSubMeshCount += 4;
+      }
+    }
+
+    return {
+      visibleCount,
+      lod0HighCount,
+      lod1MediumCount,
+      lod2LowCount,
+      culledByDistanceCount,
+      simplifiedSubMeshCount,
+    };
   }
 
   public applyShibuyaPlateauGlbMaterial3DTexture(mat: THREE.Material | null | undefined): void {
@@ -4966,7 +5444,9 @@ export class TokyoStationMap {
         const bCollider = rapier.ColliderDesc.cuboid(b.w / 2, b.h / 2, b.d / 2)
           .setFriction(0.5)
           .setRestitution(0.1);
-        this.registerCollider(world.createCollider(bCollider, bBody), true);
+        const createdCol = world.createCollider(bCollider, bBody);
+        bGroup.userData.physicsCollider = createdCol;
+        this.registerCollider(createdCol, true);
       }
     }
   }
@@ -5673,7 +6153,9 @@ export class TokyoStationMap {
       const bCollider = rapier.ColliderDesc.cuboid(b.w / 2, (b.h + podiumSkirt) / 2, b.d / 2)
         .setFriction(0.5)
         .setRestitution(0.1);
-      this.registerCollider(world.createCollider(bCollider, bBody), true);
+      const createdCol = world.createCollider(bCollider, bBody);
+      bGroup.userData.physicsCollider = createdCol;
+      this.registerCollider(createdCol, true);
     }
   }
 
@@ -7579,8 +8061,15 @@ export class TokyoStationMap {
     if (isShibuyaZone && this.glbShibuyaStreamGroup === null) {
       loadTasks.push(this.loadGlbShibuyaStreamModel());
     }
-    if (isShibuyaZone && this.glbShibuyaPlateauGroup === null) {
-      loadTasks.push(this.loadGlbShibuyaPlateauModel());
+    for (let i = 0; i < PLATEAU_DISTRICT_SPECS.length; i += 1) {
+      const spec = PLATEAU_DISTRICT_SPECS[i];
+      const runtime = this.plateauDistrictRuntimes.get(spec.districtId);
+      const isAlreadyLoaded =
+        Boolean(runtime?.group) ||
+        (spec.districtId === "shibuya" && this.glbShibuyaPlateauGroup !== null);
+      if (spec.chunkIds.includes(chunkId) && !isAlreadyLoaded) {
+        loadTasks.push(this.loadGlbPlateauDistrict(spec.districtId));
+      }
     }
     if (isMarunouchiCore && this.glbStationGroup === null) {
       loadTasks.push(this.loadGlbStationModel());
@@ -7681,23 +8170,11 @@ export class TokyoStationMap {
       this.setShibuyaGlbOverlappingProceduralVisible(true);
     }
 
-    if (!hasRemainingShibuyaChunks && this.glbShibuyaPlateauGroup) {
-      this.disposeGlbHierarchy(this.glbShibuyaPlateauGroup);
-      this.group.remove(this.glbShibuyaPlateauGroup);
-      const list = this.chunkObjectsMap.get("shibuya-core");
-      if (list) {
-        const idx = list.indexOf(this.glbShibuyaPlateauGroup);
-        if (idx !== -1) {
-          list.splice(idx, 1);
-        }
+    for (let i = 0; i < PLATEAU_DISTRICT_SPECS.length; i += 1) {
+      const spec = PLATEAU_DISTRICT_SPECS[i];
+      if (!this.hasActivePlateauDistrictChunk(spec)) {
+        this.evictPlateauDistrict(spec);
       }
-      this.objectToChunkId.delete(this.glbShibuyaPlateauGroup);
-      this.cullingBoundsCache.delete(this.glbShibuyaPlateauGroup);
-      this.glbShibuyaPlateauGroup = null;
-      this.plateauTileMeshes = [];
-      this.disposeGlbColliderBundle(this.shibuyaPlateauGlbColliders, this.shibuyaPlateauGlbBody);
-      this.shibuyaPlateauGlbBody = null;
-      this.notifyObstacleCollidersChanged();
     }
 
     // 該当チャンクの街路樹GLBクローンを解放
@@ -7822,6 +8299,7 @@ export class TokyoStationMap {
     }
     return Boolean(
       obj === this.glbShibuyaPlateauGroup ||
+      obj.userData?.isPlateauDistrictGroup ||
       obj.userData?.isLargeStructure ||
       obj.userData?.buildingId ||
       obj === this.proceduralStationGroup ||
@@ -7958,6 +8436,21 @@ export class TokyoStationMap {
       this.group.remove(this.glbShibuyaPlateauGroup);
       this.glbShibuyaPlateauGroup = null;
     }
+    for (const runtime of this.plateauDistrictRuntimes.values()) {
+      if (runtime.group && runtime.group !== this.glbShibuyaPlateauGroup) {
+        this.disposeGlbHierarchy(runtime.group);
+        this.group.remove(runtime.group);
+      }
+      runtime.group = null;
+      runtime.tileMeshes = [];
+      if (runtime.spec.districtId !== "shibuya") {
+        this.disposeGlbColliderBundle(runtime.colliders, runtime.body);
+      } else {
+        runtime.colliders = [];
+      }
+      runtime.body = null;
+    }
+    this.plateauDistrictRuntimes.clear();
     if (this.glbTreeTemplate) {
       this.disposeGlbHierarchy(this.glbTreeTemplate);
       this.glbTreeTemplate = null;
@@ -8069,7 +8562,41 @@ export class TokyoStationMap {
     );
   }
 
+  private syncPlateauDistrictRuntimeStates(): void {
+    const hasActiveShibuya = this.hasActiveShibuyaChunk();
+    for (let i = 0; i < this.shibuyaPlateauGlbColliders.length; i += 1) {
+      const col = this.shibuyaPlateauGlbColliders[i];
+      if (col && typeof col.setEnabled === "function") {
+        col.setEnabled(hasActiveShibuya);
+      }
+    }
+    for (let i = 0; i < PLATEAU_DISTRICT_SPECS.length; i += 1) {
+      const spec = PLATEAU_DISTRICT_SPECS[i];
+      const runtime = this.plateauDistrictRuntimes.get(spec.districtId);
+      const isDistrictActive = Boolean(runtime?.group) && this.hasActivePlateauDistrictChunk(spec);
+      if (runtime && spec.districtId !== "shibuya") {
+        for (let c = 0; c < runtime.colliders.length; c += 1) {
+          const col = runtime.colliders[c];
+          if (col && typeof col.setEnabled === "function") {
+            col.setEnabled(isDistrictActive);
+          }
+        }
+      }
+      if (spec.isTokyoCore) {
+        this.setTokyoPlateauOverlappingProceduralVisible(!isDistrictActive, spec.coverageBounds);
+      }
+      if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
+        this.greaterTokyoExpansion.setPlateauCoverageSuppression(
+          spec.districtId,
+          isDistrictActive ? spec.coverageBounds : null,
+        );
+      }
+    }
+  }
+
   private syncChunkVisibilityState(): void {
+    this.syncPlateauDistrictRuntimeStates();
+
     const hasValidLastFocus = !Number.isNaN(this.lastCulledFocusPos.x);
     if (hasValidLastFocus) {
       const prevFocus = this.lastCulledFocusPos.clone();
@@ -8080,12 +8607,6 @@ export class TokyoStationMap {
     const hasActiveShibuya = this.hasActiveShibuyaChunk();
     const isShibuyaGlbActive = this.glbShibuyaStreamGroup !== null && hasActiveShibuya;
     this.setShibuyaGlbOverlappingProceduralVisible(!isShibuyaGlbActive);
-    for (let i = 0; i < this.shibuyaPlateauGlbColliders.length; i += 1) {
-      const col = this.shibuyaPlateauGlbColliders[i];
-      if (col && typeof col.setEnabled === "function") {
-        col.setEnabled(hasActiveShibuya);
-      }
-    }
 
     for (const def of WORLD_CHUNK_DEFINITIONS) {
       const isUnloaded = this.unloadedChunkIds.has(def.id);
@@ -8108,12 +8629,22 @@ export class TokyoStationMap {
             obj === this.proceduralCenterGaiArchGroup ||
             obj === this.proceduralHachikoStatueGroup) &&
           isShibuyaGlbActive;
-        if (isHiddenProceduralStation || isHiddenProceduralShibuya) {
+        if (
+          isHiddenProceduralStation ||
+          isHiddenProceduralShibuya ||
+          obj.userData?.permanentlyHiddenByGlb === true
+        ) {
           obj.visible = false;
           continue;
         }
         if (obj === this.glbShibuyaStreamGroup || obj === this.glbShibuyaPlateauGroup) {
           obj.visible = hasActiveShibuya;
+          continue;
+        }
+        if (obj.userData?.isPlateauDistrictGroup) {
+          const districtId = obj.userData.plateauDistrictId as DriveAreaId | undefined;
+          const spec = districtId ? PLATEAU_DISTRICT_SPEC_MAP.get(districtId) : undefined;
+          obj.visible = spec ? this.hasActivePlateauDistrictChunk(spec) : false;
           continue;
         }
         const isRoadInfra = Boolean(obj.userData?.isRoadInfrastructure);
@@ -8446,174 +8977,51 @@ export class TokyoStationMap {
       }
     }
 
-    // 2b. PLATEAU 渋谷区実測3D建築物群（this.plateauTileMeshes）の多段階距離 LOD カリング
-    // 各タイル（宮益坂・道玄坂・センター街・駅東口・青山通り等）ごとに自車からの最短距離を個別に算定し、
-    // 近景（<= 135m）: LOD0（高精細メッシュ・LOD2写真テクスチャ・影有効）
-    // 中景（135m < dist <= 235m）: LOD1（中距離軽量化・3Dノイズバイパス・テクスチャMipmap・影OFF）
-    // 遠景（235m < dist <= 800m）: LOD2（低ポリゴン軽量プロキシ・単一軽量マテリアル・影OFF）
-    // 最遠方（> 800m）: Culled（完全非表示）
-    // に動的自動遷移させて遠距離の描画負荷やメモリ・シャドウパス消費を徹底抑制する。
-    if (this.glbShibuyaPlateauGroup !== null && this.plateauTileMeshes.length > 0) {
-      const isShibuyaLoaded = isShibuyaChunkLoaded;
-      for (let i = 0; i < this.plateauTileMeshes.length; i++) {
-        const tileMesh = this.plateauTileMeshes[i];
-        const isChunkNotLoaded = !isShibuyaLoaded;
-        if (isChunkNotLoaded) {
-          tileMesh.visible = false;
-          tileMesh.userData.appliedLodTier = "culled";
-          tileMesh.userData.isMidLodActive = false;
-          tileMesh.userData.isProxyActive = false;
-          if (tileMesh.userData.midGroup) {
-            tileMesh.userData.midGroup.visible = false;
-          }
-          if (tileMesh.userData.midMesh) {
-            tileMesh.userData.midMesh.visible = false;
-          }
-          if (tileMesh.userData.proxyMesh) {
-            tileMesh.userData.proxyMesh.visible = false;
-          }
-          culledByDistanceCount += 1;
-          continue;
-        }
-
-        const tileBounds =
-          (tileMesh.userData.cullingBounds as THREE.Box3) ?? this.getOrComputeBounds(tileMesh);
-        const dist = tileBounds.distanceToPoint(focusPosition);
-        const tileMaxDist = Math.min(maxDrawDistance * 2.2, 800);
-        const isTileCulled = dist > tileMaxDist;
-        if (isTileCulled) {
-          tileMesh.visible = false;
-          tileMesh.userData.appliedLodTier = "culled";
-          tileMesh.userData.isMidLodActive = false;
-          tileMesh.userData.isProxyActive = false;
-          if (tileMesh.userData.midGroup) {
-            tileMesh.userData.midGroup.visible = false;
-          }
-          if (tileMesh.userData.midMesh) {
-            tileMesh.userData.midMesh.visible = false;
-          }
-          if (tileMesh.userData.proxyMesh) {
-            tileMesh.userData.proxyMesh.visible = false;
-          }
-          culledByDistanceCount += 1;
-          continue;
-        }
-
-        tileMesh.visible = true;
-        visibleCount += 1;
-        const tileTier: "high" | "medium" | "low" =
-          dist <= 135 ? "high" : dist <= 235 ? "medium" : "low";
-        tileMesh.userData.appliedLodTier = tileTier;
-
-        this.ensurePlateauTileProxy(tileMesh);
-
-        if (tileTier === "high") {
-          lod0HighCount += 1;
-          tileMesh.castShadow = true;
-          if (
-            tileMesh.userData.detailedGeometry &&
-            tileMesh.geometry !== tileMesh.userData.detailedGeometry
-          ) {
-            tileMesh.geometry = tileMesh.userData.detailedGeometry;
-          }
-          if (
-            tileMesh.userData.detailedMaterial &&
-            tileMesh.material !== tileMesh.userData.detailedMaterial
-          ) {
-            tileMesh.material = tileMesh.userData.detailedMaterial;
-          }
-          tileMesh.userData.isMidLodActive = false;
-          tileMesh.userData.isProxyActive = false;
-          if (tileMesh.userData.midGroup) {
-            tileMesh.userData.midGroup.visible = false;
-          }
-          if (tileMesh.userData.midMesh) {
-            tileMesh.userData.midMesh.visible = false;
-          }
-          if (tileMesh.userData.proxyMesh) {
-            tileMesh.userData.proxyMesh.visible = false;
-          }
-        } else if (tileTier === "medium") {
-          lod1MediumCount += 1;
-          tileMesh.castShadow = false;
-          const hasMidGroup = Boolean(tileMesh.userData.midGroup);
-          const hasMidGeometry = Boolean(tileMesh.userData.midGeometry);
-          if (hasMidGroup) {
-            // マルチマテリアル LOD1（512px 3D陰影ベイク済み Glass/Commercial/Alley/Roof）グループを可視化し LOD0 サブメッシュを完全非表示化
-            tileMesh.visible = false;
-            tileMesh.userData.midGroup.visible = true;
-            tileMesh.userData.isMidLodActive = true;
-          } else if (hasMidGeometry) {
-            const isSecondaryMidCarrier = Boolean(tileMesh.userData.isSecondaryMidCarrier);
-            if (isSecondaryMidCarrier) {
-              tileMesh.visible = false;
-            }
-            if (tileMesh.geometry !== tileMesh.userData.midGeometry) {
-              tileMesh.geometry = tileMesh.userData.midGeometry;
-            }
-            if (
-              tileMesh.userData.midMaterial &&
-              tileMesh.material !== tileMesh.userData.midMaterial
-            ) {
-              tileMesh.material = tileMesh.userData.midMaterial;
-            }
-            tileMesh.userData.isMidLodActive = true;
-          } else {
-            if (
-              tileMesh.userData.detailedGeometry &&
-              tileMesh.geometry !== tileMesh.userData.detailedGeometry
-            ) {
-              tileMesh.geometry = tileMesh.userData.detailedGeometry;
-            }
-            if (
-              tileMesh.userData.detailedMaterial &&
-              tileMesh.material !== tileMesh.userData.detailedMaterial
-            ) {
-              tileMesh.material = tileMesh.userData.detailedMaterial;
-            }
-            tileMesh.userData.isMidLodActive = false;
-          }
-          tileMesh.userData.isProxyActive = false;
-          if (tileMesh.userData.midMesh) {
-            tileMesh.userData.midMesh.visible = false;
-          }
-          if (tileMesh.userData.proxyMesh) {
-            tileMesh.userData.proxyMesh.visible = false;
-          }
-          simplifiedSubMeshCount += hasMidGroup || hasMidGeometry ? 3 : 1;
-        } else {
-          lod2LowCount += 1;
-          tileMesh.castShadow = false;
-          if (tileMesh.userData.midGroup) {
-            tileMesh.userData.midGroup.visible = false;
-          }
-          const isSecondaryProxyCarrier = Boolean(tileMesh.userData.isSecondaryProxyCarrier);
-          if (isSecondaryProxyCarrier) {
-            tileMesh.visible = false;
-          }
-          if (
-            tileMesh.userData.proxyGeometry &&
-            tileMesh.geometry !== tileMesh.userData.proxyGeometry
-          ) {
-            tileMesh.geometry = tileMesh.userData.proxyGeometry;
-          }
-          if (
-            tileMesh.userData.proxyMaterial &&
-            tileMesh.material !== tileMesh.userData.proxyMaterial
-          ) {
-            tileMesh.material = tileMesh.userData.proxyMaterial;
-          }
-          tileMesh.userData.isMidLodActive = false;
-          tileMesh.userData.isProxyActive = true;
-          if (tileMesh.userData.midMesh) {
-            tileMesh.userData.midMesh.visible = false;
-          }
-          if (tileMesh.userData.proxyMesh) {
-            tileMesh.userData.proxyMesh.visible = false;
-          }
-          simplifiedSubMeshCount += 4;
-        }
+    // 2b. 全地区 PLATEAU GLB 空間グリッドタイル別 3段階 LOD 制御（渋谷・東京駅・新宿・お台場・スカイツリー・三軒茶屋）
+    // 400m×400m 空間セル単位のメッシュに対して距離ベース 3段階 LOD を適用し、
+    // 最遠方（> 800m）: Culled（完全非表示）へ自動遷移させて描画負荷やシャドウパス消費を徹底抑制する。
+    let handledShibuyaViaRuntime = false;
+    for (let i = 0; i < PLATEAU_DISTRICT_SPECS.length; i += 1) {
+      const spec = PLATEAU_DISTRICT_SPECS[i];
+      const runtime = this.plateauDistrictRuntimes.get(spec.districtId);
+      if (!runtime || runtime.group === null || runtime.tileMeshes.length === 0) {
+        continue;
       }
+      if (spec.districtId === "shibuya") {
+        handledShibuyaViaRuntime = true;
+      }
+      const isDistrictActive = this.hasActivePlateauDistrictChunk(spec);
+      runtime.group.visible = isDistrictActive;
+      const stats = this.updatePlateauTileMeshesLod(
+        runtime.tileMeshes,
+        isDistrictActive,
+        focusPosition,
+        maxDrawDistance,
+      );
+      visibleCount += stats.visibleCount;
+      lod0HighCount += stats.lod0HighCount;
+      lod1MediumCount += stats.lod1MediumCount;
+      lod2LowCount += stats.lod2LowCount;
+      culledByDistanceCount += stats.culledByDistanceCount;
+      simplifiedSubMeshCount += stats.simplifiedSubMeshCount;
+    }
+    if (
+      !handledShibuyaViaRuntime &&
+      this.glbShibuyaPlateauGroup !== null &&
+      this.plateauTileMeshes.length > 0
+    ) {
+      const stats = this.updatePlateauTileMeshesLod(
+        this.plateauTileMeshes,
+        isShibuyaChunkLoaded,
+        focusPosition,
+        maxDrawDistance,
+      );
+      visibleCount += stats.visibleCount;
+      lod0HighCount += stats.lod0HighCount;
+      lod1MediumCount += stats.lod1MediumCount;
+      lod2LowCount += stats.lod2LowCount;
+      culledByDistanceCount += stats.culledByDistanceCount;
+      simplifiedSubMeshCount += stats.simplifiedSubMeshCount;
     }
 
     // 3. シーングラフ直下の全オブジェクトの距離カリング & 階層的サブメッシュ LOD 制御
@@ -8623,7 +9031,10 @@ export class TokyoStationMap {
       if (processedTreeSlotGroups.has(child)) {
         continue;
       }
-      if (child === this.glbShibuyaPlateauGroup && this.plateauTileMeshes.length > 0) {
+      if (
+        (child === this.glbShibuyaPlateauGroup && this.plateauTileMeshes.length > 0) ||
+        Boolean(child.userData?.isPlateauDistrictGroup)
+      ) {
         continue;
       }
       if (child.userData?.permanentlyHiddenByGlb === true) {

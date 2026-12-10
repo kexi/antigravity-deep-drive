@@ -3,6 +3,7 @@ import type { GraphicsQuality, VehicleState } from "../types";
 import {
   findNearestGsiRoad,
   findNearestPlateauBuilding,
+  getGreaterTokyoPlateauBuildingsForMap,
   getNavigationIntersections,
   getNavigationRoadCorridors,
   getPlateauBuildingsForMap,
@@ -418,6 +419,7 @@ export class NavigationDisplay {
           h: 46,
         },
         ...getShibuyaPlateauBuildingsForMap(),
+        ...getGreaterTokyoPlateauBuildingsForMap(),
         ...GREATER_TOKYO_LANDMARKS.map((lm) => ({
           buildingId: lm.id,
           x: lm.x,
