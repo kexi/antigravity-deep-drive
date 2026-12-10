@@ -25,6 +25,129 @@ import type {
 } from "./roadRuleSchema";
 
 /**
+ * 道路構造令 第19条 制動視距テーブル [設計速度 km/h, 基準制動視距 m]
+ */
+const STOPPING_SIGHT_DISTANCE_TABLE: ReadonlyArray<readonly [number, number]> = [
+  [20, 20],
+  [30, 30],
+  [40, 40],
+  [50, 55],
+  [60, 75],
+  [80, 110],
+  [100, 160],
+  [120, 210],
+];
+
+/**
+ * 道路構造令 第15条 特例最小曲線半径テーブル [設計速度 km/h, 特例最小半径 m]
+ */
+const MIN_CURVE_RADIUS_TABLE: ReadonlyArray<readonly [number, number]> = [
+  [20, 15],
+  [30, 30],
+  [40, 50],
+  [50, 80],
+  [60, 120],
+  [80, 230],
+  [100, 380],
+  [120, 570],
+];
+
+function interpolateDesignTable(
+  table: ReadonlyArray<readonly [number, number]>,
+  speedKmh: number,
+): number {
+  const safeSpeed = Number.isFinite(speedKmh) ? speedKmh : table[0][0];
+  const first = table[0];
+  if (safeSpeed <= first[0]) {
+    return first[1];
+  }
+  const last = table[table.length - 1];
+  if (safeSpeed >= last[0]) {
+    return last[1];
+  }
+  for (let i = 0; i < table.length - 1; i++) {
+    const [s0, v0] = table[i];
+    const [s1, v1] = table[i + 1];
+    const isInSegment = safeSpeed >= s0 && safeSpeed <= s1;
+    if (isInSegment) {
+      const t = (safeSpeed - s0) / Math.max(1e-6, s1 - s0);
+      return v0 + (v1 - v0) * t;
+    }
+  }
+  return last[1];
+}
+
+/**
+ * 道路構造令 第19条に基づく制動視距（m）を算出し、下り縦断勾配に応じた制動距離延長を加味する。
+ */
+export function computeStoppingSightDistanceM(
+  speedKmh: number,
+  longitudinalGradePercent = 0,
+): number {
+  const baseSightM = interpolateDesignTable(STOPPING_SIGHT_DISTANCE_TABLE, speedKmh);
+  const safeGrade = Number.isFinite(longitudinalGradePercent)
+    ? Math.abs(longitudinalGradePercent)
+    : 0;
+  // 下り勾配による摩擦係数低下分（g = grade/100）を安全側で補正する
+  const gradeFactor = 1.0 + Math.min(0.25, safeGrade * 0.015);
+  return Math.round(baseSightM * gradeFactor * 10) / 10;
+}
+
+/**
+ * 道路構造令 第15条に基づく設計速度別の特例最小曲線半径（m）を算出する。
+ */
+export function computeMinimumCurveRadiusM(designSpeedKmh: number): number {
+  return Math.round(interpolateDesignTable(MIN_CURVE_RADIUS_TABLE, designSpeedKmh) * 10) / 10;
+}
+
+/**
+ * 道路構造令 第20条に基づく道路種別・設計速度別の縦断勾配特例上限（%）を返す。
+ */
+export function computeMaxLongitudinalGradePercent(
+  designSpeedKmh: number,
+  category: RoadCategory,
+): number {
+  const isLocalStreet = category === "local_street";
+  if (isLocalStreet) {
+    return 12;
+  }
+  const safeSpeed = Number.isFinite(designSpeedKmh) ? designSpeedKmh : 50;
+  if (safeSpeed <= 50) {
+    return 9;
+  }
+  if (safeSpeed <= 60) {
+    return 8;
+  }
+  if (safeSpeed <= 80) {
+    return 7;
+  }
+  return 6;
+}
+
+/**
+ * 交差点幅員と進入速度から、道路交通法施行令・交通信号制御仕様に準拠した
+ * 推奨黄信号時間および全赤クリアランス時間（秒）を算出する。
+ */
+export function computeRecommendedSignalClearance(
+  intersectionSpanM: number,
+  approachSpeedKmh: number,
+): { yellowSec: number; allRedSec: number } {
+  const safeSpeed = Math.max(
+    20,
+    Math.min(100, Number.isFinite(approachSpeedKmh) ? approachSpeedKmh : 50),
+  );
+  const rawYellow = safeSpeed <= 40 ? 3.0 : safeSpeed <= 50 ? 3.5 : safeSpeed <= 60 ? 4.0 : 4.5;
+  const yellowSec = Math.max(2.5, Math.min(5.0, Math.round(rawYellow * 10) / 10));
+
+  const safeSpan = Math.max(8.0, Number.isFinite(intersectionSpanM) ? intersectionSpanM : 20.0);
+  const clearanceSpeedMps = Math.max(6.0, (safeSpeed / 3.6) * 0.72);
+  const rawAllRed = safeSpan / clearanceSpeedMps;
+  const allRedSec = Math.max(1.5, Math.min(4.0, Math.round(rawAllRed * 10) / 10));
+
+  return { yellowSec, allRedSec };
+}
+
+/**
  * 日本の左側通行における標準的な進行方向別通行区分矢印（内側から外側へ index 0..n-1）を解決する。
  */
 export function resolveDefaultLaneArrow(laneIndex: number, totalLanes: number): LaneArrowType {
@@ -337,13 +460,32 @@ export function computeRoadRulePlan(input: ParsedRoadRuleInput): RoadRulePlan {
   const laneWidthM = input.autoNormalize
     ? resolveCompliantLaneWidth(rawLaneWidthM * maxLanes, maxLanes)
     : rawLaneWidthM;
+  const effectiveShoulderWidthM = input.autoNormalize
+    ? Math.max(0.5, input.shoulderWidthM)
+    : input.shoulderWidthM;
+  const effectiveSidewalkWidthM =
+    input.autoNormalize && input.sidewalkWidthM > 0 && input.sidewalkWidthM < 1.5
+      ? 1.5
+      : input.sidewalkWidthM;
+  const effectiveHasStopText =
+    input.autoNormalize && input.hasTrafficLights ? false : input.hasStopText;
+  const effectiveDesignSpeed = input.designSpeedKmh ?? input.speedLimitKmh;
+  const stoppingSightDistanceM = computeStoppingSightDistanceM(
+    effectiveDesignSpeed,
+    input.longitudinalGradePercent ?? 0,
+  );
+  const recommendedMinCurveRadiusM = computeMinimumCurveRadiusM(effectiveDesignSpeed);
+  const maxAllowedGradePercent = computeMaxLongitudinalGradePercent(
+    effectiveDesignSpeed,
+    input.category,
+  );
 
   const halfMedian = input.medianWidthM * 0.5;
   const maxDirWidth = maxLanes * laneWidthM;
   const carriagewayWidthM =
     (inboundLaneCount + oncomingLaneCount) * laneWidthM + input.medianWidthM;
   const halfCarriagewayWidthM = maxDirWidth + halfMedian;
-  const halfDriveableWidthM = halfCarriagewayWidthM + input.shoulderWidthM;
+  const halfDriveableWidthM = halfCarriagewayWidthM + effectiveShoulderWidthM;
 
   const centerLine = computeCenterLineSpec({
     category: input.category,
@@ -626,7 +768,7 @@ export function computeRoadRulePlan(input: ParsedRoadRuleInput): RoadRulePlan {
       const cwPos = activeCrosswalkPositions[cwIdx];
       const isPrimaryCw = cwIdx === 0;
 
-      if (input.hasStopText && isPrimaryCw) {
+      if (effectiveHasStopText && isPrimaryCw) {
         const stopTextPos = isInbound ? cwPos - 7.8 : cwPos + 7.8;
         if (registerSpan(lane.centerX, stopTextPos, 1.8)) {
           stopTexts.push({
@@ -739,9 +881,9 @@ export function computeRoadRulePlan(input: ParsedRoadRuleInput): RoadRulePlan {
     oncomingLaneCount,
     rawLaneWidthM,
     laneWidthM,
-    shoulderWidthM: input.shoulderWidthM,
+    shoulderWidthM: effectiveShoulderWidthM,
     medianWidthM: input.medianWidthM,
-    sidewalkWidthM: input.sidewalkWidthM,
+    sidewalkWidthM: effectiveSidewalkWidthM,
     carriagewayWidthM,
     halfCarriagewayWidthM,
     halfDriveableWidthM,
@@ -767,6 +909,10 @@ export function computeRoadRulePlan(input: ParsedRoadRuleInput): RoadRulePlan {
     crosswalkDiamonds,
     speedMarkings,
     stopTexts,
+    stoppingSightDistanceM,
+    recommendedMinCurveRadiusM,
+    maxAllowedGradePercent,
+    hasStopText: effectiveHasStopText,
   };
 }
 
@@ -815,6 +961,10 @@ export function computeIntersectionRulePlan(
 
   const hasCenterDiamond =
     input.hasCenterDiamond ?? (input.lanesX >= 2 && input.lanesZ >= 2 && !input.isScramble);
+  const clearance = computeRecommendedSignalClearance(
+    Math.max(input.widthXM, input.depthZM),
+    input.approachSpeedKmh,
+  );
 
   return {
     intersectionId: input.intersectionId,
@@ -840,5 +990,10 @@ export function computeIntersectionRulePlan(
       east: buildArm("east", input.crosswalkE, input.lanesX, input.depthZM, halfW),
       west: buildArm("west", input.crosswalkW, input.lanesX, input.depthZM, halfW),
     },
+    hasTactilePaving: input.hasTactilePaving,
+    recommendedYellowSec: clearance.yellowSec,
+    recommendedAllRedClearanceSec: clearance.allRedSec,
+    signalYellowSec: input.signalYellowSec,
+    signalAllRedSec: input.signalAllRedSec,
   };
 }

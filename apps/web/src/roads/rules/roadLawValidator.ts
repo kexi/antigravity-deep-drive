@@ -508,6 +508,209 @@ export const ROAD_LAW_RULES: ReadonlyArray<RoadLawRule<RoadValidationContext>> =
       return violations;
     },
   },
+  {
+    id: "RSO_ART15_MIN_CURVE_RADIUS",
+    statute: "road_structure_ordinance",
+    article: "道路構造令 第15条",
+    severity: "error",
+    description: "平面曲線半径が設計速度に基づく特例最小曲線半径を満たすこと",
+    evaluate: ({ input, plan }) => {
+      const hasCurveRadius = input.curveRadiusM !== undefined;
+      if (!hasCurveRadius) {
+        return [];
+      }
+      const radiusM = input.curveRadiusM!;
+      const isTooSharp = radiusM < plan.recommendedMinCurveRadiusM - EPS;
+      if (!isTooSharp) {
+        return [];
+      }
+      return [
+        {
+          ruleId: "RSO_ART15_MIN_CURVE_RADIUS",
+          statute: "road_structure_ordinance",
+          article: "道路構造令 第15条",
+          severity: "error",
+          targetId: plan.roadId,
+          message: `曲線半径 ${radiusM.toFixed(1)}m が設計速度基準の特例最小半径 ${plan.recommendedMinCurveRadiusM.toFixed(1)}m を下回っています`,
+          actualValue: radiusM,
+          expectedValue: `>= ${plan.recommendedMinCurveRadiusM}m`,
+          suggestion: "線形半径を拡大するか制限速度・設計速度を引き下げてください",
+        },
+      ];
+    },
+  },
+  {
+    id: "RSO_ART20_MAX_LONGITUDINAL_GRADE",
+    statute: "road_structure_ordinance",
+    article: "道路構造令 第20条",
+    severity: "warning",
+    description: "縦断勾配が道路種別・設計速度別の特例上限を超過していないこと",
+    evaluate: ({ input, plan }) => {
+      const hasGrade = input.longitudinalGradePercent !== undefined;
+      if (!hasGrade) {
+        return [];
+      }
+      const gradePct = input.longitudinalGradePercent!;
+      const isTooSteep = gradePct > plan.maxAllowedGradePercent + EPS;
+      if (!isTooSteep) {
+        return [];
+      }
+      return [
+        {
+          ruleId: "RSO_ART20_MAX_LONGITUDINAL_GRADE",
+          statute: "road_structure_ordinance",
+          article: "道路構造令 第20条",
+          severity: "warning",
+          targetId: plan.roadId,
+          message: `縦断勾配 ${gradePct.toFixed(1)}% が特例上限 ${plan.maxAllowedGradePercent}% を超過しています`,
+          actualValue: gradePct,
+          expectedValue: `<= ${plan.maxAllowedGradePercent}%`,
+        },
+      ];
+    },
+  },
+  {
+    id: "MO_323_SPEED_SIGN_MARKING_SYNC",
+    statute: "marking_order",
+    article: "標識令 323 / 規制標示 105",
+    severity: "error",
+    description: "最高速度標識 (323) と道路制限速度・路面最高速度標示が一致していること",
+    evaluate: ({ input, plan }) => {
+      const hasPostedSign = input.postedSpeedSignKmh !== undefined;
+      if (!hasPostedSign) {
+        return [];
+      }
+      const signSpeed = input.postedSpeedSignKmh!;
+      const isMismatch = signSpeed !== plan.speedLimitKmh;
+      if (!isMismatch) {
+        return [];
+      }
+      return [
+        {
+          ruleId: "MO_323_SPEED_SIGN_MARKING_SYNC",
+          statute: "marking_order",
+          article: "標識令 323 / 規制標示 105",
+          severity: "error",
+          targetId: plan.roadId,
+          message: `最高速度標識 (${signSpeed} km/h) と道路制限速度・路面標示 (${plan.speedLimitKmh} km/h) が不一致です`,
+          actualValue: signSpeed,
+          expectedValue: plan.speedLimitKmh,
+          suggestion: "標識値と speedLimitKmh / 路面最高速度標示を同期させてください",
+        },
+      ];
+    },
+  },
+  {
+    id: "RTA_ART43_STOP_SIGN_SIGNAL_CONFLICT",
+    statute: "road_traffic_act",
+    article: "道路交通法 第43条",
+    severity: "error",
+    description: "一時停止標識 (330)・止まれ標示が常時信号機と競合せず、停止線が確保されていること",
+    evaluate: ({ input, plan }) => {
+      const hasStopControl = Boolean(input.hasStopSign) || plan.hasStopText;
+      if (!hasStopControl) {
+        return [];
+      }
+      const violations: RoadRuleViolation[] = [];
+      const hasSignalConflict =
+        plan.hasTrafficLights && (!input.autoNormalize || Boolean(input.hasStopSign));
+      if (hasSignalConflict) {
+        violations.push({
+          ruleId: "RTA_ART43_STOP_SIGN_SIGNAL_CONFLICT",
+          statute: "road_traffic_act",
+          article: "道路交通法 第43条",
+          severity: "error",
+          targetId: plan.roadId,
+          message:
+            "常時作動する交通信号機のある道路に一時停止標識・止まれ標示が競合配置されています",
+          expectedValue: "hasTrafficLights: false または一時停止解除",
+        });
+      }
+      const lacksStopLine = Boolean(input.hasStopSign) && !input.hasStopLines;
+      if (lacksStopLine) {
+        violations.push({
+          ruleId: "RTA_ART43_STOP_SIGN_SIGNAL_CONFLICT",
+          statute: "road_traffic_act",
+          article: "道路交通法 第43条",
+          severity: "error",
+          targetId: plan.roadId,
+          message: "一時停止標識 (330) が指定されていますが停止線 (203) が無効化されています",
+          expectedValue: "hasStopLines: true",
+        });
+      }
+      return violations;
+    },
+  },
+  {
+    id: "MO_MARKING_NON_OVERLAP",
+    statute: "marking_order",
+    article: "標識令（路面標示離隔）",
+    severity: "error",
+    description:
+      "同一車線上の路面標示（止まれ・矢印・ダイヤ・最高速度）が 4.0m 未満で重複しないこと",
+    evaluate: ({ plan }) => {
+      interface LaneMarkingSample {
+        kind: string;
+        direction: "inbound" | "oncoming";
+        centerX: number;
+        positionM: number;
+      }
+      const samples: LaneMarkingSample[] = [
+        ...plan.stopTexts.map((m) => ({
+          kind: "stopText",
+          direction: m.direction,
+          centerX: m.centerX,
+          positionM: m.positionM,
+        })),
+        ...plan.laneArrows.map((m) => ({
+          kind: "laneArrow",
+          direction: m.direction,
+          centerX: m.centerX,
+          positionM: m.positionM,
+        })),
+        ...plan.crosswalkDiamonds.map((m) => ({
+          kind: "diamond",
+          direction: m.direction,
+          centerX: m.centerX,
+          positionM: m.positionM,
+        })),
+        ...plan.speedMarkings.map((m) => ({
+          kind: "speedMarking",
+          direction: m.direction,
+          centerX: m.centerX,
+          positionM: m.positionM,
+        })),
+      ];
+
+      for (let i = 0; i < samples.length; i++) {
+        const a = samples[i];
+        for (let j = i + 1; j < samples.length; j++) {
+          const b = samples[j];
+          const isSameLane = a.direction === b.direction && Math.abs(a.centerX - b.centerX) <= 0.1;
+          if (!isSameLane) {
+            continue;
+          }
+          const distM = Math.abs(a.positionM - b.positionM);
+          const isOverlapping = distM < 4.0 - EPS;
+          if (isOverlapping) {
+            return [
+              {
+                ruleId: "MO_MARKING_NON_OVERLAP",
+                statute: "marking_order",
+                article: "標識令（路面標示離隔）",
+                severity: "error",
+                targetId: plan.roadId,
+                message: `同一車線上で ${a.kind} (${a.positionM.toFixed(1)}m) と ${b.kind} (${b.positionM.toFixed(1)}m) が ${distM.toFixed(2)}m で重複しています`,
+                actualValue: distM,
+                expectedValue: ">= 4.0m",
+              },
+            ];
+          }
+        }
+      }
+      return [];
+    },
+  },
 ];
 
 /**
@@ -665,9 +868,76 @@ export const INTERSECTION_LAW_RULES: ReadonlyArray<RoadLawRule<IntersectionRuleP
       ];
     },
   },
+  {
+    id: "SCS_SIGNAL_CLEARANCE_TIMING",
+    statute: "signal_control_spec",
+    article: "道交法施行令 第2条・信号制御仕様",
+    severity: "error",
+    description:
+      "信号機の黄信号（>= 2.0秒）および全赤クリアランス時間（>= 1.0秒）が安全基準を満たすこと",
+    evaluate: (plan) => {
+      if (!plan.hasTrafficLights) {
+        return [];
+      }
+      const violations: RoadRuleViolation[] = [];
+      const isYellowTooShort =
+        plan.signalYellowSec !== undefined && plan.signalYellowSec < 2.0 - EPS;
+      if (isYellowTooShort) {
+        violations.push({
+          ruleId: "SCS_SIGNAL_CLEARANCE_TIMING",
+          statute: "signal_control_spec",
+          article: "道交法施行令 第2条・信号制御仕様",
+          severity: "error",
+          targetId: plan.intersectionId,
+          message: `交差点 ${plan.name} の黄信号時間 ${plan.signalYellowSec!.toFixed(1)}s が安全最小値 2.0s 未満です`,
+          actualValue: plan.signalYellowSec,
+          expectedValue: `>= 2.0s (推奨 ${plan.recommendedYellowSec}s)`,
+        });
+      }
+      const isAllRedTooShort =
+        plan.signalAllRedSec !== undefined && plan.signalAllRedSec < 1.0 - EPS;
+      if (isAllRedTooShort) {
+        violations.push({
+          ruleId: "SCS_SIGNAL_CLEARANCE_TIMING",
+          statute: "signal_control_spec",
+          article: "道交法施行令 第2条・信号制御仕様",
+          severity: "error",
+          targetId: plan.intersectionId,
+          message: `交差点 ${plan.name} の全赤クリアランス時間 ${plan.signalAllRedSec!.toFixed(1)}s が安全最小値 1.0s 未満です`,
+          actualValue: plan.signalAllRedSec,
+          expectedValue: `>= 1.0s (推奨 ${plan.recommendedAllRedClearanceSec}s)`,
+        });
+      }
+      return violations;
+    },
+  },
+  {
+    id: "BFS_CROSSWALK_TACTILE_SYNC",
+    statute: "barrier_free_standard",
+    article: "移動等円滑化基準・JIS T 9251",
+    severity: "warning",
+    description: "横断歩道を設ける交差点では視覚障害者誘導用点字警告ブロックを併設すること",
+    evaluate: (plan) => {
+      const lacksTactile = plan.hasCrosswalks && !plan.hasTactilePaving;
+      if (!lacksTactile) {
+        return [];
+      }
+      return [
+        {
+          ruleId: "BFS_CROSSWALK_TACTILE_SYNC",
+          statute: "barrier_free_standard",
+          article: "移動等円滑化基準・JIS T 9251",
+          severity: "warning",
+          targetId: plan.intersectionId,
+          message: `交差点 ${plan.name} に横断歩道がありますが点字警告ブロックが未設定です`,
+          expectedValue: "hasTactilePaving: true",
+        },
+      ];
+    },
+  },
 ];
 
-function summarizeViolations(
+export function summarizeViolations(
   checkedRulesCount: number,
   violations: RoadRuleViolation[],
 ): RoadRuleCheckReport {

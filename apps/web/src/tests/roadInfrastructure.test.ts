@@ -141,6 +141,10 @@ describe("Japanese Road 8-System Infrastructure（道路照明・防護安全・
       audit.furniture.violations,
       `furniture: ${JSON.stringify(audit.furniture.violations)}`,
     ).toEqual([]);
+    expect(
+      audit.ruleConsistency.violations,
+      `ruleConsistency: ${JSON.stringify(audit.ruleConsistency.violations)}`,
+    ).toEqual([]);
     expect(audit.passed).toBe(true);
 
     // 全実在アイテム種別が都市全体へ配置されていること

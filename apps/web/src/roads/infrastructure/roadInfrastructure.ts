@@ -36,6 +36,7 @@ import {
   type StreetFurnitureSummary,
   type StreetFurnitureSystem,
 } from "../furniture";
+import { japaneseRoadRuleEngine, type RoadRuleCheckReport } from "../rules";
 
 export interface RoadSignAuditViolation {
   rule: "assembly_invalid" | "invalid_coords";
@@ -120,6 +121,7 @@ export interface JapaneseRoadInfrastructureAuditReport {
   barriers: BarrierAuditReport;
   utilities: RoadUtilityAuditReport;
   furniture: StreetFurnitureAuditReport;
+  ruleConsistency: RoadRuleCheckReport;
 }
 
 /**
@@ -182,6 +184,18 @@ export class JapaneseRoadInfrastructure {
     };
   }
 
+  /**
+   * 標識・信号・歩道・車線グラフの 4 系統を横断して道路交通法・道路構造令・標識令・バリアフリー基準の整合性を評価する。
+   */
+  public evaluateRuleConsistency(): RoadRuleCheckReport {
+    return japaneseRoadRuleEngine.evaluateCrossDomain({
+      laneGraph: this.lanes(),
+      signs: this.signs(),
+      signals: this.signals,
+      sidewalks: this.sidewalks,
+    });
+  }
+
   public auditAll(
     scene: THREE.Object3D,
     options: {
@@ -222,6 +236,7 @@ export class JapaneseRoadInfrastructure {
       maxUniqueMaterials: 14,
       minItems: 12,
     });
+    const ruleConsistency = this.evaluateRuleConsistency();
 
     const passed =
       lanes.passed &&
@@ -231,7 +246,8 @@ export class JapaneseRoadInfrastructure {
       lighting.passed &&
       barriers.passed &&
       utilities.passed &&
-      furniture.passed;
+      furniture.passed &&
+      ruleConsistency.passed;
 
     return {
       passed,
@@ -243,6 +259,7 @@ export class JapaneseRoadInfrastructure {
       barriers,
       utilities,
       furniture,
+      ruleConsistency,
     };
   }
 }

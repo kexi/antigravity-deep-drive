@@ -1,4 +1,9 @@
 import { logger } from "../../core/logger";
+import {
+  CROSS_DOMAIN_LAW_RULES,
+  validateCrossDomainConsistency,
+  type CrossDomainValidationContext,
+} from "./roadCrossDomainValidator";
 import { computeIntersectionRulePlan, computeRoadRulePlan } from "./roadDimensionCalculator";
 import {
   INTERSECTION_LAW_RULES,
@@ -23,6 +28,7 @@ import {
 export interface RoadRuleEngineOptions {
   roadRules?: ReadonlyArray<RoadLawRule<RoadValidationContext>>;
   intersectionRules?: ReadonlyArray<RoadLawRule<IntersectionRulePlan>>;
+  crossDomainRules?: ReadonlyArray<RoadLawRule<CrossDomainValidationContext>>;
   /** true のとき法令違反（error）検出時に構造化警告ログを出力する */
   logViolations?: boolean;
 }
@@ -39,11 +45,13 @@ export interface RoadRuleEngineOptions {
 export class JapaneseRoadRuleEngine {
   private readonly roadRules: ReadonlyArray<RoadLawRule<RoadValidationContext>>;
   private readonly intersectionRules: ReadonlyArray<RoadLawRule<IntersectionRulePlan>>;
+  private readonly crossDomainRules: ReadonlyArray<RoadLawRule<CrossDomainValidationContext>>;
   private readonly logViolations: boolean;
 
   constructor(options: RoadRuleEngineOptions = {}) {
     this.roadRules = options.roadRules ?? ROAD_LAW_RULES;
     this.intersectionRules = options.intersectionRules ?? INTERSECTION_LAW_RULES;
+    this.crossDomainRules = options.crossDomainRules ?? CROSS_DOMAIN_LAW_RULES;
     this.logViolations = options.logViolations ?? false;
   }
 
@@ -115,6 +123,21 @@ export class JapaneseRoadRuleEngine {
         intersections: intersectionResults,
         report,
       };
+    });
+  }
+
+  public evaluateCrossDomain(ctx: CrossDomainValidationContext): RoadRuleCheckReport {
+    return logger.withTrace("road-rule-engine", "cross_domain.evaluate", () => {
+      const report = validateCrossDomainConsistency(ctx, this.crossDomainRules);
+      const shouldLog = this.logViolations && !report.passed;
+      if (shouldLog) {
+        logger.warn("road-rule-engine", "cross_domain.rule_violation", "4系統横断法令違反を検出", {
+          errorCount: report.errorCount,
+          warningCount: report.warningCount,
+          ruleIds: report.violations.map((v) => v.ruleId),
+        });
+      }
+      return report;
     });
   }
 }

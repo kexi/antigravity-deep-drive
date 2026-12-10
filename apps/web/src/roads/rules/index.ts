@@ -3,15 +3,25 @@ export {
   computeCrosswalkStripeOffsets,
   computeIntersectionRulePlan,
   computeLaneDividerSpec,
+  computeMaxLongitudinalGradePercent,
+  computeMinimumCurveRadiusM,
+  computeRecommendedSignalClearance,
   computeRoadRulePlan,
   computeShoulderLineSpec,
+  computeStoppingSightDistanceM,
   resolveCrosswalkDepthForGeometry,
   resolveDefaultLaneArrow,
 } from "./roadDimensionCalculator";
 export {
+  CROSS_DOMAIN_LAW_RULES,
+  validateCrossDomainConsistency,
+  type CrossDomainValidationContext,
+} from "./roadCrossDomainValidator";
+export {
   INTERSECTION_LAW_RULES,
   mergeRuleCheckReports,
   ROAD_LAW_RULES,
+  summarizeViolations,
   validateIntersectionPlan,
   validateRoadPlan,
   type RoadLawRule,

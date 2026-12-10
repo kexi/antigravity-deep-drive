@@ -24,6 +24,8 @@ export const RoadLawStatuteSchema = z.enum([
   "road_traffic_act", // 道路交通法
   "road_structure_ordinance", // 道路構造令
   "marking_order", // 道路標識、区画線及び道路標示に関する命令（標識令）
+  "barrier_free_standard", // 移動等円滑化基準 / JIS T 9251（視覚障害者誘導用ブロック）
+  "signal_control_spec", // 道路交通法施行令第2条・交通信号制御機仕様書
 ]);
 export type RoadLawStatute = z.infer<typeof RoadLawStatuteSchema>;
 
@@ -105,6 +107,16 @@ export const RoadRuleInputSchema = z.object({
   crosswalkExclusionHalfSpanM: z.number().min(3.5).default(5.2),
   /** 自動正規化（幅員クランプ・複数車線への黄中央線自動補正等）を適用するか */
   autoNormalize: z.boolean().default(false),
+  /** 設計速度（km/h: 未指定時は speedLimitKmh を基準とする） */
+  designSpeedKmh: z.number().int().min(20).max(120).optional(),
+  /** 平面曲線半径（m: 指定時に道路構造令 第15条の最小曲線半径を検証） */
+  curveRadiusM: z.number().positive().optional(),
+  /** 縦断勾配（%: 指定時に道路構造令 第20条の上限勾配と制動視距補正を検証） */
+  longitudinalGradePercent: z.number().min(0).max(25).optional(),
+  /** 道路に併設される最高速度標識 (323) の指定値（km/h: 路面標示・制限速度との同期検証用） */
+  postedSpeedSignKmh: z.number().int().min(10).max(120).optional(),
+  /** 一時停止標識 (330) が設置されているか（常時信号機との競合・停止線有無の検証用） */
+  hasStopSign: z.boolean().optional(),
 });
 export type RoadRuleInput = z.input<typeof RoadRuleInputSchema>;
 export type ParsedRoadRuleInput = z.infer<typeof RoadRuleInputSchema>;
@@ -130,6 +142,14 @@ export const IntersectionRuleInputSchema = z.object({
   isScramble: z.boolean().default(false),
   hasTrafficLights: z.boolean().default(true),
   cornerFilletRadiusM: z.number().min(0).default(4.0),
+  /** 交差点への標準進入速度（km/h: 黄信号・全赤クリアランス推奨値計算用） */
+  approachSpeedKmh: z.number().int().min(20).max(100).default(50),
+  /** 横断歩道接続部に JIS T 9251 点字警告ブロックを備えるか */
+  hasTactilePaving: z.boolean().default(true),
+  /** 信号制御の黄信号時間（秒: 指定時に道交法施行令第2条のクリアランス最小時間を検証） */
+  signalYellowSec: z.number().positive().optional(),
+  /** 信号制御の全赤クリアランス時間（秒: 指定時に排他全赤時間を検証） */
+  signalAllRedSec: z.number().min(0).optional(),
 });
 export type IntersectionRuleInput = z.input<typeof IntersectionRuleInputSchema>;
 export type ParsedIntersectionRuleInput = z.infer<typeof IntersectionRuleInputSchema>;
@@ -295,6 +315,14 @@ export interface RoadRulePlan {
   speedMarkings: ComputedSpeedMarkingPlacement[];
   /** 自動計算された路面「止まれ」標示一覧 */
   stopTexts: ComputedStopTextPlacement[];
+  /** 道路構造令 第19条 準拠の制動視距（m） */
+  stoppingSightDistanceM: number;
+  /** 道路構造令 第15条 準拠の推奨最小曲線半径（m） */
+  recommendedMinCurveRadiusM: number;
+  /** 道路構造令 第20条 準拠の許容最大縦断勾配（%） */
+  maxAllowedGradePercent: number;
+  /** 実効の路面「止まれ」標示有無（autoNormalize 反映後） */
+  hasStopText: boolean;
 }
 
 export interface ComputedIntersectionCrosswalkArm {
@@ -339,6 +367,16 @@ export interface IntersectionRulePlan {
     east: ComputedIntersectionCrosswalkArm;
     west: ComputedIntersectionCrosswalkArm;
   };
+  /** 横断歩道接続部の点字警告ブロック有無 */
+  hasTactilePaving: boolean;
+  /** 進入速度から算出した推奨黄信号時間（秒） */
+  recommendedYellowSec: number;
+  /** 交差点幅員と進入速度から算出した推奨全赤クリアランス時間（秒） */
+  recommendedAllRedClearanceSec: number;
+  /** 入力指定された黄信号時間（秒） */
+  signalYellowSec?: number;
+  /** 入力指定された全赤クリアランス時間（秒） */
+  signalAllRedSec?: number;
 }
 
 /**
