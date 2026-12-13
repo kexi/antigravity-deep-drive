@@ -64,7 +64,11 @@ trust_signals:
 1. **PLATEAU 3D Tiles 1.0 ストリーミング（[`apps/web/src/openData/plateau3dTilesStreamer.ts`](../apps/web/src/openData/plateau3dTilesStreamer.ts)）**:
    - `.b3dm` ヘッダ／FeatureTable／BatchTable 解析と `CESIUM_RTC` 拡張の安全除去により、Three.js 標準 `GLTFLoader` + `DRACOLoader` でネイティブ高速デコード。
    - `computeB3dmLocalTransformMatrix` で ECEF → ENU → 単一右手法線 GIS 座標系 (`+X=東, +Y=上, -Z=北`) へ 1m 未満精度で変換。
-   - 既定 `hybrid` モード（全エリアの `brid` 橋梁 LOD2＋既存6地区 GLB 外側の `bldg` LOD2 実写）と `full_lod2` / `off`（URL クエリ `?plateau3dtiles=full|hybrid|off` 対応）、品質別 LRU キャッシュ、オフライン無害フォールバックを完備。
+   - **建物宙浮き防止アーキテクチャ（2026-12-11 修正）**:
+     - 初版では `.b3dm` の東京湾平均海面基準標高 `T.P.`（渋谷外周・青山・六本木・新宿・第一京浜外周 `X:439, Z:-1508` 付近で `+20m〜+45m`）をそのままローカル `Y` 座標へ出力していたため、実ブラウザで配信された PLATEAU 建物・橋梁タイルが走行地面（`y = 0`）の上空 15m〜40m に宙浮きする不具合があった。
+     - `groundB3dmSceneToWorldTerrain()` を新設し、タイル内の全プリミティブ（無テクスチャ下層 `Primitive 0` ＋実写テクスチャ上層 `Primitive 1`）をワールド空間へベイクした上で、**タイル横断の `_batchid`（未付与時は 1cm 量子化頂点ウェルディング＋Union-Find 連結成分）単位で建物 1 棟の統合 AABB・底面 `minY` を実測し、全プリミティブへ単一の `deltaY = sampleGroundY(cx, cz) - 0.65m - minY` を適用して厳密接地**させる 3 パス方式へ刷新した。これにより傾斜地タイルやマルチプリミティブ高層ビルでも全棟の宙浮き・上下ズレを構造的にゼロにしている。
+     - さらに建物単位の統合除外判定（既存 6 地区 GLB 重複・丸の内回転座標系 `MARUNOUCHI_ROTATED_FRAME_EXCLUSION`・中心＋四隅での `isBlockedByRoad` 車道侵入回避）、無テクスチャ壁へのコンクリート調色味付与、および `hybrid` モードでの孤立橋梁スラブ (`brid_lod2`) 無効化・`full_lod2` での橋脚なし空中スラブ除外を導入した。
+   - 既定 `hybrid` モード（既存 6 地区 GLB 外側の `bldg` LOD2 実写）と `full_lod2` / `off`（URL クエリ `?plateau3dtiles=full|hybrid|off` 対応）、品質別 LRU キャッシュ、オフライン無害フォールバックを完備。
 2. **GSI 空中写真グラウンド（[`apps/web/src/city/gsiAerialGroundSystem.ts`](../apps/web/src/city/gsiAerialGroundSystem.ts)）**:
    - オフライン保証の広域・丸の内モザイク適用＋渋谷 DEM5A 地形メッシュへの正規化 UV 投影＋オンライン時カメラ周辺 3×3 枚の zoom=16 `seamlessphoto` タイル動的ストリーミング。
 3. **日本の街並みディテール（[`apps/web/src/city/urbanStreetscapeSystem.ts`](../apps/web/src/city/urbanStreetscapeSystem.ts)）**:
@@ -87,6 +91,6 @@ trust_signals:
 
 ## 5. 検証結果（Trust Signals）
 
-- **単体テスト**: [`apps/web/src/tests/urbanOpenDataRealism.test.ts`](../apps/web/src/tests/urbanOpenDataRealism.test.ts) にて全軌道支持監査 (`unsupportedFloatingTracks === 0`, `maxWheelToRailGapM < 1e-5`, 渋谷 JR ガード・銀座線駅舎床面標高同期、世田谷線地上分類、門型ラーメン橋脚生成) を含む全 **39 テストファイル / 290 テスト** PASS。
+- **単体テスト**: [`apps/web/src/tests/urbanOpenDataRealism.test.ts`](../apps/web/src/tests/urbanOpenDataRealism.test.ts) にて全軌道支持監査 (`unsupportedFloatingTracks === 0`, `maxWheelToRailGapM < 1e-5`, 渋谷 JR ガード・銀座線駅舎床面標高同期、世田谷線地上分類、門型ラーメン橋脚生成) および PLATEAU 3D Tiles 1 棟単位接地監査 (`floatingBuildings === 0`, `_batchid`・Union-Find 頂点ウェルディング・車道/除外領域/空中橋梁スラブ除外) を含む全 **39 テストファイル / 291 テスト** PASS。
 - **品質ゲート**: `just format-code` / `just verify-all`（`actionlint`, `pinact`, `okf-lint`, `tsc`, `oxlint`, `oxfmt`, `ruff`, `vitest`, `vite build`）および `just build-pages` 全通過。
-- **実機 WebGL2 ブラウザ検証**: ローカルプレビューにて渋谷（昼・夕暮れ）・お台場（昼）・東京駅丸の内（昼）・三軒茶屋（昼・夜間）の 4 エリアで描画確認。WebGL シェーダーエラー・コンソールエラー 0 件、渋谷銀座線の M 字アーチ駅舎〜高架桁密着走行、お台場ゆりかもめ高架橋＋24m間隔接地橋脚、三軒茶屋・東京駅での宙浮き電車ゼロを確認。
+- **実機 WebGL2 ブラウザ検証**: ローカルプレビューにて渋谷（昼・夕暮れ）・お台場（昼）・東京駅丸の内（昼）・三軒茶屋（昼・夜間）および第一京浜外周（`X:439.1..650.0, Z:-1508.2..-1900.0`）で描画確認。WebGL シェーダーエラー・コンソールエラー 0 件、渋谷銀座線の M 字アーチ駅舎〜高架桁密着走行、お台場ゆりかもめ高架橋＋24m間隔接地橋脚、第一京浜外周での実測 PLATEAU 2025 ライブ配信 889〜1,949 棟・渋谷外周 648 棟のすべてで `floatingBuildingCount: 0` / `maxFloatAboveGroundM: 0` を確認。

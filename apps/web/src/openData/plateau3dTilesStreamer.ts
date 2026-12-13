@@ -3,7 +3,12 @@ import { createGltfLoader } from "../assets/gltfLoaderFactory";
 import { logger } from "../core/logger";
 import type { GraphicsQuality } from "../types";
 import { localToWgs84, wgs84ToLocal } from "./geoCoords";
-import { getUrbanOpenData, type PlateauWardTilesetEntry } from "./urbanOpenData";
+import { sampleShibuyaTerrainY } from "./gsiPlateauLoader";
+import {
+  getUrbanOpenData,
+  sampleGreaterTokyoDem1aElevation,
+  type PlateauWardTilesetEntry,
+} from "./urbanOpenData";
 
 /** WGS84 楕円体定数 */
 const WGS84_A = 6378137.0;
@@ -14,6 +19,24 @@ const WGS84_EP2 = (WGS84_A * WGS84_A) / (WGS84_B * WGS84_B) - 1.0;
 
 /** 東京湾平均海面 (TP) に対する WGS84 楕円体ジオイド高 (GSIGEO2011 東京付近 ≈ +36.7m) */
 const TOKYO_GEOID_HEIGHT_M = 36.7;
+
+/** 建物基礎を地表の下へ根入れして傾斜地での微小浮きを防ぐ深さ (m) */
+const BUILDING_FOUNDATION_EMBED_M = 0.65;
+const BRIDGE_FOUNDATION_EMBED_M = 0.5;
+/** 橋脚を持たず実地盤から大きく浮いた橋梁スラブ断片を除外する閾値 (m) */
+const MAX_UNSUPPORTED_BRIDGE_BASE_CLEARANCE_M = 2.2;
+
+/**
+ * 東京駅・丸の内コアは独自回転ローカル座標系 (az=284.9°) で構築されており、
+ * 単一グローバル GIS 座標系 `(wgs84ToLocal)` の `(0, 0)` 付近（港区・青山）と重なるため、
+ * グローバル GIS 投影の 3D Tiles 建物が混入しないよう常時除外する領域。
+ */
+const MARUNOUCHI_ROTATED_FRAME_EXCLUSION: ExclusionBox2D = {
+  minX: -420,
+  maxX: 880,
+  minZ: -920,
+  maxZ: 960,
+};
 
 export type Plateau3DTilesMode = "off" | "hybrid" | "full_lod2";
 
@@ -41,6 +64,33 @@ export interface Plateau3DTilesStats {
   readonly inFlightDownloads: number;
   readonly failedRequests: number;
   readonly totalLoadedTriangles: number;
+  readonly groundedBuildingCount: number;
+  readonly culledOverlapBuildingCount: number;
+  readonly floatingBuildingCount: number;
+}
+
+export interface Plateau3DTilesGroundingAudit {
+  readonly totalGroundedBuildings: number;
+  readonly totalCulledBuildings: number;
+  readonly floatingBuildingCount: number;
+  readonly maxFloatAboveGroundM: number;
+}
+
+export interface B3dmGroundingOptions {
+  readonly rtcCenter: readonly [number, number, number] | null;
+  readonly layer: "bldg_lod2" | "brid_lod2";
+  readonly mode: Plateau3DTilesMode;
+  readonly exclusionBoxes: ReadonlyArray<ExclusionBox2D>;
+  readonly sampleGroundY: (x: number, z: number) => number;
+  readonly isBlockedByRoad: (x: number, z: number, clearanceM: number) => boolean;
+}
+
+export interface B3dmGroundingResult {
+  readonly groundedBuildings: number;
+  readonly culledBuildings: number;
+  readonly floatingBuildings: number;
+  readonly maxFloatAboveGroundM: number;
+  readonly survivingTriangles: number;
 }
 
 interface TilesetBoundingVolume {
@@ -72,8 +122,21 @@ interface LoadedLeafEntry {
   readonly tile: IndexedLeafTile;
   readonly group: THREE.Group;
   readonly triangles: number;
+  readonly groundedBuildings: number;
+  readonly culledBuildings: number;
+  readonly floatingBuildings: number;
+  readonly maxFloatAboveGroundM: number;
   readonly emissiveMaterials: THREE.MeshStandardMaterial[];
   lastUsedMs: number;
+}
+
+interface BatchBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
 }
 
 /**
@@ -153,7 +216,8 @@ export function parseB3dmPacket(arrayBuffer: ArrayBuffer): B3dmParsedPacket {
 
   let rtcCenter: [number, number, number] | null = null;
   const ftRtc = ftJson.RTC_CENTER;
-  if (Array.isArray(ftRtc) && ftRtc.length === 3) {
+  const hasFtRtc = Array.isArray(ftRtc) && ftRtc.length === 3;
+  if (hasFtRtc) {
     rtcCenter = [Number(ftRtc[0]), Number(ftRtc[1]), Number(ftRtc[2])];
   }
 
@@ -176,7 +240,8 @@ function stripCesiumRtcFromGlb(
   rawGlb: Uint8Array,
   fallbackRtc: [number, number, number] | null,
 ): { glbBuffer: ArrayBuffer; rtcCenter: [number, number, number] | null } {
-  if (rawGlb.byteLength < 20) {
+  const isTooShort = rawGlb.byteLength < 20;
+  if (isTooShort) {
     return { glbBuffer: rawGlb.slice().buffer, rtcCenter: fallbackRtc };
   }
 
@@ -201,7 +266,8 @@ function stripCesiumRtcFromGlb(
 
   let rtcCenter = fallbackRtc;
   const extRtc = gltf.extensions?.CESIUM_RTC?.center;
-  if (!rtcCenter && Array.isArray(extRtc) && extRtc.length === 3) {
+  const shouldUseExtRtc = !rtcCenter && Array.isArray(extRtc) && extRtc.length === 3;
+  if (shouldUseExtRtc && extRtc) {
     rtcCenter = [Number(extRtc[0]), Number(extRtc[1]), Number(extRtc[2])];
   }
 
@@ -236,7 +302,7 @@ function stripCesiumRtcFromGlb(
 
 /**
  * 3D Tiles `.b3dm` (glTF Y-up + ECEF `RTC_CENTER`) を単一右手法線ローカル 3D 座標系 (+X=東, +Y=上, -Z=北) へ
- * 厳密配置する 4×4 アフィン変換行列を計算する。
+ * 変換する 4×4 アフィン変換行列を計算する。Y 成分は T.P. 標高 (`alt - TOKYO_GEOID_HEIGHT_M`) + `groundOffsetY`。
  */
 export function computeB3dmLocalTransformMatrix(
   rtcCenter: readonly [number, number, number],
@@ -255,10 +321,6 @@ export function computeB3dmLocalTransformMatrix(
 
   // ECEF 基底ベクトルに対する ENU (East, North, Up)
   // glTF Y-up (gx, gy, gz) -> ECEF delta = (gx, -gz, gy)
-  // よって glTF 列基底:
-  //   colX (gx=1) -> ecef=(1,0,0)  -> E=-sinLon, N=-sinLat*cosLon, U=cosLat*cosLon
-  //   colY (gy=1) -> ecef=(0,0,1)  -> E=0,       N=cosLat,         U=sinLat
-  //   colZ (gz=1) -> ecef=(0,-1,0) -> E=-cosLon, N=sinLat*sinLon,  U=-cosLat*sinLon
   // ローカル座標は (X=East, Y=Up, Z=-North)
   const m = new THREE.Matrix4();
   m.set(
@@ -280,6 +342,380 @@ export function computeB3dmLocalTransformMatrix(
     1.0,
   );
   return m;
+}
+
+function doesAabbOverlapBox(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  box: ExclusionBox2D,
+  marginM: number,
+): boolean {
+  return (
+    maxX >= box.minX - marginM &&
+    minX <= box.maxX + marginM &&
+    maxZ >= box.minZ - marginM &&
+    minZ <= box.maxZ + marginM
+  );
+}
+
+function isCircleCompletelyInsideBox(
+  cx: number,
+  cz: number,
+  radiusM: number,
+  box: ExclusionBox2D,
+): boolean {
+  return (
+    cx - radiusM >= box.minX &&
+    cx + radiusM <= box.maxX &&
+    cz - radiusM >= box.minZ &&
+    cz + radiusM <= box.maxZ
+  );
+}
+
+function buildFeatureIdPerVertex(
+  geo: THREE.BufferGeometry,
+  posAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  vertCount: number,
+  batchAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined,
+): Int32Array {
+  const out = new Int32Array(vertCount);
+  if (batchAttr) {
+    for (let v = 0; v < vertCount; v++) {
+      out[v] = Math.round(batchAttr.getX(v));
+    }
+    return out;
+  }
+
+  // _batchid が無いタイルでも、同一座標頂点のウェルディング＋三角形接続の Union-Find で
+  // フラットシェーディング（面ごとに頂点分割）された建物も 1 棟単位に正確に統合して接地させる
+  const parent = new Int32Array(vertCount);
+  for (let i = 0; i < vertCount; i++) {
+    parent[i] = i;
+  }
+  const find = (x: number): number => {
+    let cur = x;
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]];
+      cur = parent[cur];
+    }
+    return cur;
+  };
+  const unite = (a: number, b: number): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) {
+      parent[rb] = ra;
+    }
+  };
+
+  // 1. 同一空間座標 (1cm 精度) を共有する分割頂点（壁と屋根の稜線等）を同一棟へ統合
+  const posKeyToFirstVert = new Map<string, number>();
+  for (let v = 0; v < vertCount; v++) {
+    const qx = Math.round(posAttr.getX(v) * 100);
+    const qy = Math.round(posAttr.getY(v) * 100);
+    const qz = Math.round(posAttr.getZ(v) * 100);
+    const key = `${qx},${qy},${qz}`;
+    const existing = posKeyToFirstVert.get(key);
+    if (existing !== undefined) {
+      unite(existing, v);
+    } else {
+      posKeyToFirstVert.set(key, v);
+    }
+  }
+
+  // 2. 三角形辺で接続された頂点同士を統合
+  const idx = geo.index;
+  const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(vertCount / 3);
+  for (let t = 0; t < triCount; t++) {
+    const i0 = idx ? idx.getX(t * 3) : t * 3;
+    const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+    unite(i0, i1);
+    unite(i1, i2);
+  }
+  for (let v = 0; v < vertCount; v++) {
+    out[v] = find(v);
+  }
+  return out;
+}
+
+/**
+ * `.b3dm` シーン内の全メッシュをローカル 3D ワールド空間へベイクした上で、
+ * `_batchid`（未付与時は連結成分）単位で以下を実行し「宙に浮いている建物」を構造的にゼロにする。
+ *
+ * 1. **実標高 T.P. → 走行地盤 Y への 1 棟単位厳密接地**:
+ *    PLATEAU 2025 `.b3dm` は東京湾平均海面基準 (T.P. +15m〜+45m) で格納されているため、
+ *    そのまま配置すると平坦面 `y = 0` や渋谷起伏面の上空 15m〜40m に宙浮きする。
+ *    さらに 1 タイル内（200m四方）の傾斜地でも上り側と下り側の建物で地盤標高が 5m〜15m 異なるため、
+ *    建物 1 棟ごとに底面 `minY` を実測し、`sampleGroundY(cx, cz) - 0.65m` へ平行移動して接地させる。
+ * 2. **既存 6 地区 GLB / 丸の内回転座標系 / 車道コリドーとの重複カリング**:
+ *    除外領域や車道に掛かる建物・橋脚のない空中橋梁スラブ断片の三角形をインデックス除去する。
+ */
+export function groundB3dmSceneToWorldTerrain(
+  sceneRoot: THREE.Object3D,
+  options: B3dmGroundingOptions,
+): B3dmGroundingResult {
+  const baseMatrix = options.rtcCenter
+    ? computeB3dmLocalTransformMatrix(options.rtcCenter, 0.0)
+    : new THREE.Matrix4().identity();
+
+  sceneRoot.updateMatrixWorld(true);
+
+  const meshes: THREE.Mesh[] = [];
+  sceneRoot.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.isMesh && mesh.geometry) {
+      meshes.push(mesh);
+    }
+  });
+
+  const combinedMat = new THREE.Matrix4();
+  const normalMat = new THREE.Matrix3();
+  const vPos = new THREE.Vector3();
+  const vNorm = new THREE.Vector3();
+
+  interface PreparedMesh {
+    readonly mesh: THREE.Mesh;
+    readonly geo: THREE.BufferGeometry;
+    readonly posAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+    readonly normAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined;
+    readonly featureKeys: string[];
+  }
+
+  // Pass 1: タイル内の全プリミティブ（例: 無テクスチャ下層 Primitive 0 ＋ 実写テクスチャ上層 Primitive 1）を
+  // ワールド空間へ変換しつつ、同一 _batchid を持つプリミティブ同士を 1 棟の統合 AABB へ集約する。
+  // Why タイル横断で集約するか: プリミティブごとに独立して接地・除外すると、下層と上層が異なる deltaY で
+  // ズレて Z-fighting や上層タワーの宙浮き・片側欠損が発生するため。
+  const preparedMeshes: PreparedMesh[] = [];
+  const boundsByFeature = new Map<string, BatchBounds>();
+
+  for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
+    const mesh = meshes[mIdx];
+    const geo = mesh.geometry;
+    const posAttr = geo.getAttribute("position");
+    if (!posAttr || posAttr.count === 0) {
+      continue;
+    }
+
+    combinedMat.copy(baseMatrix).multiply(mesh.matrixWorld);
+    normalMat.getNormalMatrix(combinedMat);
+
+    const normAttr = geo.getAttribute("normal");
+    const batchAttr = geo.getAttribute("_batchid") ?? geo.getAttribute("_BATCHID");
+    const vertCount = posAttr.count;
+    const rawIds = buildFeatureIdPerVertex(geo, posAttr, vertCount, batchAttr);
+    const hasExplicitBatchId = Boolean(batchAttr);
+    const featureKeys: string[] = [];
+
+    for (let v = 0; v < vertCount; v++) {
+      vPos.set(posAttr.getX(v), posAttr.getY(v), posAttr.getZ(v)).applyMatrix4(combinedMat);
+      posAttr.setXYZ(v, vPos.x, vPos.y, vPos.z);
+
+      if (normAttr) {
+        vNorm
+          .set(normAttr.getX(v), normAttr.getY(v), normAttr.getZ(v))
+          .applyMatrix3(normalMat)
+          .normalize();
+        normAttr.setXYZ(v, vNorm.x, vNorm.y, vNorm.z);
+      }
+
+      // _batchid ありなら全プリミティブ共通キー ("b:<id>")、なしならメッシュ固有キー ("m<idx>:<id>")
+      const fKey = hasExplicitBatchId ? `b:${rawIds[v]}` : `m${mIdx}:${rawIds[v]}`;
+      featureKeys.push(fKey);
+
+      let b = boundsByFeature.get(fKey);
+      if (!b) {
+        b = {
+          minX: vPos.x,
+          maxX: vPos.x,
+          minY: vPos.y,
+          maxY: vPos.y,
+          minZ: vPos.z,
+          maxZ: vPos.z,
+        };
+        boundsByFeature.set(fKey, b);
+      } else {
+        if (vPos.x < b.minX) b.minX = vPos.x;
+        if (vPos.x > b.maxX) b.maxX = vPos.x;
+        if (vPos.y < b.minY) b.minY = vPos.y;
+        if (vPos.y > b.maxY) b.maxY = vPos.y;
+        if (vPos.z < b.minZ) b.minZ = vPos.z;
+        if (vPos.z > b.maxZ) b.maxZ = vPos.z;
+      }
+    }
+
+    preparedMeshes.push({ mesh, geo, posAttr, normAttr, featureKeys });
+  }
+
+  // Pass 2: 統合された建物 1 棟ごとに除外判定＆単一の接地 deltaY を決定
+  const deltaYByFeature = new Map<string, number>();
+  const culledFeatures = new Set<string>();
+  let totalGrounded = 0;
+  let totalCulled = 0;
+  let totalFloating = 0;
+  let maxFloatGap = 0.0;
+
+  for (const [fKey, b] of boundsByFeature.entries()) {
+    const cx = (b.minX + b.maxX) * 0.5;
+    const cz = (b.minZ + b.maxZ) * 0.5;
+
+    const overlapsMarunouchi = doesAabbOverlapBox(
+      b.minX,
+      b.maxX,
+      b.minZ,
+      b.maxZ,
+      MARUNOUCHI_ROTATED_FRAME_EXCLUSION,
+      20.0,
+    );
+    let overlapsExclusion = false;
+    const shouldCheckExclusionBoxes = options.mode === "hybrid";
+    if (shouldCheckExclusionBoxes) {
+      for (let eIdx = 0; eIdx < options.exclusionBoxes.length; eIdx++) {
+        if (
+          doesAabbOverlapBox(b.minX, b.maxX, b.minZ, b.maxZ, options.exclusionBoxes[eIdx], 12.0)
+        ) {
+          overlapsExclusion = true;
+          break;
+        }
+      }
+    }
+
+    // 中心＋フットプリント四隅で車道侵入を検査し、大型ビルが第一京浜等へ張り出すのを防止
+    const isOnDrivableRoad =
+      options.isBlockedByRoad(cx, cz, 2.0) ||
+      options.isBlockedByRoad(b.minX, b.minZ, 1.0) ||
+      options.isBlockedByRoad(b.maxX, b.minZ, 1.0) ||
+      options.isBlockedByRoad(b.minX, b.maxZ, 1.0) ||
+      options.isBlockedByRoad(b.maxX, b.maxZ, 1.0);
+
+    let isFloatingBridgeFragment = false;
+    const isBridgeLayer = options.layer === "brid_lod2";
+    if (isBridgeLayer) {
+      const demTp = sampleGreaterTokyoDem1aElevation(cx, cz);
+      const relBaseAboveDem = b.minY - demTp;
+      const spanHeight = b.maxY - b.minY;
+      isFloatingBridgeFragment =
+        relBaseAboveDem > MAX_UNSUPPORTED_BRIDGE_BASE_CLEARANCE_M || spanHeight < 3.5;
+    }
+
+    const shouldCull =
+      overlapsMarunouchi || overlapsExclusion || isOnDrivableRoad || isFloatingBridgeFragment;
+    if (shouldCull) {
+      culledFeatures.add(fKey);
+      totalCulled += 1;
+      continue;
+    }
+
+    const worldGroundY = options.sampleGroundY(cx, cz);
+    const embedDepth = isBridgeLayer ? BRIDGE_FOUNDATION_EMBED_M : BUILDING_FOUNDATION_EMBED_M;
+    const targetBaseY = worldGroundY - embedDepth;
+    const deltaY = targetBaseY - b.minY;
+    deltaYByFeature.set(fKey, deltaY);
+
+    const groundedMinY = b.minY + deltaY;
+    const floatGap = Math.max(0.0, groundedMinY - worldGroundY);
+    if (floatGap > maxFloatGap) {
+      maxFloatGap = floatGap;
+    }
+    if (floatGap > 0.05) {
+      totalFloating += 1;
+    }
+    totalGrounded += 1;
+  }
+
+  // Pass 3: 全プリミティブへ同一 deltaY と同一除外マスクを一貫適用
+  let totalSurvivingTris = 0;
+
+  for (let pIdx = 0; pIdx < preparedMeshes.length; pIdx++) {
+    const { mesh, geo, posAttr, normAttr, featureKeys } = preparedMeshes[pIdx];
+    const vertCount = posAttr.count;
+
+    let firstSurvivorX = 0;
+    let firstSurvivorY = 0;
+    let firstSurvivorZ = 0;
+    let hasAnySurvivor = false;
+    let meshHasCulledVert = false;
+
+    for (let v = 0; v < vertCount; v++) {
+      const fKey = featureKeys[v];
+      if (culledFeatures.has(fKey)) {
+        meshHasCulledVert = true;
+        continue;
+      }
+      const dy = deltaYByFeature.get(fKey) ?? 0;
+      const nextY = posAttr.getY(v) + dy;
+      posAttr.setY(v, nextY);
+      if (!hasAnySurvivor) {
+        firstSurvivorX = posAttr.getX(v);
+        firstSurvivorY = nextY;
+        firstSurvivorZ = posAttr.getZ(v);
+        hasAnySurvivor = true;
+      }
+    }
+
+    if (!hasAnySurvivor) {
+      mesh.visible = false;
+      continue;
+    }
+
+    if (meshHasCulledVert) {
+      for (let v = 0; v < vertCount; v++) {
+        if (culledFeatures.has(featureKeys[v])) {
+          posAttr.setXYZ(v, firstSurvivorX, firstSurvivorY, firstSurvivorZ);
+        }
+      }
+
+      const srcIndex = geo.index;
+      const keptIndices: number[] = [];
+      const triCount = srcIndex ? Math.floor(srcIndex.count / 3) : Math.floor(vertCount / 3);
+      for (let t = 0; t < triCount; t++) {
+        const i0 = srcIndex ? srcIndex.getX(t * 3) : t * 3;
+        const i1 = srcIndex ? srcIndex.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = srcIndex ? srcIndex.getX(t * 3 + 2) : t * 3 + 2;
+        const isCulledTri =
+          culledFeatures.has(featureKeys[i0]) ||
+          culledFeatures.has(featureKeys[i1]) ||
+          culledFeatures.has(featureKeys[i2]);
+        if (!isCulledTri) {
+          keptIndices.push(i0, i1, i2);
+        }
+      }
+      if (keptIndices.length === 0) {
+        mesh.visible = false;
+        continue;
+      }
+      geo.setIndex(keptIndices);
+      totalSurvivingTris += Math.floor(keptIndices.length / 3);
+    } else {
+      const idxAttr = geo.index;
+      totalSurvivingTris += idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(vertCount / 3);
+    }
+
+    posAttr.needsUpdate = true;
+    if (normAttr) {
+      normAttr.needsUpdate = true;
+    }
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+  }
+
+  // 全ノードのローカル変換を単位行列へリセット（ジオメトリ側へワールド座標ベイク済みのため二重変換を防止）
+  sceneRoot.traverse((node) => {
+    node.position.set(0, 0, 0);
+    node.rotation.set(0, 0, 0);
+    node.scale.set(1, 1, 1);
+    node.updateMatrix();
+  });
+
+  return {
+    groundedBuildings: totalGrounded,
+    culledBuildings: totalCulled,
+    floatingBuildings: totalFloating,
+    maxFloatAboveGroundM: maxFloatGap,
+    survivingTriangles: totalSurvivingTris,
+  };
 }
 
 function boundingVolumeToLocalCircle(
@@ -349,6 +785,8 @@ export interface Plateau3DTilesStreamerOptions {
   readonly mode?: Plateau3DTilesMode;
   readonly quality?: GraphicsQuality;
   readonly exclusionBoxes?: ReadonlyArray<ExclusionBox2D>;
+  readonly sampleGroundY?: (x: number, z: number) => number;
+  readonly isBlockedByRoad?: (x: number, z: number, clearanceM: number) => boolean;
   readonly maxConcurrentDownloads?: number;
   readonly networkEnabled?: boolean;
 }
@@ -356,12 +794,10 @@ export interface Plateau3DTilesStreamerOptions {
 /**
  * 国土交通省 Project PLATEAU 2025 3D Tiles 1.0 ランタイムストリーミングエンジン。
  *
- * - `hybrid` モード（既定）:
- *   - 既存 6 地区 GLB の外側（外周 28 チャンク：六本木・赤坂・表参道北・銀座・上野・浅草・品川・中目黒等）で
- *     PLATEAU 2025 `bldg` LOD2（実写テクスチャ付き）をリアルタイムストリーミング。
- *   - 全エリアで PLATEAU 2025 `brid`（橋梁 LOD2）を重畳ストリーミング。
- * - `full_lod2` モード:
- *   - 除外ボックスを解除し、都心全域で PLATEAU 2025 `bldg` LOD2 実写テクスチャ建築をストリーミング。
+ * - 全ダウンロード済み `.b3dm` を `_batchid`（建物 1 棟）単位で `sampleGroundY(cx, cz) - 0.65m` へ
+ *   厳密接地するため、山手台地や傾斜地でも「宙に浮いている建物」を発生させない。
+ * - `hybrid` モード（既定）では既存 6 地区 GLB カバー領域および丸の内回転座標系領域との重複を
+ *   タイル単位＋建物 1 棟単位の 2 段階で除外する。
  * - オフライン/テスト環境ではネットワーク失敗を安全に無視し、エラーゼロでフォールバックする。
  */
 export class Plateau3DTilesStreamer {
@@ -370,6 +806,8 @@ export class Plateau3DTilesStreamer {
   private mode: Plateau3DTilesMode;
   private quality: GraphicsQuality;
   private readonly exclusionBoxes: ReadonlyArray<ExclusionBox2D>;
+  private readonly sampleGroundY: (x: number, z: number) => number;
+  private readonly isBlockedByRoad: (x: number, z: number, clearanceM: number) => boolean;
   private readonly maxConcurrentDownloads: number;
   private readonly networkEnabled: boolean;
 
@@ -390,6 +828,8 @@ export class Plateau3DTilesStreamer {
     this.mode = options.mode ?? "hybrid";
     this.quality = options.quality ?? "high";
     this.exclusionBoxes = options.exclusionBoxes ?? [];
+    this.sampleGroundY = options.sampleGroundY ?? ((x, z) => sampleShibuyaTerrainY(x, z));
+    this.isBlockedByRoad = options.isBlockedByRoad ?? (() => false);
     this.maxConcurrentDownloads = options.maxConcurrentDownloads ?? 3;
     const isBrowserOnline =
       typeof window !== "undefined" &&
@@ -405,9 +845,7 @@ export class Plateau3DTilesStreamer {
     }
     this.mode = nextMode;
     this.group.visible = nextMode !== "off";
-    if (nextMode === "off") {
-      this.evictAllLoadedLeaves();
-    }
+    this.evictAllLoadedLeaves();
     logger.info("plateau3dTiles", "mode_changed", "PLATEAU 3D Tiles ストリーミングモード切替", {
       mode: nextMode,
     });
@@ -432,11 +870,35 @@ export class Plateau3DTilesStreamer {
     }
   }
 
+  public getGroundingAudit(): Plateau3DTilesGroundingAudit {
+    let totalGroundedBuildings = 0;
+    let totalCulledBuildings = 0;
+    let floatingBuildingCount = 0;
+    let maxFloatAboveGroundM = 0.0;
+
+    for (const entry of this.loadedLeaves.values()) {
+      totalGroundedBuildings += entry.groundedBuildings;
+      totalCulledBuildings += entry.culledBuildings;
+      floatingBuildingCount += entry.floatingBuildings;
+      if (entry.maxFloatAboveGroundM > maxFloatAboveGroundM) {
+        maxFloatAboveGroundM = entry.maxFloatAboveGroundM;
+      }
+    }
+
+    return {
+      totalGroundedBuildings,
+      totalCulledBuildings,
+      floatingBuildingCount,
+      maxFloatAboveGroundM,
+    };
+  }
+
   public getStats(): Plateau3DTilesStats {
     let totalTris = 0;
     for (const entry of this.loadedLeaves.values()) {
       totalTris += entry.triangles;
     }
+    const audit = this.getGroundingAudit();
     return {
       mode: this.mode,
       enabled: this.mode !== "off" && this.networkEnabled,
@@ -446,6 +908,9 @@ export class Plateau3DTilesStreamer {
       inFlightDownloads: this.inFlightCount,
       failedRequests: this.failedRequests,
       totalLoadedTriangles: totalTris,
+      groundedBuildingCount: audit.totalGroundedBuildings,
+      culledOverlapBuildingCount: audit.totalCulledBuildings,
+      floatingBuildingCount: audit.floatingBuildingCount,
     };
   }
 
@@ -454,7 +919,8 @@ export class Plateau3DTilesStreamer {
    * リーフ `.b3dm` を非同期ストリーミング・LRU 退避する。
    */
   public update(playerX: number, playerZ: number): void {
-    if (this.disposed || this.mode === "off" || !this.networkEnabled) {
+    const isInactive = this.disposed || this.mode === "off" || !this.networkEnabled;
+    if (isInactive) {
       return;
     }
 
@@ -466,7 +932,8 @@ export class Plateau3DTilesStreamer {
     this.lastScanMs = nowMs;
 
     const catalog = getUrbanOpenData().plateau3dTilesCatalog;
-    if (catalog.length === 0) {
+    const hasCatalog = catalog.length > 0;
+    if (!hasCatalog) {
       return;
     }
 
@@ -496,23 +963,22 @@ export class Plateau3DTilesStreamer {
 
     for (const tile of this.indexedLeaves.values()) {
       const dist = Math.hypot(tile.centerX - playerX, tile.centerZ - playerZ) - tile.radiusM;
-      if (dist > leafRadiusM) {
+      const isOutOfRange = dist > leafRadiusM;
+      if (isOutOfRange) {
         continue;
       }
-      const isExcludedInHybrid =
-        this.mode === "hybrid" &&
-        tile.layer === "bldg_lod2" &&
-        this.isPointInExclusionBox(tile.centerX, tile.centerZ);
-      if (isExcludedInHybrid) {
+      const isFullyExcluded = this.isTileCompletelyExcluded(tile);
+      if (isFullyExcluded) {
         continue;
       }
       const existing = this.loadedLeaves.get(tile.id);
       if (existing) {
         existing.lastUsedMs = nowMs;
-        existing.group.visible = true;
+        existing.group.visible = existing.triangles > 0;
         continue;
       }
-      if (!this.loadingLeafIds.has(tile.id) && !this.failedUrls.has(tile.url)) {
+      const canEnqueue = !this.loadingLeafIds.has(tile.id) && !this.failedUrls.has(tile.url);
+      if (canEnqueue) {
         candidates.push({ tile, dist });
       }
     }
@@ -520,7 +986,8 @@ export class Plateau3DTilesStreamer {
     // 距離の近い順にロードキュー投入
     candidates.sort((a, b) => a.dist - b.dist);
     for (let i = 0; i < candidates.length; i++) {
-      if (this.inFlightCount >= this.maxConcurrentDownloads) {
+      const reachedConcurrency = this.inFlightCount >= this.maxConcurrentDownloads;
+      if (reachedConcurrency) {
         break;
       }
       void this.loadLeafTile(candidates[i].tile, nowMs, playerWgs.lat);
@@ -538,10 +1005,34 @@ export class Plateau3DTilesStreamer {
     this.enforceLruBudget();
   }
 
-  private isPointInExclusionBox(x: number, z: number): boolean {
+  private isTileCompletelyExcluded(tile: IndexedLeafTile): boolean {
+    // hybrid モードの外周平坦道路網では実世界橋梁 (brid_lod2) が橋脚なし孤立スラブになりやすいため除外
+    const isBridgeDisabledInHybrid = this.mode === "hybrid" && tile.layer === "brid_lod2";
+    if (isBridgeDisabledInHybrid) {
+      return true;
+    }
+    const isInsideMarunouchi = isCircleCompletelyInsideBox(
+      tile.centerX,
+      tile.centerZ,
+      tile.radiusM,
+      MARUNOUCHI_ROTATED_FRAME_EXCLUSION,
+    );
+    if (isInsideMarunouchi) {
+      return true;
+    }
+    const isHybridMode = this.mode === "hybrid";
+    if (!isHybridMode) {
+      return false;
+    }
     for (let i = 0; i < this.exclusionBoxes.length; i++) {
-      const box = this.exclusionBoxes[i];
-      if (x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ) {
+      if (
+        isCircleCompletelyInsideBox(
+          tile.centerX,
+          tile.centerZ,
+          tile.radiusM,
+          this.exclusionBoxes[i],
+        )
+      ) {
         return true;
       }
     }
@@ -551,18 +1042,21 @@ export class Plateau3DTilesStreamer {
   private ensureWardTilesetsLoaded(ward: PlateauWardTilesetEntry): void {
     const targets: Array<{ layer: "bldg_lod2" | "brid_lod2"; url: string | null }> = [
       { layer: "bldg_lod2", url: ward.bldgLod2TextureUrl },
-      { layer: "brid_lod2", url: ward.bridLod2Url },
+      ...(this.mode === "full_lod2"
+        ? [{ layer: "brid_lod2" as const, url: ward.bridLod2Url }]
+        : []),
     ];
-    for (const target of targets) {
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i];
       if (!target.url) {
         continue;
       }
       const key = `${ward.wardCode}:${target.layer}`;
-      if (
+      const isAlreadyHandled =
         this.loadedTilesetKeys.has(key) ||
         this.loadingTilesetKeys.has(key) ||
-        this.failedUrls.has(target.url)
-      ) {
+        this.failedUrls.has(target.url);
+      if (isAlreadyHandled) {
         continue;
       }
       this.loadingTilesetKeys.add(key);
@@ -577,7 +1071,8 @@ export class Plateau3DTilesStreamer {
     key: string,
     depth: number,
   ): Promise<void> {
-    if (this.disposed || depth > 3) {
+    const shouldAbort = this.disposed || depth > 3;
+    if (shouldAbort) {
       return;
     }
     try {
@@ -599,7 +1094,9 @@ export class Plateau3DTilesStreamer {
       for (let i = 0; i < Math.min(8, externalSubsets.length); i++) {
         const subUrl = externalSubsets[i];
         const subKey = `${key}:sub:${i}`;
-        if (!this.loadedTilesetKeys.has(subKey) && !this.loadingTilesetKeys.has(subKey)) {
+        const canFetchSub =
+          !this.loadedTilesetKeys.has(subKey) && !this.loadingTilesetKeys.has(subKey);
+        if (canFetchSub) {
           this.loadingTilesetKeys.add(subKey);
           void this.fetchAndIndexTileset(wardCode, layer, subUrl, subKey, depth + 1);
         }
@@ -627,7 +1124,8 @@ export class Plateau3DTilesStreamer {
     }
 
     const isLeafNode = children.length === 0;
-    if (isLeafNode && uri && uri.endsWith(".b3dm")) {
+    const isLeafB3dm = isLeafNode && Boolean(uri) && Boolean(uri?.endsWith(".b3dm"));
+    if (isLeafB3dm && uri) {
       const fullUrl = resolveRelativeUrl(baseUrl, uri);
       const circle = boundingVolumeToLocalCircle(node.boundingVolume);
       if (circle) {
@@ -680,22 +1178,23 @@ export class Plateau3DTilesStreamer {
         return;
       }
 
+      // ワールド座標ベイク＋_batchid 建物 1 棟単位での厳密地面接地＆重複除外
+      const grounding = groundB3dmSceneToWorldTerrain(gltf.scene, {
+        rtcCenter: packet.rtcCenter,
+        layer: tile.layer,
+        mode: this.mode,
+        exclusionBoxes: this.exclusionBoxes,
+        sampleGroundY: this.sampleGroundY,
+        isBlockedByRoad: this.isBlockedByRoad,
+      });
+
       const tileGroup = new THREE.Group();
       tileGroup.name = `Plateau3DTile_${tile.wardCode}_${tile.layer}`;
       tileGroup.userData.isPlateau3dTile = true;
       tileGroup.userData.wardCode = tile.wardCode;
       tileGroup.userData.layer = tile.layer;
+      tileGroup.visible = grounding.survivingTriangles > 0;
 
-      if (packet.rtcCenter) {
-        // 標高オフセット: PLATEAU モデルの基準標高と走行平坦面 (y=0) の差を補正
-        const groundBiasY = tile.layer === "brid_lod2" ? -3.2 : -3.5;
-        const m = computeB3dmLocalTransformMatrix(packet.rtcCenter, groundBiasY);
-        tileGroup.matrixAutoUpdate = false;
-        tileGroup.matrix.copy(m);
-        tileGroup.matrixWorldNeedsUpdate = true;
-      }
-
-      let triangles = 0;
       const emissiveMaterials: THREE.MeshStandardMaterial[] = [];
 
       gltf.scene.traverse((child) => {
@@ -705,27 +1204,24 @@ export class Plateau3DTilesStreamer {
         }
         mesh.castShadow = false;
         mesh.receiveShadow = true;
-        const idxAttr = mesh.geometry.index;
-        const posAttr = mesh.geometry.getAttribute("position");
-        if (idxAttr) {
-          triangles += Math.floor(idxAttr.count / 3);
-        } else if (posAttr) {
-          triangles += Math.floor(posAttr.count / 3);
-        }
 
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (let i = 0; i < mats.length; i++) {
           const mat = mats[i] as THREE.MeshStandardMaterial;
-          if (!mat || !("roughness" in mat)) {
+          const isStandardMat = Boolean(mat) && "roughness" in mat;
+          if (!isStandardMat) {
             continue;
           }
-          mat.roughness = tile.layer === "brid_lod2" ? 0.78 : 0.62;
-          mat.metalness = tile.layer === "brid_lod2" ? 0.14 : 0.12;
+          mat.roughness = tile.layer === "brid_lod2" ? 0.78 : mat.map ? 0.62 : 0.82;
+          mat.metalness = tile.layer === "brid_lod2" ? 0.14 : mat.map ? 0.12 : 0.06;
           if (tile.layer === "bldg_lod2" && mat.map) {
             mat.emissive = new THREE.Color(0xfff1d6);
             mat.emissiveMap = mat.map;
             mat.emissiveIntensity = 0.03 + this.nightFactor * 0.42;
             emissiveMaterials.push(mat);
+          } else if (tile.layer === "bldg_lod2" && !mat.map) {
+            // 無テクスチャの下層壁プリミティブが純白で地平線フォグに溶け込み上層だけ浮いて見えるのを防ぐ
+            mat.color.setHex(0xb8c2cc);
           }
         }
       });
@@ -735,7 +1231,11 @@ export class Plateau3DTilesStreamer {
       this.loadedLeaves.set(tile.id, {
         tile,
         group: tileGroup,
-        triangles,
+        triangles: grounding.survivingTriangles,
+        groundedBuildings: grounding.groundedBuildings,
+        culledBuildings: grounding.culledBuildings,
+        floatingBuildings: grounding.floatingBuildings,
+        maxFloatAboveGroundM: grounding.maxFloatAboveGroundM,
         emissiveMaterials,
         lastUsedMs: nowMs,
       });
@@ -751,7 +1251,8 @@ export class Plateau3DTilesStreamer {
 
   private enforceLruBudget(): void {
     const maxTiles = this.quality === "low" ? 10 : this.quality === "medium" ? 24 : 44;
-    if (this.loadedLeaves.size <= maxTiles) {
+    const isWithinBudget = this.loadedLeaves.size <= maxTiles;
+    if (isWithinBudget) {
       return;
     }
     const entries = Array.from(this.loadedLeaves.values()).sort(

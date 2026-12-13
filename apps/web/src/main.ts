@@ -503,6 +503,8 @@ async function bootstrap(): Promise<void> {
     mode: urlQuery.plateau3dTiles ?? "hybrid",
     quality: initialQuality,
     exclusionBoxes: cityMap.getPlateauDistrictCoverageBoxes(),
+    sampleGroundY: (x, z) => (isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0),
+    isBlockedByRoad: (x, z, clearanceM) => cityMap.isPointOnDrivableRoad(x, z, clearanceM),
   });
   scene.add(plateau3dTiles.group);
 
@@ -515,6 +517,7 @@ async function bootstrap(): Promise<void> {
     transit: urbanTransit.getStats(),
     transitAudit: urbanTransit.getTrackSupportAudit(),
     plateau3dTiles: plateau3dTiles.getStats(),
+    plateau3dTilesGroundingAudit: plateau3dTiles.getGroundingAudit(),
     gsiAerialLiveTiles: gsiAerialGround.getLoadedLiveTileCount(),
     npcFleet: npcTraffic.getFleetBreakdown(),
   });

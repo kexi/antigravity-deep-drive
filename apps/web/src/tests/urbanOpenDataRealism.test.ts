@@ -12,6 +12,7 @@ import { sampleShibuyaTerrainY } from "../openData/gsiPlateauLoader";
 import {
   computeB3dmLocalTransformMatrix,
   ecefToWgs84,
+  groundB3dmSceneToWorldTerrain,
   parseB3dmPacket,
   Plateau3DTilesStreamer,
 } from "../openData/plateau3dTilesStreamer";
@@ -177,7 +178,184 @@ describe("大東京実測オープンデータ統合・街並みリアル化・3
     streamer.setMode("full_lod2");
     expect(streamer.getMode()).toBe("full_lod2");
     streamer.setNightFactor(0.8);
+    expect(streamer.getGroundingAudit().floatingBuildingCount).toBe(0);
     streamer.dispose();
+  });
+
+  it("groundB3dmSceneToWorldTerrain が高標高台地（T.P.+30m超）の複数棟 .b3dm 建物を _batchid / 連結成分単位で地表へ厳密接地し、車道・除外領域・空中橋梁スラブを除外することを保証する", () => {
+    // ユーザー報告地点 (35.675570°N, 139.716230°E ≒ X:439.1, Z:-1508.2) の高標高 T.P.+33m 想定
+    const buildBoxVerts = (
+      cx: number,
+      minY: number,
+      maxY: number,
+      cz: number,
+      half = 6,
+    ): number[] => [
+      cx - half,
+      minY,
+      cz - half,
+      cx + half,
+      minY,
+      cz - half,
+      cx + half,
+      maxY,
+      cz + half,
+      cx - half,
+      minY,
+      cz + half,
+      cx + half,
+      maxY,
+      cz - half,
+      cx - half,
+      maxY,
+      cz + half,
+    ];
+
+    // 1. _batchid あり: 傾斜地の上下 2 棟（T.P.+35m / +24m）＋車道重複 1 棟＋除外ボックス重複 1 棟
+    const posA = buildBoxVerts(440, 35, 55, -1510); // 生存: 高さ 20m
+    const posB = buildBoxVerts(480, 24, 36, -1520); // 生存: 高さ 12m
+    const posRoad = buildBoxVerts(650, 32, 48, -1508); // 第一京浜車道上 -> 除外
+    const posExcl = buildBoxVerts(500, 30, 50, -860); // tokyo 除外領域内 -> 除外
+
+    const mergedPos = new Float32Array([...posA, ...posB, ...posRoad, ...posExcl]);
+    const batchIds = new Float32Array([
+      0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3,
+    ]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(mergedPos, 3));
+    geo.setAttribute("_batchid", new THREE.BufferAttribute(batchIds, 1));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
+    const root = new THREE.Group();
+    root.add(mesh);
+
+    const res = groundB3dmSceneToWorldTerrain(root, {
+      rtcCenter: null,
+      layer: "bldg_lod2",
+      mode: "hybrid",
+      exclusionBoxes: [{ minX: -345, maxX: 820, minZ: -880, maxZ: 920 }],
+      sampleGroundY: () => 0,
+      isBlockedByRoad: (x, z, r) => Math.abs(x - 650) <= 12 + r && z < -766,
+    });
+
+    expect(res.groundedBuildings).toBe(2);
+    expect(res.culledBuildings).toBe(2);
+    expect(res.floatingBuildings).toBe(0);
+    expect(res.maxFloatAboveGroundM).toBe(0);
+    expect(res.survivingTriangles).toBe(4);
+    expect(mesh.visible).toBe(true);
+
+    // 生存した 2 棟（batch 0, 1）双方が y = -0.65m へ厳密接地し、建物高さ（20m / 12m）が保存されていること
+    const posAttr = geo.getAttribute("position");
+    const minMaxForBatch = (targetBid: number): { minY: number; maxY: number } => {
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < posAttr.count; i++) {
+        if (Math.round(batchIds[i]) !== targetBid) continue;
+        const y = posAttr.getY(i);
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      return { minY, maxY };
+    };
+    const b0 = minMaxForBatch(0);
+    const b1 = minMaxForBatch(1);
+    expect(Math.abs(b0.minY - -0.65)).toBeLessThan(1e-4);
+    expect(Math.abs(b0.maxY - 19.35)).toBeLessThan(1e-4);
+    expect(Math.abs(b1.minY - -0.65)).toBeLessThan(1e-4);
+    expect(Math.abs(b1.maxY - 11.35)).toBeLessThan(1e-4);
+    geo.dispose();
+
+    // 2. _batchid なし（面ごとに頂点分割された実 BoxGeometry 2 棟の結合）でも Union-Find + 頂点ウェルディングで 2 棟が個別に接地すること
+    const box1 = new THREE.BoxGeometry(12, 14, 12).toNonIndexed();
+    box1.translate(420, 39, -1550); // y ∈ [32, 46]
+    const box2 = new THREE.BoxGeometry(12, 10, 12).toNonIndexed();
+    box2.translate(460, 46, -1560); // y ∈ [41, 51]
+    const p1 = box1.getAttribute("position").array as Float32Array;
+    const p2 = box2.getAttribute("position").array as Float32Array;
+    const ufPos = new Float32Array(p1.length + p2.length);
+    ufPos.set(p1, 0);
+    ufPos.set(p2, p1.length);
+    const ufGeo = new THREE.BufferGeometry();
+    ufGeo.setAttribute("position", new THREE.BufferAttribute(ufPos, 3));
+    const ufMesh = new THREE.Mesh(ufGeo, new THREE.MeshStandardMaterial());
+    const ufRoot = new THREE.Group();
+    ufRoot.add(ufMesh);
+    const ufRes = groundB3dmSceneToWorldTerrain(ufRoot, {
+      rtcCenter: null,
+      layer: "bldg_lod2",
+      mode: "hybrid",
+      exclusionBoxes: [],
+      sampleGroundY: () => 0,
+      isBlockedByRoad: () => false,
+    });
+    expect(ufRes.groundedBuildings).toBe(2);
+    expect(ufRes.floatingBuildings).toBe(0);
+    expect(ufRes.maxFloatAboveGroundM).toBe(0);
+    box1.dispose();
+    box2.dispose();
+    ufGeo.dispose();
+
+    // 3. 橋脚を持たない空中橋梁スラブ (brid_lod2) は宙浮き防止のため完全除外されること
+    const bridGeo = new THREE.BoxGeometry(24, 1.5, 10).toNonIndexed();
+    bridGeo.translate(440, 45.75, -1510); // y ∈ [45, 46.5]
+    const bridMesh = new THREE.Mesh(bridGeo, new THREE.MeshStandardMaterial());
+    const bridRoot = new THREE.Group();
+    bridRoot.add(bridMesh);
+    const bridRes = groundB3dmSceneToWorldTerrain(bridRoot, {
+      rtcCenter: null,
+      layer: "brid_lod2",
+      mode: "full_lod2",
+      exclusionBoxes: [],
+      sampleGroundY: () => 0,
+      isBlockedByRoad: () => false,
+    });
+    expect(bridRes.culledBuildings).toBe(1);
+    expect(bridRes.survivingTriangles).toBe(0);
+    expect(bridMesh.visible).toBe(false);
+    bridGeo.dispose();
+
+    // 4. マルチプリミティブ構成（無テクスチャ下層 Primitive 0 + 実写テクスチャ上層 Primitive 1 が同一 _batchid=7 を共有）で
+    // 上下プリミティブが単一 deltaY で結合維持され、片側だけ浮いたりズレたりしないことを保証する
+    const mpLower = new THREE.BoxGeometry(16, 15, 16).toNonIndexed();
+    mpLower.translate(450, 37.5, -1580); // y ∈ [30, 45]
+    mpLower.setAttribute(
+      "_batchid",
+      new THREE.BufferAttribute(
+        new Float32Array(mpLower.getAttribute("position").count).fill(7),
+        1,
+      ),
+    );
+    const mpUpper = new THREE.BoxGeometry(12, 40, 12).toNonIndexed();
+    mpUpper.translate(450, 65, -1580); // y ∈ [45, 85]
+    mpUpper.setAttribute(
+      "_batchid",
+      new THREE.BufferAttribute(
+        new Float32Array(mpUpper.getAttribute("position").count).fill(7),
+        1,
+      ),
+    );
+    const mpRoot = new THREE.Group();
+    mpRoot.add(
+      new THREE.Mesh(mpLower, new THREE.MeshStandardMaterial()),
+      new THREE.Mesh(mpUpper, new THREE.MeshStandardMaterial()),
+    );
+    const mpRes = groundB3dmSceneToWorldTerrain(mpRoot, {
+      rtcCenter: null,
+      layer: "bldg_lod2",
+      mode: "hybrid",
+      exclusionBoxes: [],
+      sampleGroundY: () => 0,
+      isBlockedByRoad: () => false,
+    });
+    expect(mpRes.groundedBuildings).toBe(1);
+    expect(mpRes.floatingBuildings).toBe(0);
+    // 下層は [-0.65, 14.35]、上層は下層の上端 [14.35, 54.35] に 0.000m 誤差で接続していること
+    expect(Math.abs(mpLower.boundingBox!.min.y - -0.65)).toBeLessThan(1e-4);
+    expect(Math.abs(mpLower.boundingBox!.max.y - 14.35)).toBeLessThan(1e-4);
+    expect(Math.abs(mpUpper.boundingBox!.min.y - 14.35)).toBeLessThan(1e-4);
+    expect(Math.abs(mpUpper.boundingBox!.max.y - 54.35)).toBeLessThan(1e-4);
+    mpLower.dispose();
+    mpUpper.dispose();
   });
 
   it("GsiAerialGroundSystem が渋谷起伏地形へ正規化空中写真 UV を割り当て、UrbanStreetscapeSystem が車道クリアランス違反ゼロで街並みを構築することを保証する", () => {
