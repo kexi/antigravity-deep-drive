@@ -127,6 +127,8 @@ describe("大東京実測オープンデータ統合・街並みリアル化・3
     expect(publicAssetsYaml).toContain("/models/street_tree_zelkova.glb");
     expect(publicAssetsYaml).toContain("/models/street_tree_sakura.glb");
     expect(publicAssetsYaml).toContain("/models/urban_street_props.glb");
+    expect(publicAssetsYaml).toContain("/models/npc_vehicles.glb");
+    expect(publicAssetsYaml).toContain("/models/urban_trains.glb");
     expect(parsedBundle.aerialMosaics.global.texturePath).toBe("/textures/tokyo_aerial_base.jpg");
     expect(parsedBundle.aerialMosaics.marunouchi.texturePath).toBe(
       "/textures/marunouchi_aerial_base.jpg",
@@ -526,5 +528,83 @@ describe("大東京実測オープンデータ統合・街並みリアル化・3
     expect(parseAppUrlQuery("?plateau3dtiles=full").plateau3dTiles).toBe("full_lod2");
     expect(parseAppUrlQuery("?plateau3dtiles=off").plateau3dTiles).toBe("off");
     expect(parseAppUrlQuery("?plateau3dtiles=1").plateau3dTiles).toBe("hybrid");
+  });
+
+  it("Blender 生成 urban_trains.glb が全3車種6アーキタイプ33パーツ・Draco圧縮・車輪接地 Y=0.000m を満たし、UrbanTransitSystem へ安全統合できることを保証する", async () => {
+    const fsSpec = "node:fs";
+    const nodeFs = (await import(/* @vite-ignore */ fsSpec)) as {
+      readFileSync: (fileUrl: URL) => Uint8Array;
+    };
+    const glbUrl = new URL("../../public/models/urban_trains.glb", import.meta.url);
+    const buf = nodeFs.readFileSync(glbUrl);
+    const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    expect(view.getUint32(0, true)).toBe(0x46546c67);
+    const jsonLen = view.getUint32(12, true);
+    const gltf = JSON.parse(
+      new TextDecoder().decode(new Uint8Array(buf.buffer, buf.byteOffset + 20, jsonLen)).trim(),
+    ) as {
+      extensionsUsed?: string[];
+      nodes?: Array<{ name?: string }>;
+      accessors?: Array<{ type?: string; min?: number[]; max?: number[] }>;
+    };
+    expect(gltf.extensionsUsed ?? []).toContain("KHR_draco_mesh_compression");
+
+    const prefixes = [
+      { prefix: "TrainCommuterLead", hasHeadlight: true },
+      { prefix: "TrainCommuterMid", hasHeadlight: false },
+      { prefix: "TrainShinkansenLead", hasHeadlight: true },
+      { prefix: "TrainShinkansenMid", hasHeadlight: false },
+      { prefix: "TrainMonorailLead", hasHeadlight: true },
+      { prefix: "TrainMonorailMid", hasHeadlight: false },
+    ] as const;
+
+    const nodeNames = new Set((gltf.nodes ?? []).map((n) => n.name ?? ""));
+    const expectedParts: string[] = [];
+    for (const spec of prefixes) {
+      const parts = spec.hasHeadlight
+        ? ["Body", "Stripe", "Window", "Roof", "Bogie", "Headlight"]
+        : ["Body", "Stripe", "Window", "Roof", "Bogie"];
+      for (const p of parts) {
+        const meshName = `${spec.prefix}_${p}`;
+        expectedParts.push(meshName);
+        expect(nodeNames.has(meshName), `Missing mesh node ${meshName} in urban_trains.glb`).toBe(
+          true,
+        );
+      }
+    }
+
+    const vec3Mins = (gltf.accessors ?? [])
+      .filter((a) => a.type === "VEC3" && Array.isArray(a.min) && a.min.length === 3)
+      .map((a) => a.min![1]);
+    expect(Math.abs(Math.min(...vec3Mins))).toBeLessThan(1e-3);
+
+    setUrbanOpenDataForTest(parsedBundle);
+    const transit = new UrbanTransitSystem({ deferGlbLoads: true });
+    transit.buildFromOpenData();
+    expect(transit.getModelSource()).toBe("fallback_box");
+
+    const syntheticScene = new THREE.Group();
+    for (const partName of expectedParts) {
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      geo.translate(0, 0.5, 0); // min.y === 0.000m
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
+      mesh.name = partName;
+      syntheticScene.add(mesh);
+    }
+
+    expect(transit.applyLoadedGlbScene(syntheticScene)).toBe(true);
+    expect(transit.getModelSource()).toBe("blender_glb");
+    expect(transit.getTrackSupportAudit().maxWheelToRailGapM).toBeLessThan(1e-5);
+
+    transit.setNightFactor(0.95);
+    transit.update(0.25);
+    for (const child of syntheticScene.children) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        (child.material as THREE.Material).dispose();
+      }
+    }
+    transit.dispose();
+    setUrbanOpenDataForTest(FALLBACK_URBAN_OPEN_DATA);
   });
 });

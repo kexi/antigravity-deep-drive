@@ -68,10 +68,18 @@ verify-all:
 # 3DモデルアセットをBlenderでプロシージャル生成してGLB形式でエクスポートする
 model-assets:
     uv run --script blender/scripts/generate_vehicle_model.py
+    uv run --script blender/scripts/generate_npc_vehicles.py
+    uv run --script blender/scripts/generate_rail_vehicles.py
     uv run --script blender/scripts/generate_tokyo_station.py
     uv run --script blender/scripts/generate_shibuya_stream.py
     uv run --script blender/scripts/generate_street_tree.py
     uv run --script blender/scripts/generate_guardrail.py
+
+# 全車両モデル（自車・NPC 4車種・都市鉄道 3車種）をBlenderで生成してGLB出力する
+generate-vehicles:
+    uv run --script blender/scripts/generate_vehicle_model.py
+    uv run --script blender/scripts/generate_npc_vehicles.py
+    uv run --script blender/scripts/generate_rail_vehicles.py
 
 # 行幸通りイチョウ街路樹3DモデルをBlenderでプロシージャル生成してGLB形式でエクスポートする
 generate-tree:

@@ -3,6 +3,29 @@ import * as THREE from "three";
 import { NpcTrafficSystem, isNpcSpawnBlockedByView } from "../city/npcTrafficSystem";
 import type { LaneGraph, LaneGraphEdge } from "../roads/lanes/laneSchema";
 
+async function parseGlbJsonChunk(relativeUrl: string): Promise<{
+  extensionsUsed?: string[];
+  nodes?: Array<{ name?: string }>;
+  meshes?: Array<{ name?: string }>;
+  accessors?: Array<{ type?: string; min?: number[]; max?: number[] }>;
+}> {
+  const fsSpec = "node:fs";
+  const nodeFs = (await import(/* @vite-ignore */ fsSpec)) as {
+    readFileSync: (fileUrl: URL) => Uint8Array;
+  };
+  const glbUrl = new URL(relativeUrl, import.meta.url);
+  const buf = nodeFs.readFileSync(glbUrl);
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  expect(view.getUint32(0, true)).toBe(0x46546c67); // "glTF"
+  expect(view.getUint32(4, true)).toBe(2);
+  const jsonLen = view.getUint32(12, true);
+  expect(view.getUint32(16, true)).toBe(0x4e4f534a); // "JSON"
+  const jsonText = new TextDecoder().decode(
+    new Uint8Array(buf.buffer, buf.byteOffset + 20, jsonLen),
+  );
+  return JSON.parse(jsonText.trim());
+}
+
 function createTestLaneGraph(): LaneGraph {
   const samples = [];
   for (let i = 0; i <= 10; i++) {
@@ -325,6 +348,86 @@ describe("NpcTrafficSystem - Instanced NPC交通車両システム仕様検証",
 
     expect(sawBridgeMiddle).toBe(true);
     expect(maxStepJump).toBeLessThan(3.0);
+    traffic.dispose();
+  });
+
+  it("Blender 生成 npc_vehicles.glb が全4車種27パーツ・Draco圧縮・タイヤ底面 Y=0.000m を満たし、applyLoadedGlbScene で Blender インスタンシングへ安全切替できることを保証する", async () => {
+    const gltf = await parseGlbJsonChunk("../../public/models/npc_vehicles.glb");
+    expect(gltf.extensionsUsed ?? []).toContain("KHR_draco_mesh_compression");
+
+    const expectedParts = [
+      "NpcSedan_Body",
+      "NpcSedan_Glass",
+      "NpcSedan_Trim",
+      "NpcSedan_Metal",
+      "NpcSedan_Headlight",
+      "NpcSedan_Taillight",
+      "NpcTaxi_Body",
+      "NpcTaxi_Glass",
+      "NpcTaxi_Trim",
+      "NpcTaxi_Metal",
+      "NpcTaxi_Headlight",
+      "NpcTaxi_Taillight",
+      "NpcTaxi_RoofSign",
+      "NpcVan_Body",
+      "NpcVan_Glass",
+      "NpcVan_Trim",
+      "NpcVan_Metal",
+      "NpcVan_Headlight",
+      "NpcVan_Taillight",
+      "NpcBus_Body",
+      "NpcBus_Glass",
+      "NpcBus_Trim",
+      "NpcBus_Metal",
+      "NpcBus_Stripe",
+      "NpcBus_LedDisplay",
+      "NpcBus_Headlight",
+      "NpcBus_Taillight",
+    ] as const;
+
+    const nodeNames = new Set((gltf.nodes ?? []).map((n) => n.name ?? ""));
+    for (const partName of expectedParts) {
+      expect(nodeNames.has(partName), `Missing mesh node ${partName} in npc_vehicles.glb`).toBe(
+        true,
+      );
+    }
+
+    // タイヤを含む最小 Y（glTF Y-up 接地高）が 0.000m に厳密一致すること
+    const vec3Mins = (gltf.accessors ?? [])
+      .filter((a) => a.type === "VEC3" && Array.isArray(a.min) && a.min.length === 3)
+      .map((a) => a.min![1]);
+    expect(vec3Mins.length).toBeGreaterThan(0);
+    expect(Math.abs(Math.min(...vec3Mins))).toBeLessThan(1e-3);
+
+    // applyLoadedGlbScene による Blender GLB インスタンシング切替＆更新＆破棄の動作保証
+    const graph = createTestLaneGraph();
+    const traffic = new NpcTrafficSystem(graph, { maxVehicles: 12, deferGlbLoads: true });
+    expect(traffic.getModelSource()).toBe("fallback_box");
+
+    const syntheticGlbScene = new THREE.Group();
+    for (const partName of expectedParts) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());
+      mesh.name = partName;
+      syntheticGlbScene.add(mesh);
+    }
+
+    expect(traffic.applyLoadedGlbScene(syntheticGlbScene)).toBe(true);
+    expect(traffic.getModelSource()).toBe("blender_glb");
+
+    traffic.update({
+      dt: 0.032,
+      playerPos: new THREE.Vector3(0, 0, 50),
+      headlightsOn: true,
+      nightFactor: 0.85,
+    });
+    expect(traffic.getActiveCount()).toBeGreaterThan(0);
+
+    for (const child of syntheticGlbScene.children) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        (child.material as THREE.Material).dispose();
+      }
+    }
     traffic.dispose();
   });
 });

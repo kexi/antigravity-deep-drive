@@ -19,6 +19,33 @@ models:
       headlightR: "Headlight_Right"
     fallbackColor: 0x1133aa
 
+  - id: "npc_vehicles"
+    path: "/models/npc_vehicles.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      sedanBody: "NpcSedan_Body"
+      taxiBody: "NpcTaxi_Body"
+      taxiRoofSign: "NpcTaxi_RoofSign"
+      vanBody: "NpcVan_Body"
+      busBody: "NpcBus_Body"
+      busStripe: "NpcBus_Stripe"
+      busLedDisplay: "NpcBus_LedDisplay"
+    fallbackColor: 0x9aa4b2
+
+  - id: "urban_trains"
+    path: "/models/urban_trains.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      commuterLeadBody: "TrainCommuterLead_Body"
+      commuterMidBody: "TrainCommuterMid_Body"
+      shinkansenLeadBody: "TrainShinkansenLead_Body"
+      shinkansenMidBody: "TrainShinkansenMid_Body"
+      monorailLeadBody: "TrainMonorailLead_Body"
+      monorailMidBody: "TrainMonorailMid_Body"
+    fallbackColor: 0xd8dee6
+
   - id: "tokyo_station"
     path: "/models/tokyo_station.glb"
     scale: [1.0, 1.0, 1.0]

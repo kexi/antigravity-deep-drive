@@ -15,7 +15,7 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 53本）
+## 現行アーキテクチャ SSOT（Active: 54本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
 - [075-photorealistic-texture-overhaul-and-hidpi-crispness.md](./075-photorealistic-texture-overhaul-and-hidpi-crispness.md): 全テクスチャ実写刷新・2Kベクター標識化・2xスーパーサンプリング＆HiDPI鮮明化オーバーホール
@@ -51,6 +51,7 @@ trust_signals:
 - [064-intersection-sidewalk-continuity-and-arbitrary-angle-connectors.md](./064-intersection-sidewalk-continuity-and-arbitrary-angle-connectors.md): 交差点歩道の完全連続化・L字外周歩道・T字端キャップクリッピング・任意角度歩道コネクタ設計
 
 ### 車両・物理・当たり判定・コックピット
+- [076-blender-all-vehicles-npc-and-rail-modeling.md](./076-blender-all-vehicles-npc-and-rail-modeling.md): 全車両 Blender 3Dモデリング（NPC 4車種・都市鉄道 3車種6アーキタイプ）と 360度収束レビュー統合
 - [061-blender-toyota-crown-sedan-class-a-sculpted-overhaul.md](./061-blender-toyota-crown-sedan-class-a-sculpted-overhaul.md): Blender MCP トヨタ クラウン セダン (AZSH32) Class-A 曲面オーバーホールと4ラウンド360度収束レビュー
 - [062-crown-sedan-realistic-vehicle-mass-and-dynamics.md](./062-crown-sedan-realistic-vehicle-mass-and-dynamics.md): トヨタ クラウン セダン (AZSH32, 1,980 kg FR) 実車質量・重心・慣性モーメント・荷重移動物理オーバーホール
 - [063-comprehensive-object-and-glb-trimesh-collisions.md](./063-comprehensive-object-and-glb-trimesh-collisions.md): 都市・道路・GLB建築物全域の当たり判定網羅修正と地上帯 Trimesh コライダー統合

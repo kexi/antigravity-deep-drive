@@ -527,6 +527,8 @@ async function bootstrap(): Promise<void> {
     plateau3dTilesGroundingAudit: plateau3dTiles.getGroundingAudit(),
     gsiAerialLiveTiles: gsiAerialGround.getLoadedLiveTileCount(),
     npcFleet: npcTraffic.getFleetBreakdown(),
+    npcModelSource: npcTraffic.getModelSource(),
+    transitModelSource: urbanTransit.getModelSource(),
   });
   let laneDebugOverlayGroup: THREE.Group | null = null;
   const setDebugLanesVisible = (enabled: boolean): boolean => {

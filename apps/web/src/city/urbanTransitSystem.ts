@@ -1,14 +1,43 @@
 import * as THREE from "three";
+import { assetManager } from "../assets/assetManager";
+import { createGltfLoader } from "../assets/gltfLoaderFactory";
 import { logger } from "../core/logger";
 import { sampleShibuyaTerrainY } from "../openData/gsiPlateauLoader";
 import { getUrbanOpenData, type UrbanRailwayRecord } from "../openData/urbanOpenData";
 import type { GraphicsQuality } from "../types";
+
+export type UrbanTrainModelSource = "fallback_box" | "blender_glb";
+type TrainArchetypeKey =
+  | "commuterLead"
+  | "commuterMid"
+  | "shinkansenLead"
+  | "shinkansenMid"
+  | "monorailLead"
+  | "monorailMid";
+
+interface TrainArchetypeInstancedPool {
+  readonly body: THREE.InstancedMesh;
+  readonly stripe: THREE.InstancedMesh;
+  readonly window: THREE.InstancedMesh;
+  readonly roof: THREE.InstancedMesh;
+  readonly bogie: THREE.InstancedMesh;
+  readonly headlight?: THREE.InstancedMesh;
+}
+
+interface TrainCarGlbSlot {
+  readonly archetype: TrainArchetypeKey;
+  readonly instanceIndex: number;
+  readonly isLeadingEnd: boolean;
+  readonly isTrailingEnd: boolean;
+}
 
 export interface UrbanTransitOptions {
   /** 任意座標の地表 Y 座標 (m) を返すコールバック（渋谷盆地起伏や橋脚接地計算用） */
   readonly sampleGroundY?: (x: number, z: number) => number;
   /** 車道・交差点内部に橋脚が立たないようにするための回避コールバック */
   readonly isBlockedByRoad?: (x: number, z: number, clearanceM: number) => boolean;
+  /** Node 単体テスト等向けに非同期 GLB ロードを抑止する */
+  readonly deferGlbLoads?: boolean;
 }
 
 export interface UrbanTransitStats {
@@ -500,6 +529,37 @@ function resolveSegmentSupportMode(
   return track.isElevated ? "generated_viaduct" : "ground_ballast";
 }
 
+function resolveTrainArchetype(
+  kind: UrbanRailwayRecord["kind"],
+  isEndCar: boolean,
+): TrainArchetypeKey {
+  if (kind === "shinkansen") {
+    return isEndCar ? "shinkansenLead" : "shinkansenMid";
+  }
+  if (kind === "yurikamome") {
+    return isEndCar ? "monorailLead" : "monorailMid";
+  }
+  return isEndCar ? "commuterLead" : "commuterMid";
+}
+
+function extractBakedRailGeometries(root: THREE.Object3D): Map<string, THREE.BufferGeometry> {
+  root.updateMatrixWorld(true);
+  const byName = new Map<string, THREE.BufferGeometry>();
+  root.traverse((obj) => {
+    const isMesh = obj instanceof THREE.Mesh && obj.geometry instanceof THREE.BufferGeometry;
+    if (!isMesh) {
+      return;
+    }
+    const geo = obj.geometry.clone();
+    geo.applyMatrix4(obj.matrixWorld);
+    if (!geo.getAttribute("normal")) {
+      geo.computeVertexNormals();
+    }
+    byName.set(obj.name, geo);
+  });
+  return byName;
+}
+
 /**
  * 1:1 密着高架橋（桁・防音壁・スチールレール・地面接地コンクリート橋脚/跨道ラーメン橋脚）＆
  * 地上バラスト軌道を同時構築し、そのレール上面上だけを電車編成が走行する都市鉄道システム。
@@ -514,6 +574,7 @@ export class UrbanTransitSystem {
 
   private readonly sampleGroundY: (x: number, z: number) => number;
   private readonly isBlockedByRoad: (x: number, z: number, clearanceM: number) => boolean;
+  private readonly deferGlbLoads: boolean;
 
   private tracks: CompiledRailTrack[] = [];
   private trains: ActiveTrainAgent[] = [];
@@ -533,18 +594,36 @@ export class UrbanTransitSystem {
   private roofInst: THREE.InstancedMesh | null = null;
   private headLightInst: THREE.InstancedMesh | null = null;
 
+  private bogieMat: THREE.MeshStandardMaterial | null = null;
+  private bodyMat: THREE.MeshStandardMaterial | null = null;
+  private stripeMat: THREE.MeshStandardMaterial | null = null;
   private windowMat: THREE.MeshStandardMaterial | null = null;
+  private roofMat: THREE.MeshStandardMaterial | null = null;
   private headLightMat: THREE.MeshStandardMaterial | null = null;
+
+  private glbGroup: THREE.Group | null = null;
+  private glbPools: Partial<Record<TrainArchetypeKey, TrainArchetypeInstancedPool>> | null = null;
+  private carGlbSlots: TrainCarGlbSlot[] = [];
+  private modelSource: UrbanTrainModelSource = "fallback_box";
+  private readonly glbGeometries: THREE.BufferGeometry[] = [];
+
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
 
   private nightFactor = 0.0;
+  private isDisposed = false;
   private readonly dummy = new THREE.Object3D();
+  private readonly hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
   constructor(options: UrbanTransitOptions = {}) {
     this.group.name = "UrbanTransitSystem";
     this.sampleGroundY = options.sampleGroundY ?? ((x, z) => sampleShibuyaTerrainY(x, z));
     this.isBlockedByRoad = options.isBlockedByRoad ?? (() => false);
+    this.deferGlbLoads = options.deferGlbLoads ?? false;
+  }
+
+  public getModelSource(): UrbanTrainModelSource {
+    return this.modelSource;
   }
 
   public getStats(): UrbanTransitStats {
@@ -765,7 +844,11 @@ export class UrbanTransitSystem {
       roughness: 0.2,
       metalness: 0.1,
     });
+    this.bogieMat = bogieMat;
+    this.bodyMat = bodyMat;
+    this.stripeMat = stripeMat;
     this.windowMat = windowMat;
+    this.roofMat = roofMat;
     this.headLightMat = headLightMat;
     this.ownedMaterials.push(bogieMat, bodyMat, stripeMat, windowMat, roofMat, headLightMat);
 
@@ -831,6 +914,251 @@ export class UrbanTransitSystem {
         ...this.getStats(),
       },
     );
+
+    const shouldLoadGlb = typeof window !== "undefined" && !this.deferGlbLoads;
+    if (shouldLoadGlb) {
+      void this.loadBlenderUrbanTrainsGlb();
+    }
+  }
+
+  /**
+   * Blender で 360度収束モデリングした `urban_trains.glb`（E235通勤車・N700S新幹線・ゆりかもめ7500系）を
+   * 非同期ロードし、全路線の車両 InstancedMesh 群をスカルプト3Dモデルへ差し替える。
+   */
+  private async loadBlenderUrbanTrainsGlb(): Promise<void> {
+    if (this.isDisposed || this.totalCars === 0) {
+      return;
+    }
+    const url = assetManager.resolveAssetUrl("/models/urban_trains.glb");
+    try {
+      const loader = createGltfLoader({ withDraco: true });
+      const gltf = await loader.loadAsync(url);
+      if (this.isDisposed) {
+        return;
+      }
+      this.applyLoadedGlbScene(gltf.scene);
+    } catch (err) {
+      logger.warn(
+        "transit",
+        "urban_transit_glb_fallback",
+        "Failed to load urban_trains.glb; keeping fallback train meshes",
+        {
+          url,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      );
+    }
+  }
+
+  /**
+   * ロード済み `urban_trains.glb` シーンから 6 アーキタイプ（先頭/中間 × 通勤・新幹線・ゆりかもめ）を抽出し、
+   * 路線別 InstancedMesh 群へ切り替える。
+   */
+  public applyLoadedGlbScene(scene: THREE.Object3D): boolean {
+    const canApply =
+      !this.isDisposed &&
+      this.totalCars > 0 &&
+      this.bogieMat !== null &&
+      this.bodyMat !== null &&
+      this.stripeMat !== null &&
+      this.windowMat !== null &&
+      this.roofMat !== null &&
+      this.headLightMat !== null;
+    if (!canApply) {
+      return false;
+    }
+
+    const geoMap = extractBakedRailGeometries(scene);
+    const prefixByKey: Readonly<
+      Record<TrainArchetypeKey, { prefix: string; hasHeadlight: boolean }>
+    > = {
+      commuterLead: { prefix: "TrainCommuterLead", hasHeadlight: true },
+      commuterMid: { prefix: "TrainCommuterMid", hasHeadlight: false },
+      shinkansenLead: { prefix: "TrainShinkansenLead", hasHeadlight: true },
+      shinkansenMid: { prefix: "TrainShinkansenMid", hasHeadlight: false },
+      monorailLead: { prefix: "TrainMonorailLead", hasHeadlight: true },
+      monorailMid: { prefix: "TrainMonorailMid", hasHeadlight: false },
+    };
+
+    const allArchetypes: readonly TrainArchetypeKey[] = [
+      "commuterLead",
+      "commuterMid",
+      "shinkansenLead",
+      "shinkansenMid",
+      "monorailLead",
+      "monorailMid",
+    ];
+    for (let i = 0; i < allArchetypes.length; i++) {
+      const spec = prefixByKey[allArchetypes[i]];
+      const requiredParts = spec.hasHeadlight
+        ? ["Body", "Stripe", "Window", "Roof", "Bogie", "Headlight"]
+        : ["Body", "Stripe", "Window", "Roof", "Bogie"];
+      for (let p = 0; p < requiredParts.length; p++) {
+        const meshName = `${spec.prefix}_${requiredParts[p]}`;
+        if (!geoMap.has(meshName)) {
+          for (const geo of geoMap.values()) {
+            geo.dispose();
+          }
+          return false;
+        }
+      }
+    }
+
+    this.disposeGlbResources();
+
+    // 各編成の各車両を先頭/中間アーキタイプへ割り当て（編成の最後尾車両も先頭車を180°反転して両端流線形化）
+    const counts: Record<TrainArchetypeKey, number> = {
+      commuterLead: 0,
+      commuterMid: 0,
+      shinkansenLead: 0,
+      shinkansenMid: 0,
+      monorailLead: 0,
+      monorailMid: 0,
+    };
+    const slots: TrainCarGlbSlot[] = [];
+    for (let tIdx = 0; tIdx < this.trains.length; tIdx++) {
+      const tr = this.trains[tIdx].track;
+      const carCount = tr.livery.carCount;
+      for (let c = 0; c < carCount; c++) {
+        const isLeadingEnd = c === 0;
+        const isTrailingEnd = c === carCount - 1 && carCount > 1;
+        const archetype = resolveTrainArchetype(tr.kind, isLeadingEnd || isTrailingEnd);
+        const instanceIndex = counts[archetype];
+        counts[archetype] += 1;
+        slots.push({ archetype, instanceIndex, isLeadingEnd, isTrailingEnd });
+      }
+    }
+
+    const glbGroup = new THREE.Group();
+    glbGroup.name = "UrbanTrainsBlenderGlbGroup";
+    const pools: Partial<Record<TrainArchetypeKey, TrainArchetypeInstancedPool>> = {};
+    const usedGeoNames = new Set<string>();
+    let maxBogieGap = 0.0;
+
+    for (let i = 0; i < allArchetypes.length; i++) {
+      const key = allArchetypes[i];
+      const count = counts[key];
+      if (count <= 0) {
+        continue;
+      }
+      const spec = prefixByKey[key];
+      const takeGeo = (suffix: string): THREE.BufferGeometry => {
+        const name = `${spec.prefix}_${suffix}`;
+        usedGeoNames.add(name);
+        const geo = geoMap.get(name)!;
+        this.glbGeometries.push(geo);
+        return geo;
+      };
+
+      const bogieGeo = takeGeo("Bogie");
+      bogieGeo.computeBoundingBox();
+      const bogieGap = Math.abs(bogieGeo.boundingBox?.min.y ?? 0);
+      if (bogieGap > maxBogieGap) {
+        maxBogieGap = bogieGap;
+      }
+
+      const body = new THREE.InstancedMesh(takeGeo("Body"), this.bodyMat!, count);
+      const stripe = new THREE.InstancedMesh(takeGeo("Stripe"), this.stripeMat!, count);
+      const windowMesh = new THREE.InstancedMesh(takeGeo("Window"), this.windowMat!, count);
+      const roof = new THREE.InstancedMesh(takeGeo("Roof"), this.roofMat!, count);
+      const bogie = new THREE.InstancedMesh(bogieGeo, this.bogieMat!, count);
+      body.name = `Glb_${spec.prefix}_Body`;
+      stripe.name = `Glb_${spec.prefix}_Stripe`;
+      windowMesh.name = `Glb_${spec.prefix}_Window`;
+      roof.name = `Glb_${spec.prefix}_Roof`;
+      bogie.name = `Glb_${spec.prefix}_Bogie`;
+
+      const poolMeshes: THREE.InstancedMesh[] = [body, stripe, windowMesh, roof, bogie];
+      let headlight: THREE.InstancedMesh | undefined;
+      if (spec.hasHeadlight) {
+        headlight = new THREE.InstancedMesh(takeGeo("Headlight"), this.headLightMat!, count);
+        headlight.name = `Glb_${spec.prefix}_Headlight`;
+        poolMeshes.push(headlight);
+      }
+
+      for (let m = 0; m < poolMeshes.length; m++) {
+        poolMeshes[m].frustumCulled = false;
+        poolMeshes[m].instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        glbGroup.add(poolMeshes[m]);
+      }
+
+      pools[key] = { body, stripe, window: windowMesh, roof, bogie, headlight };
+    }
+
+    for (const [name, geo] of geoMap.entries()) {
+      if (!usedGeoNames.has(name)) {
+        geo.dispose();
+      }
+    }
+
+    // 路線別の車体・帯・屋根カラーを全スロットへ反映
+    const colorTmp = new THREE.Color();
+    let slotCursor = 0;
+    for (let tIdx = 0; tIdx < this.trains.length; tIdx++) {
+      const liv = this.trains[tIdx].track.livery;
+      for (let c = 0; c < liv.carCount; c++) {
+        const slot = slots[slotCursor];
+        const pool = pools[slot.archetype];
+        if (pool) {
+          colorTmp.setHex(liv.bodyColor);
+          pool.body.setColorAt(slot.instanceIndex, colorTmp);
+          colorTmp.setHex(liv.stripeColor);
+          pool.stripe.setColorAt(slot.instanceIndex, colorTmp);
+          colorTmp.setHex(liv.roofColor);
+          pool.roof.setColorAt(slot.instanceIndex, colorTmp);
+        }
+        slotCursor += 1;
+      }
+    }
+    for (let i = 0; i < allArchetypes.length; i++) {
+      const pool = pools[allArchetypes[i]];
+      if (!pool) continue;
+      if (pool.body.instanceColor) pool.body.instanceColor.needsUpdate = true;
+      if (pool.stripe.instanceColor) pool.stripe.instanceColor.needsUpdate = true;
+      if (pool.roof.instanceColor) pool.roof.instanceColor.needsUpdate = true;
+    }
+
+    this.glbGroup = glbGroup;
+    this.glbPools = pools;
+    this.carGlbSlots = slots;
+    this.measuredWheelToRailGapM = maxBogieGap;
+    this.modelSource = "blender_glb";
+    this.group.add(glbGroup);
+
+    // フォールバックの箱車両を非表示化（グループ構成の互換性は維持）
+    if (this.bogieInst) this.bogieInst.visible = false;
+    if (this.bodyInst) this.bodyInst.visible = false;
+    if (this.stripeInst) this.stripeInst.visible = false;
+    if (this.windowInst) this.windowInst.visible = false;
+    if (this.roofInst) this.roofInst.visible = false;
+    if (this.headLightInst) this.headLightInst.visible = false;
+
+    this.update(0.0);
+    logger.info(
+      "transit",
+      "urban_transit_glb_loaded",
+      "Switched urban rail fleet to Blender sculpted GLB",
+      {
+        archetypes: Object.keys(pools),
+        totalCars: this.totalCars,
+        measuredWheelToRailGapM: Number(this.measuredWheelToRailGapM.toFixed(5)),
+      },
+    );
+    return true;
+  }
+
+  private disposeGlbResources(): void {
+    if (this.glbGroup) {
+      this.glbGroup.removeFromParent();
+      this.glbGroup = null;
+    }
+    for (let i = 0; i < this.glbGeometries.length; i++) {
+      this.glbGeometries[i].dispose();
+    }
+    this.glbGeometries.length = 0;
+    this.glbPools = null;
+    this.carGlbSlots = [];
+    this.modelSource = "fallback_box";
   }
 
   /**
@@ -1187,41 +1515,85 @@ export class UrbanTransitSystem {
         const carDist = train.progressM - train.direction * c * (liv.carLengthM + 0.7);
         const isFullySupportedOnTrack =
           carDist >= halfCarLen && carDist <= train.track.totalLength - halfCarLen;
+        let headingYaw = 0;
+        let headingPitch = 0;
         if (!isFullySupportedOnTrack) {
           this.dummy.position.set(0, -500, 0);
           this.dummy.scale.set(0.001, 0.001, 0.001);
           this.dummy.rotation.set(0, 0, 0);
         } else {
           const pose = sampleTrackAt(train.track, carDist);
-          const headingYaw = pose.yaw + (train.direction < 0 ? Math.PI : 0);
-          const headingPitch = train.direction < 0 ? -pose.pitch : pose.pitch;
+          headingYaw = pose.yaw + (train.direction < 0 ? Math.PI : 0);
+          headingPitch = train.direction < 0 ? -pose.pitch : pose.pitch;
           this.dummy.position.set(pose.x, pose.y, pose.z);
           this.dummy.rotation.set(headingPitch, headingYaw, 0, "YXZ");
           this.dummy.scale.set(liv.carWidthM, liv.carHeightM, liv.carLengthM);
         }
         this.dummy.updateMatrix();
-        this.bogieInst!.setMatrixAt(carCursor, this.dummy.matrix);
-        this.bodyInst!.setMatrixAt(carCursor, this.dummy.matrix);
-        this.stripeInst!.setMatrixAt(carCursor, this.dummy.matrix);
-        this.windowInst!.setMatrixAt(carCursor, this.dummy.matrix);
-        this.roofInst!.setMatrixAt(carCursor, this.dummy.matrix);
-        const isLeadCar = c === 0;
-        if (isLeadCar) {
-          this.headLightInst!.setMatrixAt(tIdx, this.dummy.matrix);
+
+        if (this.glbPools && carCursor < this.carGlbSlots.length) {
+          const slot = this.carGlbSlots[carCursor];
+          const pool = this.glbPools[slot.archetype];
+          if (pool) {
+            // 最後尾の先頭車は 180° 反転して新幹線・通勤電車の両端に流線形先頭顔/ノーズを配置する
+            if (isFullySupportedOnTrack && slot.isTrailingEnd) {
+              this.dummy.rotation.set(-headingPitch, headingYaw + Math.PI, 0, "YXZ");
+              this.dummy.updateMatrix();
+            }
+            const mat = isFullySupportedOnTrack ? this.dummy.matrix : this.hiddenMatrix;
+            pool.bogie.setMatrixAt(slot.instanceIndex, mat);
+            pool.body.setMatrixAt(slot.instanceIndex, mat);
+            pool.stripe.setMatrixAt(slot.instanceIndex, mat);
+            pool.window.setMatrixAt(slot.instanceIndex, mat);
+            pool.roof.setMatrixAt(slot.instanceIndex, mat);
+            if (pool.headlight) {
+              pool.headlight.setMatrixAt(
+                slot.instanceIndex,
+                isFullySupportedOnTrack && slot.isLeadingEnd ? mat : this.hiddenMatrix,
+              );
+            }
+          }
+        } else {
+          this.bogieInst!.setMatrixAt(carCursor, this.dummy.matrix);
+          this.bodyInst!.setMatrixAt(carCursor, this.dummy.matrix);
+          this.stripeInst!.setMatrixAt(carCursor, this.dummy.matrix);
+          this.windowInst!.setMatrixAt(carCursor, this.dummy.matrix);
+          this.roofInst!.setMatrixAt(carCursor, this.dummy.matrix);
+          const isLeadCar = c === 0;
+          if (isLeadCar) {
+            this.headLightInst!.setMatrixAt(tIdx, this.dummy.matrix);
+          }
         }
         carCursor += 1;
       }
     }
 
-    this.bogieInst!.instanceMatrix.needsUpdate = true;
-    this.bodyInst!.instanceMatrix.needsUpdate = true;
-    this.stripeInst!.instanceMatrix.needsUpdate = true;
-    this.windowInst!.instanceMatrix.needsUpdate = true;
-    this.roofInst!.instanceMatrix.needsUpdate = true;
-    this.headLightInst!.instanceMatrix.needsUpdate = true;
+    if (this.glbPools) {
+      const poolList = Object.values(this.glbPools);
+      for (let i = 0; i < poolList.length; i++) {
+        const pool = poolList[i];
+        if (!pool) continue;
+        pool.bogie.instanceMatrix.needsUpdate = true;
+        pool.body.instanceMatrix.needsUpdate = true;
+        pool.stripe.instanceMatrix.needsUpdate = true;
+        pool.window.instanceMatrix.needsUpdate = true;
+        pool.roof.instanceMatrix.needsUpdate = true;
+        if (pool.headlight) {
+          pool.headlight.instanceMatrix.needsUpdate = true;
+        }
+      }
+    } else {
+      this.bogieInst!.instanceMatrix.needsUpdate = true;
+      this.bodyInst!.instanceMatrix.needsUpdate = true;
+      this.stripeInst!.instanceMatrix.needsUpdate = true;
+      this.windowInst!.instanceMatrix.needsUpdate = true;
+      this.roofInst!.instanceMatrix.needsUpdate = true;
+      this.headLightInst!.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private clearMeshes(): void {
+    this.disposeGlbResources();
     this.group.clear();
     for (let i = 0; i < this.ownedGeometries.length; i++) {
       this.ownedGeometries[i].dispose();
@@ -1237,7 +1609,11 @@ export class UrbanTransitSystem {
     this.windowInst = null;
     this.roofInst = null;
     this.headLightInst = null;
+    this.bogieMat = null;
+    this.bodyMat = null;
+    this.stripeMat = null;
     this.windowMat = null;
+    this.roofMat = null;
     this.headLightMat = null;
     this.auditEntries = [];
     this.builtViaductDeckCount = 0;
@@ -1249,6 +1625,7 @@ export class UrbanTransitSystem {
   }
 
   public dispose(): void {
+    this.isDisposed = true;
     this.clearMeshes();
     this.tracks = [];
     this.trains = [];
