@@ -1,4 +1,9 @@
 import * as THREE from "three";
+import {
+  configureSharpTexture,
+  createHiResCanvas2D,
+  SHARP_JP_FONT_FAMILY,
+} from "../textures/canvasTextureUtils";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
 import type { LaneArrowType } from "./lanes/laneSchema";
 import { applyRoadProp3DTexture } from "./roadProps";
@@ -62,12 +67,30 @@ export class JapaneseRoadSigns {
     const { material, texture } = factory();
     material.userData.isSharedSignMaterial = true;
     if (texture) {
+      configureSharpTexture(texture, { anisotropy: 16 });
       texture.userData.isSharedTexture = true;
       this.ownedTextures.add(texture);
     }
     this.ownedMaterials.add(material);
     this.signFaceMaterialCache.set(cacheKey, material);
     return material;
+  }
+
+  /**
+   * 論理寸法 `(width, height)` に対して 2x スーパーサンプリング Canvas を生成する。
+   */
+  private createSignCanvas(
+    width: number,
+    height: number,
+  ): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null } {
+    const hiRes = createHiResCanvas2D(width, height, 2);
+    if (hiRes) {
+      return { canvas: hiRes.canvas, ctx: hiRes.ctx };
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    return { canvas, ctx: canvas.getContext("2d") };
   }
 
   public getCachedSignMaterialCount(): number {
@@ -183,11 +206,12 @@ if (signCamDist < 65.0) {
     signHeightSignal = mix(hairline, signWeathered, 0.4);
   } else {
     // 標識表面（大型青看板・規制/警戒/指示標識）：高輝度ガラスビーズ＆マイクロプリズム再帰反射粒子
+    // Why 微細変調を抑えるか: 看板上の細い日本語文字・矢印エッジが 3D ノイズで滲むのを防ぐため
     vec3 signViewDir = normalize(cameraPosition - vSignWorldPos);
     float retroView = pow(clamp(abs(signViewDir.z) * 0.75 + 0.25, 0.0, 1.0), 1.2);
-    float microPrism = smoothstep(0.54, 0.93, signBead) * retroView;
-    float filmMod = 0.96 + (signFilm - 0.5) * 0.07 + microPrism * 0.14;
-    diffuseColor.rgb *= clamp(filmMod, 0.88, 1.18);
+    float microPrism = smoothstep(0.58, 0.94, signBead) * retroView;
+    float filmMod = 0.985 + (signFilm - 0.5) * 0.03 + microPrism * 0.06;
+    diffuseColor.rgb *= clamp(filmMod, 0.94, 1.08);
     signHeightSignal = mix(signBead, signFilm, 0.5);
   }
 }`,
@@ -216,7 +240,7 @@ if (signCamDist < 65.0) {
 if (signCamDist < 42.0) {
   vec3 dSignPosDx = dFdx(vSignWorldPos);
   vec3 dSignPosDy = dFdy(vSignWorldPos);
-  float signBumpAmp = (uRoadSignMode == 2) ? 0.12 : 0.18;
+  float signBumpAmp = (uRoadSignMode == 2) ? 0.03 : 0.18;
   vec3 signPerturb = (dSignPosDx * dFdx(signHeightSignal) + dSignPosDy * dFdy(signHeightSignal)) * signBumpAmp;
   normal = normalize(normal + signPerturb);
 }`,
@@ -476,10 +500,7 @@ if (signCamDist < 42.0) {
     const frontMat = this.getOrCreateCachedSignMaterial(primaryCacheKey, () => {
       let signTex: THREE.Texture;
       if (hasDocument) {
-        const canvas = document.createElement("canvas");
-        canvas.width = 1024;
-        canvas.height = 780;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(1024, 780);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           // 千代田区高輝度再帰反射シートの鮮やかな案内標識ブルー（#0052ac）
@@ -499,9 +520,9 @@ if (signCamDist < 42.0) {
           // 1. 上部中央：直進方面（漢字＋英語併記、直進矢印先端の真上）
           const straightJa = options.straightText ?? "皇居・大手町";
           const straightEn = options.straightEn ?? "Imperial Palace / Otemachi";
-          ctx!.font = "bold 62px sans-serif";
+          ctx!.font = `800 62px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText(straightJa, 512, 106, 860);
-          ctx!.font = "bold 32px sans-serif";
+          ctx!.font = `700 32px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText(straightEn, 512, 154, 860);
 
           // 2. 中央縦軸の太い直進矢印（下端 y=718 から上端矢尻 y=178 まで貫通）
@@ -537,16 +558,16 @@ if (signCamDist < 42.0) {
           const leftJa = options.leftText ?? "日比谷";
           const leftEn = options.leftEn ?? "Hibiya";
           ctx!.fillStyle = "#ffffff";
-          ctx!.font = "bold 54px sans-serif";
+          ctx!.font = `800 54px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText(leftJa, 246, 442, 380);
-          ctx!.font = "bold 28px sans-serif";
+          ctx!.font = `700 28px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText(leftEn, 246, 488, 380);
 
           const rightJa = options.rightText ?? "大手町・神田";
           const rightEn = options.rightEn ?? "Otemachi / Kanda";
-          ctx!.font = "bold 54px sans-serif";
+          ctx!.font = `800 54px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText(rightJa, 778, 442, 380);
-          ctx!.font = "bold 28px sans-serif";
+          ctx!.font = `700 28px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText(rightEn, 778, 488, 380);
 
           // 5. 矢印軸上の路線番号バッジ（都道ヘキサ［404］・国道おにぎり［1］）と交差点名白ピル
@@ -570,7 +591,7 @@ if (signCamDist < 42.0) {
           ctx!.lineWidth = 4;
           ctx!.stroke();
           ctx!.fillStyle = "#0052ac";
-          ctx!.font = "bold 33px sans-serif";
+          ctx!.font = `800 33px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText(intersectionName, centerShaftX, crossY + 12, 168);
         }
 
@@ -586,11 +607,12 @@ if (signCamDist < 42.0) {
         map: signTex,
         emissive: new THREE.Color(0xffffff),
         emissiveMap: signTex,
-        // Why not: 全面均一の高い emissiveIntensity だけに頼ると、上部外照灯（SpotLight）の照射グラデーションが潰れて「ライトが光源になっていない」不自然な見た目になるため、
-        // ベース再帰反射は 0.22 に抑え、上部2灯の SpotLight 実光源で看板表面を直接照らす。
-        emissiveIntensity: 0.22,
-        roughness: 0.36,
-        metalness: 0.05,
+        // Why not: 全面均一の高い emissiveIntensity や過大な SpotLight (旧 22.0) にすると、
+        // 青看板の白文字が HDR Bloom しきい値を超えて白飛び・滲みを起こすため、
+        // 再帰反射ベースは 0.14・外照 SpotLight は 2.6 に抑えて漢字のコントラストを鮮明に保つ。
+        emissiveIntensity: 0.14,
+        roughness: 0.42,
+        metalness: 0.04,
       });
       this.applyRoadSign3DTexture(mat, "sign-face");
       return { material: mat, texture: signTex };
@@ -609,8 +631,8 @@ if (signCamDist < 42.0) {
     const lampBulbMat = new THREE.MeshStandardMaterial({
       color: 0xfffbeb,
       emissive: new THREE.Color(0xfef08a),
-      emissiveIntensity: 2.6,
-      roughness: 0.15,
+      emissiveIntensity: 1.35,
+      roughness: 0.18,
       metalness: 0.05,
       toneMapped: false,
     });
@@ -658,8 +680,8 @@ if (signCamDist < 42.0) {
 
         group.add(hoodGroup);
 
-        // 3. 看板表面（z = 0.205）および直下路面を実際に照らす Three.js SpotLight 実光源
-        const spotLight = new THREE.SpotLight(0xfff7ed, 22.0, 9.5, Math.PI / 2.15, 0.72, 1.2);
+        // 3. 看板表面（z = 0.205）を白飛び・Bloom滲みさせずに自然に照らす Three.js SpotLight 実光源
+        const spotLight = new THREE.SpotLight(0xfff7ed, 2.6, 8.5, Math.PI / 2.2, 0.78, 1.6);
         spotLight.name = `OverheadSignSpotLight_${boardTag}_${i}`;
         spotLight.position.set(lampX, boardTopY + 0.1, 0.82);
         spotLight.castShadow = false;
@@ -689,10 +711,7 @@ if (signCamDist < 42.0) {
       const laneMat = this.getOrCreateCachedSignMaterial(laneCacheKey, () => {
         let laneTex: THREE.Texture;
         if (hasDocument) {
-          const laneCanvas = document.createElement("canvas");
-          laneCanvas.width = 768;
-          laneCanvas.height = 384;
-          const lCtx = laneCanvas.getContext("2d");
+          const { canvas: laneCanvas, ctx: lCtx } = this.createSignCanvas(768, 384);
           const hasLaneCtx = Boolean(lCtx);
           if (hasLaneCtx) {
             lCtx!.fillStyle = "#0052ac";
@@ -716,11 +735,11 @@ if (signCamDist < 42.0) {
 
               lCtx!.fillStyle = "#ffffff";
               lCtx!.textAlign = "center";
-              lCtx!.font = "bold 34px sans-serif";
+              lCtx!.font = `800 34px ${SHARP_JP_FONT_FAMILY}`;
               lCtx!.fillText(options.leftText ?? "左折・直進", 192, 78, 340);
               lCtx!.fillText(options.straightText ?? "直進・右折", 576, 78, 340);
 
-              lCtx!.font = "bold 20px sans-serif";
+              lCtx!.font = `700 20px ${SHARP_JP_FONT_FAMILY}`;
               lCtx!.fillText(options.leftEn ?? "Left / Straight", 192, 114, 340);
               lCtx!.fillText(options.straightEn ?? "Straight / Right", 576, 114, 340);
 
@@ -750,12 +769,12 @@ if (signCamDist < 42.0) {
 
               lCtx!.fillStyle = "#ffffff";
               lCtx!.textAlign = "center";
-              lCtx!.font = "bold 31px sans-serif";
+              lCtx!.font = `800 31px ${SHARP_JP_FONT_FAMILY}`;
               lCtx!.fillText(options.leftText ?? "日比谷・霞が関", 128, 78, 224);
               lCtx!.fillText(options.straightText ?? "皇居・内堀通", 384, 78, 224);
               lCtx!.fillText(options.rightText ?? "大手町・東京駅", 640, 78, 224);
 
-              lCtx!.font = "bold 19px sans-serif";
+              lCtx!.font = `700 19px ${SHARP_JP_FONT_FAMILY}`;
               lCtx!.fillText(options.leftEn ?? "Hibiya", 128, 112, 224);
               lCtx!.fillText(options.straightEn ?? "Uchibori-dori", 384, 112, 224);
               lCtx!.fillText(options.rightEn ?? "Otemachi", 640, 112, 224);
@@ -779,9 +798,9 @@ if (signCamDist < 42.0) {
           map: laneTex,
           emissive: new THREE.Color(0xffffff),
           emissiveMap: laneTex,
-          emissiveIntensity: 0.22,
-          roughness: 0.36,
-          metalness: 0.05,
+          emissiveIntensity: 0.14,
+          roughness: 0.42,
+          metalness: 0.04,
         });
         this.applyRoadSign3DTexture(mat, "sign-face");
         return { material: mat, texture: laneTex };
@@ -834,10 +853,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       const mat = this.getOrCreateCachedSignMaterial("stop", () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 512;
-        canvas.height = 444; // 三角比率 (sqrt(3)/2)
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(512, 444); // 三角比率 (sqrt(3)/2)
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           // 赤地逆三角形
@@ -857,9 +873,9 @@ if (signCamDist < 42.0) {
           // 文字「止まれ」 & 「STOP」
           ctx!.fillStyle = "#ffffff";
           ctx!.textAlign = "center";
-          ctx!.font = "bold 96px sans-serif";
+          ctx!.font = `900 96px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText("止まれ", 256, 175);
-          ctx!.font = "bold 64px sans-serif";
+          ctx!.font = `800 64px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText("STOP", 256, 280);
         }
 
@@ -919,10 +935,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       const mat = this.getOrCreateCachedSignMaterial("no-entry", () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 256;
-        canvas.height = 256;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(256, 256);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           // 赤丸
@@ -989,10 +1002,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       const mat = this.getOrCreateCachedSignMaterial(`direction:${direction}`, () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 256;
-        canvas.height = 256;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(256, 256);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           // 青丸
@@ -1062,10 +1072,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       const mat = this.getOrCreateCachedSignMaterial("warning-signal", () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 256;
-        canvas.height = 256;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(256, 256);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           // 黄色ひし形（45度回転した正方形）
@@ -1158,10 +1165,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       const mat = this.getOrCreateCachedSignMaterial("crosswalk", () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 256;
-        canvas.height = 256;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(256, 256);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           // 青色五角形（家型・屋根型）
@@ -1272,10 +1276,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       const mat = this.getOrCreateCachedSignMaterial(`street-name:${nameJa}|${nameEn}`, () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 512;
-        canvas.height = 160;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(512, 160);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           ctx!.fillStyle = "#00428a"; // 道路標識ブルー
@@ -1287,9 +1288,9 @@ if (signCamDist < 42.0) {
 
           ctx!.fillStyle = "#ffffff";
           ctx!.textAlign = "center";
-          ctx!.font = "bold 50px sans-serif";
+          ctx!.font = `800 50px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText(nameJa, 256, 68);
-          ctx!.font = "bold 24px sans-serif";
+          ctx!.font = `700 24px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.fillText(nameEn, 256, 122);
         }
 
@@ -1504,7 +1505,7 @@ if (signCamDist < 42.0) {
     ctx.stroke();
 
     ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 26px sans-serif";
+    ctx.font = `800 26px ${SHARP_JP_FONT_FAMILY}`;
     ctx.textAlign = "center";
     ctx.fillText(routeNum, x, y + 9);
   }
@@ -1545,10 +1546,7 @@ if (signCamDist < 42.0) {
       () => {
         let tex: THREE.Texture | undefined;
         if (hasDocument) {
-          const canvas = document.createElement("canvas");
-          canvas.width = 256;
-          canvas.height = 256;
-          const ctx = canvas.getContext("2d");
+          const { canvas, ctx } = this.createSignCanvas(256, 256);
           const hasCtx = ctx !== null;
           if (hasCtx) {
             // 白外縁
@@ -1635,10 +1633,7 @@ if (signCamDist < 42.0) {
       const mat = this.getOrCreateCachedSignMaterial(
         `no-parking:${isNoStopping ? "stopping" : "parking"}`,
         () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = 256;
-          canvas.height = 256;
-          const ctx = canvas.getContext("2d");
+          const { canvas, ctx } = this.createSignCanvas(256, 256);
           const hasCtx = Boolean(ctx);
           if (hasCtx) {
             // 白外縁
@@ -1729,10 +1724,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       const mat = this.getOrCreateCachedSignMaterial("no-u-turn", () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 256;
-        canvas.height = 256;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(256, 256);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           // 赤外枠
@@ -1830,10 +1822,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       const mat = this.getOrCreateCachedSignMaterial("one-way", () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 384;
-        canvas.height = 168;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(384, 168);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           ctx!.fillStyle = "#1d4ed8";
@@ -1921,13 +1910,10 @@ if (signCamDist < 42.0) {
       const mat = this.getOrCreateCachedSignMaterial(
         `lane-direction:${resolvedArrows.join(",")}`,
         () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = resolvedLanes >= 4 ? 640 : 512;
-          canvas.height = 360;
-          const ctx = canvas.getContext("2d");
+          const cw = resolvedLanes >= 4 ? 640 : 512;
+          const { canvas, ctx } = this.createSignCanvas(cw, 360);
           const hasCtx = Boolean(ctx);
           if (hasCtx) {
-            const cw = canvas.width;
             ctx!.fillStyle = "#00428a";
             ctx!.fillRect(0, 0, cw, 360);
 
@@ -2046,10 +2032,7 @@ if (signCamDist < 42.0) {
       const mat = this.getOrCreateCachedSignMaterial(
         `intersection-name:${nameJa}|${nameEn}`,
         () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = 512;
-          canvas.height = 172;
-          const ctx = canvas.getContext("2d");
+          const { canvas, ctx } = this.createSignCanvas(512, 172);
           const hasCtx = Boolean(ctx);
           if (hasCtx) {
             ctx!.fillStyle = "#ffffff";
@@ -2061,9 +2044,9 @@ if (signCamDist < 42.0) {
 
             ctx!.fillStyle = "#00428a";
             ctx!.textAlign = "center";
-            ctx!.font = "bold 52px sans-serif";
+            ctx!.font = `800 52px ${SHARP_JP_FONT_FAMILY}`;
             ctx!.fillText(nameJa, 256, 76);
-            ctx!.font = "bold 28px sans-serif";
+            ctx!.font = `700 28px ${SHARP_JP_FONT_FAMILY}`;
             ctx!.fillText(nameEn, 256, 132);
           }
 
@@ -2187,10 +2170,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     const zebraMat = this.getOrCreateCachedSignMaterial(`delineator-zebra:${hasDocument}`, () => {
       if (hasDocument) {
-        const canvas = document.createElement("canvas");
-        canvas.width = 128;
-        canvas.height = 384;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(128, 384);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           ctx!.fillStyle = "#facc15";
@@ -2280,10 +2260,7 @@ if (signCamDist < 42.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       const mat = this.getOrCreateCachedSignMaterial(`aux-plate:${text}`, () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 256;
-        canvas.height = 96;
-        const ctx = canvas.getContext("2d");
+        const { canvas, ctx } = this.createSignCanvas(256, 96);
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           ctx!.fillStyle = "#ffffff";
@@ -2294,7 +2271,7 @@ if (signCamDist < 42.0) {
           ctx!.strokeRect(4, 4, 248, 88);
 
           ctx!.fillStyle = "#1e293b";
-          ctx!.font = "bold 36px sans-serif";
+          ctx!.font = `800 36px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.textAlign = "center";
           ctx!.textBaseline = "middle";
           ctx!.fillText(text, 128, 48);

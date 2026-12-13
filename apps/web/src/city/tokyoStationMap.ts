@@ -367,6 +367,28 @@ export class TokyoStationMap {
     return tex;
   }
 
+  /**
+   * GLB 埋め込み済み旧テクスチャを最新の高精細・AF16 共有テクスチャへ安全に差し替える。
+   * Why not `if (!stdMat.map)` のままにしないか:
+   * `shibuya_stream.glb` に旧版の低解像度・文字崩れ看板テクスチャが埋め込まれていると、
+   * `/textures/shibuya/*.jpg` を刷新しても画面へ反映されず異方性フィルタリングも効かないため。
+   */
+  private assignSharedGlbMap(
+    stdMat: THREE.MeshStandardMaterial,
+    id: Parameters<typeof shibuyaTextureManager.getGlbTexture>[0],
+  ): THREE.Texture {
+    const sharedTex = this.getSharedGlbTexture(id);
+    const prevMap = stdMat.map;
+    const shouldDisposePrev = Boolean(
+      prevMap && prevMap !== sharedTex && !this.isProtectedSharedTexture(prevMap),
+    );
+    if (shouldDisposePrev) {
+      prevMap!.dispose();
+    }
+    stdMat.map = sharedTex;
+    return sharedTex;
+  }
+
   private isProtectedSharedTexture(tex: THREE.Texture): boolean {
     const isData3D = Boolean(
       (tex as THREE.Texture & { isData3DTexture?: boolean }).isData3DTexture,
@@ -3837,13 +3859,11 @@ export class TokyoStationMap {
     // 3. 首都高速3号渋谷線 緑案内標識ボード（実写案内標識ストリートビューテクスチャ）
     const isShutokoGreenSign = matName.includes("ShutokoHighwayGreenSign");
     if (isShutokoGreenSign) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("shutokoSign");
-      }
+      this.assignSharedGlbMap(stdMat, "shutokoSign");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
-      const dayIntensity = 0.08;
-      const nightIntensity = 1.15;
+      const dayIntensity = 0.06;
+      const nightIntensity = 0.72;
       stdMat.emissiveIntensity = this.isNightActive ? nightIntensity : dayIntensity;
       stdMat.roughness = 0.28;
       stdMat.metalness = 0.12;
@@ -4028,13 +4048,11 @@ export class TokyoStationMap {
     // 13. QFRONT 巨大湾曲LEDビジョン「Q'S EYE」＆TSUTAYA実写ストリートビューテクスチャ
     const isQfrontMedia = matName.includes("ShibuyaQfrontMedia");
     if (isQfrontMedia) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("qfront");
-      }
+      this.assignSharedGlbMap(stdMat, "qfront");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
-      const dayIntensity = 0.9;
-      const nightIntensity = 1.75;
+      const dayIntensity = 0.52;
+      const nightIntensity = 1.05;
       stdMat.emissiveIntensity = this.isNightActive ? nightIntensity : dayIntensity;
       stdMat.roughness = 0.14;
       stdMat.metalness = 0.35;
@@ -4050,13 +4068,11 @@ export class TokyoStationMap {
     // 14. SHIBUYA109 円筒クラウン「109」ロゴ＆ファサード実写ストリートビューテクスチャ
     const is109Crown = matName.includes("Shibuya109Crown");
     if (is109Crown) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("shibuya109");
-      }
+      this.assignSharedGlbMap(stdMat, "shibuya109");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
-      const dayIntensity = 0.55;
-      const nightIntensity = 1.5;
+      const dayIntensity = 0.32;
+      const nightIntensity = 0.95;
       stdMat.emissiveIntensity = this.isNightActive ? nightIntensity : dayIntensity;
       stdMat.roughness = 0.22;
       stdMat.metalness = 0.38;
@@ -4072,13 +4088,11 @@ export class TokyoStationMap {
     // 15. 渋谷スクランブル交差点 屋外大型LEDビジョン＆ビルボード実写ストリートビューテクスチャ
     const isCrossingBillboard = matName.includes("ShibuyaCrossingBillboard");
     if (isCrossingBillboard) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("billboards");
-      }
+      this.assignSharedGlbMap(stdMat, "billboards");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
-      const dayIntensity = 0.85;
-      const nightIntensity = 1.85;
+      const dayIntensity = 0.55;
+      const nightIntensity = 1.05;
       stdMat.emissiveIntensity = this.isNightActive ? nightIntensity : dayIntensity;
       stdMat.roughness = 0.15;
       stdMat.metalness = 0.22;
@@ -4094,9 +4108,7 @@ export class TokyoStationMap {
     // 16. 渋谷スクランブルスクエア 東棟超高層ファサード実写ストリートビューテクスチャ
     const isScrambleSquareFacade = matName.includes("ShibuyaScrambleSquareFacade");
     if (isScrambleSquareFacade) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("scrambleSquare");
-      }
+      this.assignSharedGlbMap(stdMat, "scrambleSquare");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
       const dayIntensity = 0.1;
@@ -4116,13 +4128,11 @@ export class TokyoStationMap {
     // 17. 渋谷ストリーム 水流（Stream）千鳥ルーバーファサード実写ストリートビューテクスチャ
     const isStreamFacade = matName.includes("ShibuyaStreamFacade");
     if (isStreamFacade) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("stream");
-      }
+      this.assignSharedGlbMap(stdMat, "stream");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
-      const dayIntensity = 0.08;
-      const nightIntensity = 1.15;
+      const dayIntensity = 0.06;
+      const nightIntensity = 0.72;
       stdMat.emissiveIntensity = this.isNightActive ? nightIntensity : dayIntensity;
       stdMat.roughness = 0.24;
       stdMat.metalness = 0.32;
@@ -4138,9 +4148,7 @@ export class TokyoStationMap {
     // 18. MIYASHITA PARK 商業ファサード＆渋谷横丁実写ストリートビューテクスチャ
     const isMiyashitaParkFacade = matName.includes("ShibuyaMiyashitaParkFacade");
     if (isMiyashitaParkFacade) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("miyashitaPark");
-      }
+      this.assignSharedGlbMap(stdMat, "miyashitaPark");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
       const dayIntensity = 0.22;
@@ -4160,9 +4168,7 @@ export class TokyoStationMap {
     // 19. 明治通り・国道246号 沿道商業ビル（コンビニ・ドラッグストア・飲食店）実写ストリートビューテクスチャ
     const isCommercialFacade = matName.includes("ShibuyaCommercialFacade");
     if (isCommercialFacade) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("commercialFacade");
-      }
+      this.assignSharedGlbMap(stdMat, "commercialFacade");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
       const dayIntensity = 0.25;
@@ -4202,13 +4208,11 @@ export class TokyoStationMap {
     // 22. MAGNET by SHIBUYA109（旧109MEN'S）ガラスカーテンウォール＆渋谷駅前大型LEDビジョン実写ストリートビューテクスチャ
     const isMagnetFacade = matName.includes("ShibuyaMagnetFacade");
     if (isMagnetFacade) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("magnet");
-      }
+      this.assignSharedGlbMap(stdMat, "magnet");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
-      const dayIntensity = 0.35;
-      const nightIntensity = 1.75;
+      const dayIntensity = 0.28;
+      const nightIntensity = 1.05;
       stdMat.emissiveIntensity = this.isNightActive ? nightIntensity : dayIntensity;
       stdMat.roughness = 0.16;
       stdMat.metalness = 0.38;
@@ -4224,9 +4228,7 @@ export class TokyoStationMap {
     // 23. 渋谷マークシティ（イースト棟95.6m・ウエスト棟85m・空中回廊コンコース）アルミルーバー＆連窓実写ストリートビューテクスチャ
     const isMarkCityFacade = matName.includes("ShibuyaMarkCityFacade");
     if (isMarkCityFacade) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("markCity");
-      }
+      this.assignSharedGlbMap(stdMat, "markCity");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
       const dayIntensity = 0.12;
@@ -4246,13 +4248,11 @@ export class TokyoStationMap {
     // 24. 渋谷東映プラザ / ビックカメラ渋谷東口店（宮益坂下）大看板＆商業ファサード実写ストリートビューテクスチャ
     const isToeiBicFacade = matName.includes("ShibuyaToeiBicFacade");
     if (isToeiBicFacade) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("toeiBic");
-      }
+      this.assignSharedGlbMap(stdMat, "toeiBic");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
-      const dayIntensity = 0.38;
-      const nightIntensity = 1.8;
+      const dayIntensity = 0.32;
+      const nightIntensity = 1.05;
       stdMat.emissiveIntensity = this.isNightActive ? nightIntensity : dayIntensity;
       stdMat.roughness = 0.28;
       stdMat.metalness = 0.2;
@@ -4268,9 +4268,7 @@ export class TokyoStationMap {
     // 25. 道玄坂・宮益坂 沿道商業ビル（飲食店・ドラッグストア・雑居ビル）実写ストリートビューテクスチャ
     const isDogenzakaCommercialFacade = matName.includes("ShibuyaDogenzakaCommercialFacade");
     if (isDogenzakaCommercialFacade) {
-      if (!stdMat.map) {
-        stdMat.map = this.getSharedGlbTexture("dogenzakaCommercial");
-      }
+      this.assignSharedGlbMap(stdMat, "dogenzakaCommercial");
       stdMat.emissiveMap = stdMat.map;
       stdMat.emissive = new THREE.Color(0xffffff);
       const dayIntensity = 0.28;

@@ -1,4 +1,9 @@
 import * as THREE from "three";
+import {
+  configureSharpTexture,
+  createHiResCanvas2D,
+  SHARP_JP_FONT_FAMILY,
+} from "../../textures/canvasTextureUtils";
 import { applyRoadProp3DTexture } from "../roadProps";
 import {
   BarrierSummarySchema,
@@ -9,44 +14,31 @@ import {
 } from "./barrierSchema";
 
 function createCurveMirrorCautionTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(256, 96, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 96;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   ctx.fillStyle = "#facc15";
   ctx.fillRect(0, 0, 256, 96);
   ctx.strokeStyle = "#111827";
   ctx.lineWidth = 8;
   ctx.strokeRect(6, 6, 244, 84);
   ctx.fillStyle = "#111827";
-  ctx.font = "bold 46px sans-serif";
+  ctx.font = `900 46px ${SHARP_JP_FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("注  意", 128, 50);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 function createRedWhiteStripePoleTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(64, 256, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   ctx.fillStyle = "#eab308";
   ctx.fillRect(0, 0, 64, 256);
   // 日本の道路反射鏡標準の橙黄ポール＋黒反射警告帯
@@ -54,11 +46,9 @@ function createRedWhiteStripePoleTexture(): THREE.CanvasTexture | null {
   for (let y = 16; y < 120; y += 32) {
     ctx.fillRect(0, y, 64, 14);
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.needsUpdate = true;
   return tex;
 }
 

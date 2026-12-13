@@ -91,7 +91,7 @@ export class NavigationDisplay {
     tex.generateMipmaps = false;
     tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = 4;
+    tex.anisotropy = 16;
     this.texture = tex;
     this.render(this.lastVehicleState);
     return new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });

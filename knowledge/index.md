@@ -15,9 +15,10 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 52本）
+## 現行アーキテクチャ SSOT（Active: 53本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
+- [075-photorealistic-texture-overhaul-and-hidpi-crispness.md](./075-photorealistic-texture-overhaul-and-hidpi-crispness.md): 全テクスチャ実写刷新・2Kベクター標識化・2xスーパーサンプリング＆HiDPI鮮明化オーバーホール
 - [074-tokyo-urban-open-data-realism-and-3dtiles-integration.md](./074-tokyo-urban-open-data-realism-and-3dtiles-integration.md): 大東京マルチソース実測オープンデータ統合・街並みリアル化・PLATEAU 3D Tiles ストリーミング
 - [073-all-maps-plateau-2025-multi-district-integration.md](./073-all-maps-plateau-2025-multi-district-integration.md): Project PLATEAU 2025 全6ドライブエリア全面展開（Blender マルチ地区 LOD GLB & 統合ランタイム）
 - [069-full-modernization-overhaul.md](./069-full-modernization-overhaul.md): 全面モダン化リファクタリング（Phase 0〜3: 品質・単一GIS座標系・描画/物理/GLB最適化・テスト＆OKF基盤刷新）

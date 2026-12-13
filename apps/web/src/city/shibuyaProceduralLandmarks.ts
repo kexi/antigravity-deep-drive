@@ -2,6 +2,11 @@ import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { PuddleMaterial } from "../shaders/puddleShader";
 import { WaterSurfaceMaterial } from "../shaders/waterShader";
+import {
+  configureSharpTexture,
+  createHiResCanvas2D,
+  SHARP_JP_FONT_FAMILY,
+} from "../textures/canvasTextureUtils";
 import { shibuyaTextureManager } from "../textures/shibuyaTextureManager";
 import {
   getOpenDataCurvedRoadCorridors,
@@ -1282,12 +1287,12 @@ export class ShibuyaProceduralLandmarksBuilder {
       metalness: 0.12,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: shutokoSignTex,
-      emissiveIntensity: this.host.getIsNightActive() ? 1.15 : 0.08,
+      emissiveIntensity: this.host.getIsNightActive() ? 0.72 : 0.06,
     });
     this.host.shibuyaStreamEmissiveEntries.push({
       material: shutokoGreenSignMat,
-      dayIntensity: 0.08,
-      nightIntensity: 1.15,
+      dayIntensity: 0.06,
+      nightIntensity: 0.72,
     });
     this.host.applyArchitecture3DTexture(shutokoGreenSignMat, "anodized_metal");
 
@@ -2484,45 +2489,39 @@ export class ShibuyaProceduralLandmarksBuilder {
     stationLabel: string,
     routesText: string,
   ): THREE.CanvasTexture | null {
-    if (typeof document === "undefined") {
+    const w = 256;
+    const h = 512;
+    const hiRes = createHiResCanvas2D(w, h, 2);
+    if (!hiRes) {
       return null;
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 512;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      return null;
-    }
+    const { canvas, ctx } = hiRes;
     ctx.fillStyle = "#f8fafc";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = "#15803d";
-    ctx.fillRect(0, 0, canvas.width, 82);
+    ctx.fillRect(0, 0, w, 82);
     ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 20px sans-serif";
+    ctx.font = `800 20px ${SHARP_JP_FONT_FAMILY}`;
     ctx.textAlign = "center";
-    ctx.fillText("TOEI / TOKYU BUS", canvas.width / 2, 34);
-    ctx.font = "bold 16px sans-serif";
-    ctx.fillText(stationLabel, canvas.width / 2, 64, canvas.width - 20);
+    ctx.fillText("TOEI / TOKYU BUS", w / 2, 34);
+    ctx.font = `800 16px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText(stationLabel, w / 2, 64, w - 20);
 
     ctx.fillStyle = "#0f172a";
-    ctx.font = "bold 22px sans-serif";
-    ctx.fillText(routesText, canvas.width / 2, 130, canvas.width - 24);
+    ctx.font = `800 22px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText(routesText, w / 2, 130, w - 24);
     ctx.fillStyle = "#334155";
-    ctx.fillRect(18, 152, canvas.width - 36, 4);
-    ctx.font = "15px sans-serif";
+    ctx.fillRect(18, 152, w - 36, 4);
+    ctx.font = `600 15px ${SHARP_JP_FONT_FAMILY}`;
     ctx.textAlign = "left";
     for (let row = 0; row < 10; row++) {
       const y = 186 + row * 28;
       ctx.fillStyle = row % 2 === 0 ? "#e2e8f0" : "#f1f5f9";
-      ctx.fillRect(18, y - 18, canvas.width - 36, 24);
+      ctx.fillRect(18, y - 18, w - 36, 24);
       ctx.fillStyle = "#1e293b";
       ctx.fillText(`${7 + row} | 04  18  32  46  58`, 26, y);
     }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    return tex;
+    return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
   }
 
   /**
@@ -3735,78 +3734,74 @@ export class ShibuyaProceduralLandmarksBuilder {
     labelEn: string,
     accentHex: string,
   ): THREE.CanvasTexture | null {
-    if (typeof document === "undefined") {
+    const w = 128;
+    const h = 512;
+    const hiRes = createHiResCanvas2D(w, h, 2);
+    if (!hiRes) {
       return null;
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = 128;
-    canvas.height = 512;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      return null;
-    }
+    const { canvas, ctx } = hiRes;
     ctx.fillStyle = accentHex;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = "#f8fafc";
     ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+    ctx.strokeRect(8, 8, w - 16, h - 16);
 
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
-    ctx.font = "bold 46px sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.font = `900 46px ${SHARP_JP_FONT_FAMILY}`;
     const chars = Array.from(labelJa);
     const startY = 82;
     const stepY = Math.min(62, Math.floor(290 / Math.max(1, chars.length)));
     for (let i = 0; i < chars.length; i++) {
-      ctx.fillText(chars[i], canvas.width / 2, startY + i * stepY);
+      const ch = chars[i];
+      const isLongVowel = ch === "ー";
+      ctx.save();
+      ctx.translate(w / 2, startY + i * stepY);
+      if (isLongVowel) {
+        ctx.rotate(Math.PI / 2);
+      }
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
     }
 
     ctx.fillStyle = "#fde68a";
-    ctx.font = "bold 20px sans-serif";
-    ctx.fillText(labelEn, canvas.width / 2, canvas.height - 42, canvas.width - 20);
+    ctx.font = `800 20px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText(labelEn, w / 2, h - 42, w - 20);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    return tex;
+    return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
   }
 
   private jrGuardTextureCache = new Map<string, THREE.CanvasTexture>();
 
   private createJrGuardZebraTexture(): THREE.CanvasTexture | null {
-    const isDocUndefined = typeof document === "undefined";
-    if (isDocUndefined) {
-      return null;
-    }
     const cached = this.jrGuardTextureCache.get("zebra");
-    const hasCached = Boolean(cached);
-    if (hasCached) {
-      return cached!;
+    if (cached) {
+      return cached;
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 64;
-    const ctx = canvas.getContext("2d");
-    const hasCtx = Boolean(ctx);
-    if (!hasCtx) {
+    const w = 512;
+    const h = 64;
+    const hiRes = createHiResCanvas2D(w, h, 2);
+    if (!hiRes) {
       return null;
     }
+    const { canvas, ctx } = hiRes;
     // 黄色と黒の斜め45度警戒縞
-    ctx!.fillStyle = "#facc15";
-    ctx!.fillRect(0, 0, canvas.width, canvas.height);
-    ctx!.fillStyle = "#18181b";
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#18181b";
     const stripeWidth = 32;
-    for (let x = -canvas.height; x < canvas.width + canvas.height; x += stripeWidth * 2) {
-      ctx!.beginPath();
-      ctx!.moveTo(x, 0);
-      ctx!.lineTo(x + stripeWidth, 0);
-      ctx!.lineTo(x + stripeWidth - canvas.height, canvas.height);
-      ctx!.lineTo(x - canvas.height, canvas.height);
-      ctx!.closePath();
-      ctx!.fill();
+    for (let x = -h; x < w + h; x += stripeWidth * 2) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + stripeWidth, 0);
+      ctx.lineTo(x + stripeWidth - h, h);
+      ctx.lineTo(x - h, h);
+      ctx.closePath();
+      ctx.fill();
     }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.repeat.set(4, 1);
@@ -3815,88 +3810,71 @@ export class ShibuyaProceduralLandmarksBuilder {
   }
 
   private createJrGuardStationSignTexture(): THREE.CanvasTexture | null {
-    const isDocUndefined = typeof document === "undefined";
-    if (isDocUndefined) {
-      return null;
-    }
     const cached = this.jrGuardTextureCache.get("stationSign");
     if (cached) {
       return cached;
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = 768;
-    canvas.height = 160;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
+    const w = 768;
+    const h = 160;
+    const hiRes = createHiResCanvas2D(w, h, 2);
+    if (!hiRes) {
       return null;
     }
+    const { canvas, ctx } = hiRes;
     // JR東日本カラー基調（山手線ウグイス＋白帯＋紺文字）
     ctx.fillStyle = "#166534";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = "#84cc16";
-    ctx.fillRect(0, 128, canvas.width, 32);
+    ctx.fillRect(0, 128, w, 32);
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 6;
-    ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
+    ctx.strokeRect(10, 10, w - 20, h - 20);
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = 'bold 48px "Hiragino Sans", "Yu Gothic", sans-serif';
-    ctx.fillText("JR 渋谷駅  SHIBUYA STA.", canvas.width / 2, 56, canvas.width - 72);
+    ctx.font = `900 48px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText("JR 渋谷駅  SHIBUYA STA.", w / 2, 56, w - 72);
     ctx.fillStyle = "#fef08a";
-    ctx.font = 'bold 24px "Hiragino Sans", "Yu Gothic", sans-serif';
-    ctx.fillText(
-      "山手線・埼京線・湘南新宿ライン   SHIBUYA",
-      canvas.width / 2,
-      106,
-      canvas.width - 72,
-    );
+    ctx.font = `800 24px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText("山手線・埼京線・湘南新宿ライン   SHIBUYA", w / 2, 106, w - 72);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
     this.jrGuardTextureCache.set("stationSign", tex);
     return tex;
   }
 
   private createJrGuardClearanceTexture(): THREE.CanvasTexture | null {
-    const isDocUndefined = typeof document === "undefined";
-    if (isDocUndefined) {
-      return null;
-    }
     const cached = this.jrGuardTextureCache.get("clearance");
-    const hasCached = Boolean(cached);
-    if (hasCached) {
-      return cached!;
+    if (cached) {
+      return cached;
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 128;
-    const ctx = canvas.getContext("2d");
-    const hasCtx = Boolean(ctx);
-    if (!hasCtx) {
+    const w = 512;
+    const h = 128;
+    const hiRes = createHiResCanvas2D(w, h, 2);
+    if (!hiRes) {
       return null;
     }
+    const { canvas, ctx } = hiRes;
     // 白背景 + 赤と黄色の縁取り + 制限高 4.5M / CLEARANCE 4.5m
-    ctx!.fillStyle = "#ffffff";
-    ctx!.fillRect(0, 0, canvas.width, canvas.height);
-    ctx!.strokeStyle = "#dc2626";
-    ctx!.lineWidth = 8;
-    ctx!.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
-    ctx!.strokeStyle = "#facc15";
-    ctx!.lineWidth = 4;
-    ctx!.strokeRect(12, 12, canvas.width - 24, canvas.height - 24);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#dc2626";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+    ctx.strokeStyle = "#facc15";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(12, 12, w - 24, h - 24);
 
-    ctx!.fillStyle = "#18181b";
-    ctx!.textAlign = "center";
-    ctx!.textBaseline = "middle";
-    ctx!.font = 'bold 44px "Hiragino Sans", "Yu Gothic", sans-serif';
-    ctx!.fillText("高さ制限 4.5M", canvas.width / 2, 46);
-    ctx!.font = 'bold 26px "Hiragino Sans", "Yu Gothic", sans-serif';
-    ctx!.fillStyle = "#4b5563";
-    ctx!.fillText("CLEARANCE 4.5m", canvas.width / 2, 94);
+    ctx.fillStyle = "#18181b";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `900 44px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText("高さ制限 4.5M", w / 2, 46);
+    ctx.font = `800 26px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillStyle = "#4b5563";
+    ctx.fillText("CLEARANCE 4.5m", w / 2, 94);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
     this.jrGuardTextureCache.set("clearance", tex);
     return tex;
   }
@@ -3904,38 +3882,35 @@ export class ShibuyaProceduralLandmarksBuilder {
   private centerGaiTextureCache = new Map<string, THREE.CanvasTexture>();
 
   public createCenterGaiArchCanvasTexture(flipY: boolean): THREE.CanvasTexture | null {
-    if (typeof document === "undefined") {
-      return null;
-    }
     const cacheKey = `arch:${flipY ? "flip" : "glb"}`;
     const cached = this.centerGaiTextureCache.get(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const canvas = document.createElement("canvas");
-    canvas.width = 1024;
-    canvas.height = 256;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
+    const w = 1024;
+    const h = 256;
+    const hiRes = createHiResCanvas2D(w, h, 2);
+    if (!hiRes) {
       return null;
     }
+    const { canvas, ctx } = hiRes;
 
     // 渋谷センター街アーチ看板: コバルトブルー基調の明るいバックライト照明看板＋くっきりした和英表記
-    const bgGrad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    const bgGrad = ctx.createLinearGradient(0, 0, w, h);
     bgGrad.addColorStop(0, "#1d4ed8");
     bgGrad.addColorStop(0.5, "#2563eb");
     bgGrad.addColorStop(1, "#1e40af");
     ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, w, h);
 
     ctx.strokeStyle = "#38bdf8";
     ctx.lineWidth = 8;
-    ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
+    ctx.strokeRect(10, 10, w - 20, h - 20);
 
     ctx.strokeStyle = "#f59e0b";
     ctx.lineWidth = 4;
-    ctx.strokeRect(22, 22, canvas.width - 44, canvas.height - 44);
+    ctx.strokeRect(22, 22, w - 44, h - 44);
 
     // バスケットボールエンブレム（右側）
     ctx.fillStyle = "#ea580c";
@@ -3949,80 +3924,85 @@ export class ShibuyaProceduralLandmarksBuilder {
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = 'bold 28px "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif';
+    ctx.font = `900 28px ${SHARP_JP_FONT_FAMILY}`;
     ctx.fillText("CENTER", 908, 114);
     ctx.fillText("GAI", 908, 144);
 
-    // メイン看板テキスト（左〜中央）
+    // メイン看板テキスト（左〜中央、過度な shadowBlur=10 を廃止して輪郭を鮮明化）
     ctx.textAlign = "center";
     ctx.fillStyle = "#ffffff";
-    ctx.shadowColor = "rgba(56, 189, 248, 0.7)";
-    ctx.shadowBlur = 10;
-    ctx.font = 'bold 78px "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif';
+    ctx.shadowColor = "rgba(15, 23, 42, 0.55)";
+    ctx.shadowBlur = 3;
+    ctx.shadowOffsetY = 2;
+    ctx.font = `900 78px ${SHARP_JP_FONT_FAMILY}`;
     ctx.fillText("渋谷センター街", 448, 98);
 
     ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
     ctx.fillStyle = "#fde047";
-    ctx.font = 'bold 34px "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif';
+    ctx.font = `800 34px ${SHARP_JP_FONT_FAMILY}`;
     ctx.fillText("SHIBUYA CENTER-GAI  ・  バスケットボール通り", 448, 184);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.flipY = flipY;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    tex.needsUpdate = true;
+    const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), {
+      anisotropy: 16,
+      flipY,
+    });
     this.centerGaiTextureCache.set(cacheKey, tex);
     return tex;
   }
 
   public createCenterGaiBannerCanvasTexture(flipY: boolean): THREE.CanvasTexture | null {
-    if (typeof document === "undefined") {
-      return null;
-    }
     const cacheKey = `banner:${flipY ? "flip" : "glb"}`;
     const cached = this.centerGaiTextureCache.get(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 512;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
+    const w = 256;
+    const h = 512;
+    const hiRes = createHiResCanvas2D(w, h, 2);
+    if (!hiRes) {
       return null;
     }
+    const { canvas, ctx } = hiRes;
 
-    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, "#1d4ed8");
     grad.addColorStop(1, "#0f172a");
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, w, h);
 
     ctx.fillStyle = "#e11d48";
-    ctx.fillRect(0, 0, canvas.width, 64);
+    ctx.fillRect(0, 0, w, 64);
     ctx.strokeStyle = "#facc15";
     ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+    ctx.strokeRect(8, 8, w - 16, h - 16);
 
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = 'bold 26px "Hiragino Sans", sans-serif';
+    ctx.font = `900 26px ${SHARP_JP_FONT_FAMILY}`;
     ctx.fillText("WELCOME", 128, 34);
 
     const chars = ["渋", "谷", "セ", "ン", "タ", "ー", "街"];
     ctx.fillStyle = "#fef08a";
-    ctx.font = 'bold 50px "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif';
+    ctx.font = `900 50px ${SHARP_JP_FONT_FAMILY}`;
     for (let i = 0; i < chars.length; i++) {
-      ctx.fillText(chars[i], 128, 108 + i * 56);
+      const ch = chars[i];
+      const isLongVowel = ch === "ー";
+      ctx.save();
+      ctx.translate(128, 108 + i * 56);
+      if (isLongVowel) {
+        ctx.rotate(Math.PI / 2);
+      }
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
     }
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.flipY = flipY;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    tex.needsUpdate = true;
+    const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), {
+      anisotropy: 16,
+      flipY,
+    });
     this.centerGaiTextureCache.set(cacheKey, tex);
     return tex;
   }

@@ -116,7 +116,7 @@ export class GsiAerialGroundSystem {
     if (isBrowser) {
       const tex = this.textureLoader.load(assetManager.resolveAssetUrl(mosaics.global.texturePath));
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
+      tex.anisotropy = 16;
       globalMat.map = tex;
       this.baseTextures.push(tex);
     }
@@ -148,7 +148,7 @@ export class GsiAerialGroundSystem {
         assetManager.resolveAssetUrl(mosaics.marunouchi.texturePath),
       );
       mTex.colorSpace = THREE.SRGBColorSpace;
-      mTex.anisotropy = 4;
+      mTex.anisotropy = 16;
       maruMat.map = mTex;
       this.baseTextures.push(mTex);
     }
@@ -257,7 +257,7 @@ export class GsiAerialGroundSystem {
           return;
         }
         texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = 4;
+        texture.anisotropy = 16;
         texture.wrapS = THREE.ClampToEdgeWrapping;
         texture.wrapT = THREE.ClampToEdgeWrapping;
 

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { PuddleMaterial } from "../../shaders/puddleShader";
+import { configureSharpTexture, createHiResCanvas2D } from "../../textures/canvasTextureUtils";
 import { Procedural3DTextureGenerator } from "../../textures/procedural3DTexture";
 import { applyRoadProp3DTexture } from "../roadProps";
 import type { SidewalkPavingStyle } from "../types";
@@ -110,16 +111,11 @@ if (curbCamDist < 36.0) {
 }
 
 function createCatchBasinGrateTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(128, 256, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
 
   // 外枠の溶融亜鉛メッキ／鋳鉄フレーム
   ctx.fillStyle = "#525860";
@@ -148,11 +144,7 @@ function createCatchBasinGrateTexture(): THREE.CanvasTexture | null {
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, 120, 248);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 export interface SidewalkMaterialStats {

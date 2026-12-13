@@ -1,4 +1,9 @@
 import * as THREE from "three";
+import {
+  configureSharpTexture,
+  createHiResCanvas2D,
+  SHARP_JP_FONT_FAMILY,
+} from "../../textures/canvasTextureUtils";
 import { applyRoadProp3DTexture } from "../roadProps";
 import {
   RoadUtilityPlacementSchema,
@@ -9,16 +14,11 @@ import {
 } from "./utilitySchema";
 
 function createTokyoSakuraManholeTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(256, 256, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   ctx.fillStyle = "#3a4048";
   ctx.fillRect(0, 0, 256, 256);
 
@@ -41,23 +41,15 @@ function createTokyoSakuraManholeTexture(): THREE.CanvasTexture | null {
   ctx.arc(128, 128, 26, 0, Math.PI * 2);
   ctx.stroke();
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 function createTelecomHandholeTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(256, 160, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 160;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   ctx.fillStyle = "#474e57";
   ctx.fillRect(0, 0, 256, 160);
   ctx.strokeStyle = "#6d7682";
@@ -72,28 +64,20 @@ function createTelecomHandholeTexture(): THREE.CanvasTexture | null {
     ctx.stroke();
   }
   ctx.fillStyle = "#8a94a0";
-  ctx.font = "bold 24px sans-serif";
+  ctx.font = `800 24px ${SHARP_JP_FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("電 力 ・ 通 信", 128, 80);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 function createPadTransformerFrontTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(256, 256, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   // 日本の無電柱化地上機器（TEPCO ライトグレー塗装パネル）
   ctx.fillStyle = "#cfd5dc";
   ctx.fillRect(0, 0, 256, 256);
@@ -118,28 +102,20 @@ function createPadTransformerFrontTexture(): THREE.CanvasTexture | null {
   ctx.lineWidth = 3;
   ctx.strokeRect(148, 118, 80, 44);
   ctx.fillStyle = "#b91c1c";
-  ctx.font = "bold 18px sans-serif";
+  ctx.font = `800 18px ${SHARP_JP_FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("高圧危険", 188, 140);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 function createFireHydrantSignTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(256, 256, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   ctx.fillStyle = "#dc2626";
   ctx.beginPath();
   ctx.arc(128, 128, 122, 0, Math.PI * 2);
@@ -150,28 +126,20 @@ function createFireHydrantSignTexture(): THREE.CanvasTexture | null {
   ctx.arc(128, 128, 108, 0, Math.PI * 2);
   ctx.stroke();
   ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 56px sans-serif";
+  ctx.font = `900 56px ${SHARP_JP_FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("消火栓", 128, 128);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 function createTreePitGrateTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(256, 256, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   ctx.fillStyle = "#363b42";
   ctx.fillRect(0, 0, 256, 256);
   // 放射状・同心円状の鋳鉄ツリーサークルグレーチング＋中央の土・幹開口部
@@ -194,10 +162,7 @@ function createTreePitGrateTexture(): THREE.CanvasTexture | null {
   ctx.arc(128, 128, 42, 0, Math.PI * 2);
   ctx.fill();
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 interface SharedUtilityGeometries {

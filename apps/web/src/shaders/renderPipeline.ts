@@ -250,13 +250,16 @@ export class RenderPipeline {
     });
 
     // 時間帯・天候に応じた HDR ブルーム＆ビネット強度
-    const bloomThreshold = isNight ? 0.68 : isSunset ? 0.92 : 1.12;
-    const bloomIntensity = isNight ? 0.68 : isSunset ? 0.36 : isRain ? 0.32 : 0.2;
-    const vignetteIntensity = isNight ? 0.22 : isSunset ? 0.16 : 0.1;
+    // Why しきい値を全時間帯 >= 1.05 に保つか:
+    // 旧しきい値（夜間 0.68 / 夕暮れ 0.92）では道路標識の白文字・車内メーター・看板まで Bloom 抽出されて
+    // 文字輪郭が滲んでいたため、真に高輝度な灯火・HDR 反射のみに Bloom を限定する。
+    const bloomThreshold = isNight ? 1.05 : isSunset ? 1.12 : 1.2;
+    const bloomIntensity = isNight ? 0.42 : isSunset ? 0.22 : isRain ? 0.22 : 0.14;
+    const vignetteIntensity = isNight ? 0.2 : isSunset ? 0.14 : 0.08;
     this.bloomFxaaPass.setParams({
       bloomEnabled: quality !== "low",
       bloomThreshold,
-      bloomKnee: isNight ? 0.42 : 0.32,
+      bloomKnee: isNight ? 0.24 : 0.2,
       bloomIntensity,
       fxaaEnabled: true,
       vignetteIntensity,

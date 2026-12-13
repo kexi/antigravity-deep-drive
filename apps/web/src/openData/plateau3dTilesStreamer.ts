@@ -1214,6 +1214,13 @@ export class Plateau3DTilesStreamer {
           }
           mat.roughness = tile.layer === "brid_lod2" ? 0.78 : mat.map ? 0.62 : 0.82;
           mat.metalness = tile.layer === "brid_lod2" ? 0.14 : mat.map ? 0.12 : 0.06;
+          if (mat.map) {
+            mat.map.anisotropy = 16;
+            mat.map.generateMipmaps = true;
+            mat.map.minFilter = THREE.LinearMipmapLinearFilter;
+            mat.map.magFilter = THREE.LinearFilter;
+            mat.map.needsUpdate = true;
+          }
           if (tile.layer === "bldg_lod2" && mat.map) {
             mat.emissive = new THREE.Color(0xfff1d6);
             mat.emissiveMap = mat.map;

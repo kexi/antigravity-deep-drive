@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import * as THREE from "three";
 import { TokyoStationMap } from "../city/tokyoStationMap";
+import { GRAPHICS_QUALITY_PRESETS } from "../core/graphicsQuality";
+import { JapaneseRoadSigns } from "../roads/roadSigns";
+import { configureSharpTexture } from "../textures/canvasTextureUtils";
 import {
   shibuyaTextureManager,
   SHIBUYA_TEXTURE_CONFIGS,
@@ -239,7 +242,7 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
       expect(tex.name).toBe(`ShibuyaTex_${id}`);
       expect(tex.generateMipmaps).toBe(true);
       expect(tex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
-      expect(tex.anisotropy).toBe(8);
+      expect(tex.anisotropy).toBe(16);
     }
 
     // 商業路面店舗マテリアル
@@ -458,7 +461,7 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
     expect(plateauStorefrontMat.userData.arch3DVolumeChannel).toBe("retail_storefront");
     expect(plateauStorefrontMat.map).toBeDefined();
     expect(plateauStorefrontMat.map?.generateMipmaps).toBe(true);
-    expect(plateauStorefrontMat.map?.anisotropy).toBe(8);
+    expect(plateauStorefrontMat.map?.anisotropy).toBe(16);
     expect(plateauStorefrontMat.emissiveMap).toBeDefined();
     expect(plateauStorefrontMat.emissiveMap).not.toBe(plateauStorefrontMat.map);
 
@@ -706,5 +709,57 @@ describe("建築ファサードテクスチャ & 夜間オフィス照明シス�
     expect(archSign!.userData.permanentlyHiddenByGlb).toBe(true);
     cityMapInternal.setShibuyaGlbOverlappingProceduralVisible(true);
     expect(archSign!.visible).toBe(true);
+  });
+
+  it("看板・建築テクスチャ鮮明化仕様（AF16・旧GLB埋め込みテクスチャ強制刷新・HiDPI High品質 1.0x）を保証する", () => {
+    const cityMap = sharedCityMap;
+
+    // 1. high 品質プリセットが Retina 画面で看板をぼかさない等倍スケール (renderScale=1.0, maxPixelRatio>=1.5) であること
+    expect(GRAPHICS_QUALITY_PRESETS.high.renderScale).toBe(1.0);
+    expect(GRAPHICS_QUALITY_PRESETS.high.maxPixelRatio).toBeGreaterThanOrEqual(1.5);
+
+    // 2. configureSharpTexture が異方性 16x・トライリニアミップ・sRGB を一貫設定すること
+    const dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    configureSharpTexture(dummyTex);
+    expect(dummyTex.anisotropy).toBe(16);
+    expect(dummyTex.generateMipmaps).toBe(true);
+    expect(dummyTex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+    expect(dummyTex.colorSpace).toBe(THREE.SRGBColorSpace);
+    dummyTex.dispose();
+
+    // 3. shibuya_stream.glb に旧版テクスチャが埋め込まれていても、共有 AF16 テクスチャへ必ず差し替えること
+    const staleEmbeddedTex = new THREE.DataTexture(new Uint8Array([10, 10, 10, 255]), 1, 1);
+    staleEmbeddedTex.name = "StaleEmbeddedBillboardTex";
+    const billboardMat = new THREE.MeshStandardMaterial({
+      name: "ShibuyaCrossingBillboard",
+      map: staleEmbeddedTex,
+    });
+    cityMap.applyShibuyaStreamGlbMaterial3DTexture(billboardMat);
+    expect(billboardMat.map).not.toBe(staleEmbeddedTex);
+    expect(billboardMat.map?.name).toBe("ShibuyaTexGlb_billboards");
+    expect(billboardMat.map?.anisotropy).toBe(16);
+    billboardMat.dispose();
+
+    // 4. 道路青看板マテリアルのテクスチャが異方性 16x で鮮明化されていること
+    const roadSigns = new JapaneseRoadSigns();
+    const gantry = roadSigns.createOverheadGuideSign(0, 0, {
+      straightText: "東京駅",
+      leftText: "日比谷",
+      rightText: "大手町",
+    });
+    let checkedSignFaceTex = false;
+    gantry.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) {
+        return;
+      }
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (mat?.map) {
+        expect(mat.map.anisotropy).toBe(16);
+        checkedSignFaceTex = true;
+      }
+    });
+    expect(checkedSignFaceTex).toBe(true);
+    roadSigns.dispose();
   });
 });

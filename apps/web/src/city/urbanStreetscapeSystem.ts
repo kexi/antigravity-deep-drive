@@ -8,6 +8,11 @@ import {
   type UrbanPoiRecord,
   type UrbanStreetTreeRecord,
 } from "../openData/urbanOpenData";
+import {
+  configureSharpTexture,
+  createHiResCanvas2D,
+  SHARP_JP_FONT_FAMILY,
+} from "../textures/canvasTextureUtils";
 import type { GraphicsQuality } from "../types";
 
 export interface UrbanStreetscapeOptions {
@@ -50,39 +55,117 @@ const POI_CATEGORY_TO_TILE_INDEX: Readonly<Record<UrbanPoiRecord["category"], nu
 };
 
 const POI_SIGN_ATLAS_DEFS: ReadonlyArray<{
-  readonly bg: string;
+  readonly bgTop: string;
+  readonly bgBottom: string;
   readonly accent: string;
   readonly fg: string;
-  readonly lines: readonly [string, string, string];
+  readonly badge: string;
+  readonly verticalTitle: string;
+  readonly footer: string;
 }> = [
-  { bg: "#f8fafc", accent: "#f97316", fg: "#0f172a", lines: ["24H", "コンビニ", "STORE"] },
-  { bg: "#451a03", accent: "#d97706", fg: "#fef3c7", lines: ["CAFE", "珈琲", "COFFEE"] },
-  { bg: "#991b1b", accent: "#facc15", fg: "#ffffff", lines: ["名代", "らーめん", "酒処"] },
-  { bg: "#1d4ed8", accent: "#fde047", fg: "#ffffff", lines: ["くすり", "ドラッグ", "DRUG"] },
-  { bg: "#1e293b", accent: "#f43f5e", fg: "#f8fafc", lines: ["SHOP", "ファッション", "B1-5F"] },
-  { bg: "#1e3a8a", accent: "#38bdf8", fg: "#ffffff", lines: ["ATM", "銀行", "BANK"] },
-  { bg: "#312e81", accent: "#c4b5fd", fg: "#f8fafc", lines: ["HOTEL", "ホテル", "フロント"] },
-  { bg: "#7f1d1d", accent: "#ef4444", fg: "#ffffff", lines: ["交番", "POLICE", "KOBAN"] },
-  { bg: "#0f766e", accent: "#2dd4bf", fg: "#ffffff", lines: ["地下鉄", "駅出口", "METRO"] },
-  { bg: "#0369a1", accent: "#facc15", fg: "#ffffff", lines: ["P 24h", "空車", "時間貸"] },
+  {
+    bgTop: "#ffffff",
+    bgBottom: "#e2e8f0",
+    accent: "#ea580c",
+    fg: "#0f172a",
+    badge: "24H",
+    verticalTitle: "コンビニ",
+    footer: "1F STORE",
+  },
+  {
+    bgTop: "#451a03",
+    bgBottom: "#291002",
+    accent: "#f59e0b",
+    fg: "#fef3c7",
+    badge: "CAFE",
+    verticalTitle: "珈琲館",
+    footer: "COFFEE",
+  },
+  {
+    bgTop: "#991b1b",
+    bgBottom: "#631010",
+    accent: "#facc15",
+    fg: "#ffffff",
+    badge: "名代",
+    verticalTitle: "らーめん",
+    footer: "1F・B1F",
+  },
+  {
+    bgTop: "#1d4ed8",
+    bgBottom: "#1e3a8a",
+    accent: "#fde047",
+    fg: "#ffffff",
+    badge: "くすり",
+    verticalTitle: "ドラッグ",
+    footer: "DRUG 1F",
+  },
+  {
+    bgTop: "#1e293b",
+    bgBottom: "#0f172a",
+    accent: "#f43f5e",
+    fg: "#f8fafc",
+    badge: "SHOP",
+    verticalTitle: "セレクト",
+    footer: "B1F–5F",
+  },
+  {
+    bgTop: "#1e3a8a",
+    bgBottom: "#172554",
+    accent: "#38bdf8",
+    fg: "#ffffff",
+    badge: "ATM",
+    verticalTitle: "東京銀行",
+    footer: "BANK",
+  },
+  {
+    bgTop: "#312e81",
+    bgBottom: "#1e1b4b",
+    accent: "#c4b5fd",
+    fg: "#f8fafc",
+    badge: "HOTEL",
+    verticalTitle: "ホテル",
+    footer: "FRONT",
+  },
+  {
+    bgTop: "#991b1b",
+    bgBottom: "#7f1d1d",
+    accent: "#fca5a5",
+    fg: "#ffffff",
+    badge: "警察",
+    verticalTitle: "交番",
+    footer: "KOBAN",
+  },
+  {
+    bgTop: "#0f766e",
+    bgBottom: "#115e59",
+    accent: "#2dd4bf",
+    fg: "#ffffff",
+    badge: "METRO",
+    verticalTitle: "駅出口",
+    footer: "SUBWAY",
+  },
+  {
+    bgTop: "#0369a1",
+    bgBottom: "#0c4a6e",
+    accent: "#facc15",
+    fg: "#ffffff",
+    badge: "P 24h",
+    verticalTitle: "駐車場",
+    footer: "空車",
+  },
 ];
 
 function createVerticalSignAtlasTexture(): THREE.CanvasTexture | null {
-  const isBrowser = typeof document !== "undefined";
-  if (!isBrowser) {
-    return null;
-  }
   const cols = 5;
   const rows = 2;
-  const cellW = 128;
-  const cellH = 384;
-  const canvas = document.createElement("canvas");
-  canvas.width = cols * cellW;
-  canvas.height = rows * cellH;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
+  // 論理 1920x1536（1セル 384x768）を高精細に描画（旧 128x384 の 6倍ピクセル密度）
+  const cellW = 384;
+  const cellH = 768;
+  const hiRes = createHiResCanvas2D(cols * cellW, rows * cellH, 1);
+  if (!hiRes) {
     return null;
   }
+  const { canvas, ctx } = hiRes;
 
   for (let i = 0; i < POI_SIGN_ATLAS_DEFS.length; i++) {
     const def = POI_SIGN_ATLAS_DEFS[i];
@@ -91,39 +174,77 @@ function createVerticalSignAtlasTexture(): THREE.CanvasTexture | null {
     const ox = col * cellW;
     const oy = row * cellH;
 
-    // ベース発光面
-    ctx.fillStyle = def.bg;
+    // 外装アルミキャビネット枠
+    ctx.fillStyle = "#1e293b";
     ctx.fillRect(ox, oy, cellW, cellH);
 
-    // 上下アクセント帯＆外枠
-    ctx.fillStyle = def.accent;
-    ctx.fillRect(ox, oy, cellW, 44);
-    ctx.fillRect(ox, oy + cellH - 36, cellW, 36);
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 6;
-    ctx.strokeRect(ox + 3, oy + 3, cellW - 6, cellH - 6);
+    // 内照アクリル面（上部蛍光管の自然な縦グラデーション）
+    const pad = 16;
+    const panelX = ox + pad;
+    const panelY = oy + pad;
+    const panelW = cellW - pad * 2;
+    const panelH = cellH - pad * 2;
+    const grad = ctx.createLinearGradient(panelX, panelY, panelX, panelY + panelH);
+    grad.addColorStop(0, def.bgTop);
+    grad.addColorStop(1, def.bgBottom);
+    ctx.fillStyle = grad;
+    ctx.fillRect(panelX, panelY, panelW, panelH);
 
-    // 縦書き風レイアウト（3段テキスト）
-    ctx.fillStyle = def.fg;
+    // 上部アクセントヘッダー帯（業種・24Hバッジ）
+    const headerH = 110;
+    ctx.fillStyle = def.accent;
+    ctx.fillRect(panelX, panelY, panelW, headerH);
+    ctx.fillStyle = "#0f172a";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    ctx.font = `900 54px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText(def.badge, ox + cellW * 0.5, panelY + headerH * 0.52);
 
-    ctx.font = "bold 28px 'Hiragino Sans', 'Noto Sans JP', sans-serif";
-    ctx.fillText(def.lines[0], ox + cellW * 0.5, oy + 96);
-
-    ctx.font = "bold 30px 'Hiragino Sans', 'Noto Sans JP', sans-serif";
-    ctx.fillText(def.lines[1], ox + cellW * 0.5, oy + 196);
-
-    ctx.font = "bold 22px 'Hiragino Sans', 'Noto Sans JP', sans-serif";
+    // 下部フッター帯（フロア番号・英語補助表記）
+    const footerH = 98;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.fillRect(panelX, panelY + panelH - footerH, panelW, footerH);
     ctx.fillStyle = def.accent;
-    ctx.fillText(def.lines[2], ox + cellW * 0.5, oy + 292);
+    ctx.fillRect(panelX, panelY + panelH - footerH, panelW, 6);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = `800 42px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText(def.footer, ox + cellW * 0.5, panelY + panelH - footerH * 0.46);
+
+    // 中央：日本式縦書き袖看板テキスト（1文字ずつ等間隔配置、長音符「ー」は縦棒化）
+    const chars = Array.from(def.verticalTitle);
+    const bodyTop = panelY + headerH + 24;
+    const bodyBottom = panelY + panelH - footerH - 24;
+    const bodyHeight = bodyBottom - bodyTop;
+    const charStep = bodyHeight / Math.max(chars.length, 1);
+    const fontSize = Math.min(116, Math.floor(charStep * 0.82));
+    ctx.font = `900 ${fontSize}px ${SHARP_JP_FONT_FAMILY}`;
+
+    for (let c = 0; c < chars.length; c++) {
+      const ch = chars[c];
+      const cx = ox + cellW * 0.5;
+      const cy = bodyTop + charStep * (c + 0.5);
+      const isLongVowel = ch === "ー";
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (isLongVowel) {
+        ctx.rotate(Math.PI / 2);
+      }
+      // 薄いドロップシャドウで昼夜ともに輪郭をくっきり維持
+      ctx.fillStyle = "rgba(0, 0, 0, 0.24)";
+      ctx.fillText(ch, 4, 4);
+      ctx.fillStyle = def.fg;
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
+    }
+
+    // キャビネット内ベゼルハイライト
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(panelX + 2, panelY + 2, panelW - 4, panelH - 4);
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 function deterministicHash(x: number, z: number): number {
@@ -383,7 +504,7 @@ export class UrbanStreetscapeSystem {
 
       const def = POI_SIGN_ATLAS_DEFS[tileIdx] ?? POI_SIGN_ATLAS_DEFS[4];
       const signMat = new THREE.MeshStandardMaterial({
-        color: atlasTex ? 0xffffff : new THREE.Color(def.bg),
+        color: atlasTex ? 0xffffff : new THREE.Color(def.bgTop),
         ...(atlasTex ? { map: atlasTex, emissiveMap: atlasTex } : {}),
         emissive: atlasTex ? new THREE.Color(0xfff5e4) : new THREE.Color(def.accent),
         emissiveIntensity: THREE.MathUtils.lerp(0.14, 1.38, this.nightFactor),

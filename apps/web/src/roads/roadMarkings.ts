@@ -1,4 +1,9 @@
 import * as THREE from "three";
+import {
+  configureSharpTexture,
+  createHiResCanvas2D,
+  SHARP_JP_FONT_FAMILY,
+} from "../textures/canvasTextureUtils";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
 import { JAPANESE_ROAD_LAW_SPEC, resolveStopLineWidth } from "./lanes/japaneseRoadLawSpec";
 import type { LaneArrowType } from "./lanes/laneSchema";
@@ -857,10 +862,13 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
     if (hasDocument) {
       let mat = this.speedLimitMatCache.get(speedLimit);
       if (!mat) {
-        const canvas = document.createElement("canvas");
-        canvas.width = 256;
-        canvas.height = 512;
-        const ctx = canvas.getContext("2d");
+        const hiRes = createHiResCanvas2D(256, 512, 2);
+        const canvas = hiRes?.canvas ?? document.createElement("canvas");
+        if (!hiRes) {
+          canvas.width = 256;
+          canvas.height = 512;
+        }
+        const ctx = hiRes?.ctx ?? canvas.getContext("2d");
         const hasCtx = Boolean(ctx);
         if (hasCtx) {
           ctx!.clearRect(0, 0, 256, 512);
@@ -868,15 +876,14 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
           ctx!.save();
           ctx!.scale(1.0, 2.2);
           ctx!.fillStyle = "#f8fafc";
-          ctx!.font = "bold 148px sans-serif";
+          ctx!.font = `900 148px ${SHARP_JP_FONT_FAMILY}`;
           ctx!.textAlign = "center";
           ctx!.textBaseline = "middle";
           ctx!.fillText(`${speedLimit}`, 128, 116);
           ctx!.restore();
         }
 
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
+        const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
         mat = new THREE.MeshStandardMaterial({
           color: 0xf8fafc,
           emissive: 0xe2e8f0,
@@ -928,23 +935,25 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
     const hasDocument = typeof document !== "undefined";
     if (hasDocument) {
       if (!this.stopTextMatCache) {
-        const canvas = document.createElement("canvas");
-        canvas.width = 512;
-        canvas.height = 512;
-        const ctx = canvas.getContext("2d");
+        const hiRes = createHiResCanvas2D(512, 512, 2);
+        const canvas = hiRes?.canvas ?? document.createElement("canvas");
+        if (!hiRes) {
+          canvas.width = 512;
+          canvas.height = 512;
+        }
+        const ctx = hiRes?.ctx ?? canvas.getContext("2d");
         if (ctx) {
           ctx.clearRect(0, 0, 512, 512);
           ctx.save();
           ctx.scale(1.0, 2.0);
           ctx.fillStyle = "#f8fafc";
-          ctx.font = "bold 124px 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', sans-serif";
+          ctx.font = `900 124px ${SHARP_JP_FONT_FAMILY}`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText("止まれ", 256, 128);
           ctx.restore();
         }
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
+        const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
         const mat = new THREE.MeshStandardMaterial({
           color: 0xf8fafc,
           emissive: 0xe2e8f0,

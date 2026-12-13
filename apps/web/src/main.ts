@@ -409,8 +409,12 @@ async function bootstrap(): Promise<void> {
     antialias: true,
     powerPreference: "high-performance",
   });
+  const initialEffectivePixelRatio = Math.min(
+    window.devicePixelRatio,
+    initialGraphicsPreset.maxPixelRatio,
+  );
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, initialGraphicsPreset.maxPixelRatio));
+  renderer.setPixelRatio(initialEffectivePixelRatio);
   renderer.shadowMap.enabled = initialGraphicsPreset.shadowsEnabled;
   renderer.shadowMap.type = initialGraphicsPreset.shadowMapType;
   renderer.shadowMap.autoUpdate = false;
@@ -420,11 +424,14 @@ async function bootstrap(): Promise<void> {
 
   const scene = new THREE.Scene();
   const cameraController = new CameraController(window.innerWidth / window.innerHeight);
+  // Why initialEffectivePixelRatio を乗算するか:
+  // CSS ピクセル寸法のままオフスクリーン描画すると Retina 環境で実質 0.5x 未満の解像度になり、
+  // 道路青看板や袖看板の漢字・細線が拡大ぼけするため物理ピクセル基準でレンダーターゲットを確保する。
   const renderPipeline = new RenderPipeline(
     renderer,
     cameraController.camera,
-    window.innerWidth,
-    window.innerHeight,
+    Math.round(window.innerWidth * initialEffectivePixelRatio),
+    Math.round(window.innerHeight * initialEffectivePixelRatio),
     initialQuality,
   );
 
@@ -1460,12 +1467,17 @@ async function bootstrap(): Promise<void> {
       "graphics.change",
       () => {
         store.setState({ graphicsQuality: preset.quality });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.maxPixelRatio));
+        const nextPixelRatio = Math.min(window.devicePixelRatio, preset.maxPixelRatio);
+        renderer.setPixelRatio(nextPixelRatio);
         renderer.shadowMap.enabled = preset.shadowsEnabled;
         renderer.shadowMap.type = preset.shadowMapType;
         renderer.shadowMap.needsUpdate = true;
 
-        renderPipeline.setSize(window.innerWidth, window.innerHeight, preset.quality);
+        renderPipeline.setSize(
+          Math.round(window.innerWidth * nextPixelRatio),
+          Math.round(window.innerHeight * nextPixelRatio),
+          preset.quality,
+        );
         weatherSystem.setGraphicsQuality(preset.quality);
         carModel.setGraphicsQuality(preset.quality);
         streamingSystem.setQualityProfile(preset.quality);
@@ -2002,17 +2014,16 @@ async function bootstrap(): Promise<void> {
     const height = Math.max(window.innerHeight, 1);
     const quality = store.get("graphicsQuality");
     const activePreset = getGraphicsQualityPreset(quality);
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(
-      Math.max(
-        0.5,
-        Math.min(window.devicePixelRatio, activePreset.maxPixelRatio) * adaptivePixelRatioScale,
-      ),
+    const effectivePixelRatio = Math.max(
+      0.5,
+      Math.min(window.devicePixelRatio, activePreset.maxPixelRatio) * adaptivePixelRatioScale,
     );
+    renderer.setSize(width, height);
+    renderer.setPixelRatio(effectivePixelRatio);
     cameraController.onResize(width / height);
     renderPipeline.setSize(
-      Math.round(width * adaptivePixelRatioScale),
-      Math.round(height * adaptivePixelRatioScale),
+      Math.round(width * effectivePixelRatio),
+      Math.round(height * effectivePixelRatio),
       quality,
     );
   };
@@ -2051,13 +2062,21 @@ async function bootstrap(): Promise<void> {
     frameCounter += 1;
 
     const isDismissed = store.get("isTitleScreenDismissed");
-    if (isDismissed && frameCounter - lastGovernorResizeFrame >= 180 && frameCounter % 60 === 0) {
-      if (smoothedFrameMs > 34.0 && adaptivePixelRatioScale > 0.65) {
-        adaptivePixelRatioScale = Math.max(0.65, adaptivePixelRatioScale - 0.15);
+    // Why 回復しきい値を 22.0ms・下限を 0.85・初期猶予を 240f にするか:
+    // 旧実装は回復条件が < 16.0ms だったため 60Hz VSync (16.67ms) 環境では初期化スパイク後に
+    // 一度 0.65x 解像度へ落ちると二度と 1.0x へ復帰せず、看板文字が恒久的にぼやけていた。
+    const canAdjustAdaptiveScale =
+      isDismissed &&
+      frameCounter >= 240 &&
+      frameCounter - lastGovernorResizeFrame >= 180 &&
+      frameCounter % 60 === 0;
+    if (canAdjustAdaptiveScale) {
+      if (smoothedFrameMs > 45.0 && adaptivePixelRatioScale > 0.85) {
+        adaptivePixelRatioScale = Math.max(0.85, adaptivePixelRatioScale - 0.1);
         lastGovernorResizeFrame = frameCounter;
         handleResize();
-      } else if (smoothedFrameMs < 16.0 && adaptivePixelRatioScale < 1.0) {
-        adaptivePixelRatioScale = Math.min(1.0, adaptivePixelRatioScale + 0.1);
+      } else if (smoothedFrameMs < 22.0 && adaptivePixelRatioScale < 1.0) {
+        adaptivePixelRatioScale = Math.min(1.0, adaptivePixelRatioScale + 0.15);
         lastGovernorResizeFrame = frameCounter;
         handleResize();
       }

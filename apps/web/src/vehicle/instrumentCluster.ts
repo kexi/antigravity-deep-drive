@@ -53,6 +53,7 @@ export class InstrumentClusterDisplay {
     tex.generateMipmaps = false;
     tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = 16;
     this.texture = tex;
     return new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
   }

@@ -407,10 +407,10 @@ describe("日本の道路作成システムの仕様検証", () => {
     const beamRightEndLocalX = cantileverUpperBeam.position.x + beamHalfLen;
     expect(beamRightEndLocalX).toBeLessThan(0);
 
-    // 逆光でも視認可能な JIS 高輝度再帰反射シート（非 null の emissiveMap と emissiveIntensity = 0.22）が表面メッシュに設定されていることを保証する
+    // 逆光でも視認可能かつ白飛び・Bloom滲みを抑止する JIS 高輝度再帰反射シート（非 null の emissiveMap と emissiveIntensity = 0.14）を保証する
     const cantileverFaceMat = cantileverFace.material as THREE.MeshStandardMaterial;
     expect(cantileverFaceMat.emissiveMap).not.toBeNull();
-    expect(cantileverFaceMat.emissiveIntensity).toBeCloseTo(0.22, 2);
+    expect(cantileverFaceMat.emissiveIntensity).toBeCloseTo(0.14, 2);
 
     // 看板上部の外照式標識照明灯（2灯）が単なる発光メッシュではなく、看板表面を実際に照らす Three.js SpotLight 実光源を備えていることを保証する
     for (const lampIdx of [0, 1]) {
@@ -432,6 +432,7 @@ describe("日本の道路作成システムの仕様検証", () => {
       expect(spotLight).toBeDefined();
       expect(spotLight.isSpotLight).toBe(true);
       expect(spotLight.intensity).toBeGreaterThan(0);
+      expect(spotLight.intensity).toBeLessThanOrEqual(4.0);
       expect(spotTarget).toBeDefined();
       expect(spotLight.target).toBe(spotTarget);
 

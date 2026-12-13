@@ -1,5 +1,10 @@
 import * as THREE from "three";
 import {
+  configureSharpTexture,
+  createHiResCanvas2D,
+  SHARP_JP_FONT_FAMILY,
+} from "../../textures/canvasTextureUtils";
+import {
   StreetFurniturePlacementSchema,
   StreetFurnitureSummarySchema,
   type StreetFurniturePlacement,
@@ -8,16 +13,11 @@ import {
 } from "./furnitureSchema";
 
 function createBusStopSignTexture(brand: "toei" | "tokyu"): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(256, 256, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   const accent = brand === "toei" ? "#15803d" : "#dc2626";
   ctx.fillStyle = "#ffffff";
   ctx.beginPath();
@@ -32,32 +32,24 @@ function createBusStopSignTexture(brand: "toei" | "tokyu"): THREE.CanvasTexture 
   ctx.fillStyle = accent;
   ctx.fillRect(36, 98, 184, 58);
   ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 36px sans-serif";
+  ctx.font = `800 36px ${SHARP_JP_FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(brand === "toei" ? "都営バス" : "東急バス", 128, 128);
 
   ctx.fillStyle = "#1f2937";
-  ctx.font = "bold 24px sans-serif";
+  ctx.font = `800 24px ${SHARP_JP_FONT_FAMILY}`;
   ctx.fillText("BUS STOP", 128, 186);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 function createPostboxFrontTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(256, 256, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   ctx.fillStyle = "#dc2626";
   ctx.fillRect(0, 0, 256, 256);
 
@@ -68,7 +60,7 @@ function createPostboxFrontTexture(): THREE.CanvasTexture | null {
 
   // 白い「〒」マーク
   ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 86px sans-serif";
+  ctx.font = `900 86px ${SHARP_JP_FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("〒", 128, 126);
@@ -77,32 +69,24 @@ function createPostboxFrontTexture(): THREE.CanvasTexture | null {
   ctx.fillStyle = "#f8fafc";
   ctx.fillRect(58, 178, 140, 56);
   ctx.fillStyle = "#1e293b";
-  ctx.font = "bold 18px sans-serif";
+  ctx.font = `800 18px ${SHARP_JP_FONT_FAMILY}`;
   ctx.fillText("郵便 POST", 128, 206);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 function createDistrictInfoKioskTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(256, 384, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 384;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   ctx.fillStyle = "#1e293b";
   ctx.fillRect(0, 0, 256, 384);
   ctx.fillStyle = "#0ea5e9";
   ctx.fillRect(14, 14, 228, 56);
   ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 24px sans-serif";
+  ctx.font = `800 24px ${SHARP_JP_FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("街区・地下鉄案内", 128, 42);
@@ -129,32 +113,24 @@ function createDistrictInfoKioskTexture(): THREE.CanvasTexture | null {
   ctx.fill();
 
   ctx.fillStyle = "#e2e8f0";
-  ctx.font = "bold 18px sans-serif";
+  ctx.font = `800 18px ${SHARP_JP_FONT_FAMILY}`;
   ctx.fillText("AREA MAP / METRO", 128, 336);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 function createParkingMeterFaceTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") {
+  const hiRes = createHiResCanvas2D(128, 192, 2);
+  if (!hiRes) {
     return null;
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 192;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
+  const { canvas, ctx } = hiRes;
   ctx.fillStyle = "#f8fafc";
   ctx.fillRect(0, 0, 128, 192);
   ctx.fillStyle = "#0284c7";
   ctx.fillRect(10, 10, 108, 48);
   ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 24px sans-serif";
+  ctx.font = `800 24px ${SHARP_JP_FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("P 60分", 64, 34);
@@ -165,10 +141,7 @@ function createParkingMeterFaceTexture(): THREE.CanvasTexture | null {
   ctx.font = "bold 24px monospace";
   ctx.fillText("300円", 64, 94);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
 }
 
 interface SharedFurnitureGeometries {

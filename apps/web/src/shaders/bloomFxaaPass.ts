@@ -125,8 +125,8 @@ const FXAA_FRAGMENT_SHADER = /* glsl */ `
     float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
     float lumaRange = lumaMax - lumaMin;
 
-    // 低コントラスト領域はそのまま返し、テクスチャのシャープさを維持する
-    if (lumaRange < max(0.0312, lumaMax * 0.0833)) {
+    // 標識文字や看板の細い高コントラスト線を潰さないよう、閾値と最大スパンを締めてエッジのみ滑らかにする
+    if (lumaRange < max(0.0625, lumaMax * 0.125)) {
       gl_FragColor = centerSample;
       return;
     }
@@ -137,7 +137,7 @@ const FXAA_FRAGMENT_SHADER = /* glsl */ `
 
     float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.25 * 0.03125, 0.0078125);
     float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-    dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * px;
+    dir = clamp(dir * rcpDirMin, vec2(-4.0), vec2(4.0)) * px;
 
     vec3 rgbA = 0.5 * (
       texture2D(tInput, vUv + dir * (1.0 / 3.0 - 0.5)).rgb +
@@ -234,8 +234,8 @@ export class BloomFxaaPass {
     this.brightMaterial = new THREE.ShaderMaterial({
       uniforms: {
         tColor: { value: null as THREE.Texture | null },
-        uThreshold: { value: options.bloomThreshold ?? 1.0 },
-        uKnee: { value: options.bloomKnee ?? 0.35 },
+        uThreshold: { value: options.bloomThreshold ?? 1.08 },
+        uKnee: { value: options.bloomKnee ?? 0.3 },
       },
       vertexShader: FULLSCREEN_VERTEX_SHADER,
       fragmentShader: BRIGHT_EXTRACT_FRAGMENT_SHADER,

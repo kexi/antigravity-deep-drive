@@ -342,8 +342,8 @@ export class ShibuyaTextureManager {
   private ktx2Loader: KTX2Loader | null = null;
   private preferKtx2 = false;
   private currentQuality: GraphicsQuality = "high";
-  private maxAnisotropy = 8;
-  private activeAnisotropy = 8;
+  private maxAnisotropy = 16;
+  private activeAnisotropy = 16;
 
   public static getInstance(): ShibuyaTextureManager {
     if (!this.instance) {
@@ -354,8 +354,8 @@ export class ShibuyaTextureManager {
 
   /**
    * グラフィック品質プリセットとレンダラーの maxAnisotropy に連動して異方性フィルタリングを更新する。
-   * - high: min(8, maxAniso)
-   * - medium: min(4, maxAniso)
+   * - high: min(16, maxAniso)
+   * - medium: min(8, maxAniso)
    * - low: 1
    */
   public setGraphicsQuality(quality: GraphicsQuality, maxAnisotropy?: number): number {
@@ -370,8 +370,8 @@ export class ShibuyaTextureManager {
       quality === "low"
         ? 1
         : quality === "medium"
-          ? Math.min(4, this.maxAnisotropy)
-          : Math.min(8, this.maxAnisotropy);
+          ? Math.min(8, this.maxAnisotropy)
+          : Math.min(16, this.maxAnisotropy);
     this.activeAnisotropy = Math.max(1, targetAniso);
 
     const applyToCache = (cache: Map<ShibuyaTextureId, THREE.Texture>): void => {

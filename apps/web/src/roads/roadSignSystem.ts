@@ -6,6 +6,7 @@ import {
   type RoadSignType,
 } from "../assets/schema";
 import { logger } from "../core/logger";
+import { configureSharpTexture, createHiResCanvas2D } from "../textures/canvasTextureUtils";
 import type { LaneArrowType } from "./lanes/laneSchema";
 import { JapaneseRoadSigns } from "./roadSigns";
 
@@ -371,21 +372,15 @@ export class RoadSignSystem {
     this.signs.addBackMountingRibs(signGroup, width * 0.78);
 
     let tex: THREE.CanvasTexture | null = null;
-    const hasDoc = typeof document !== "undefined";
-    if (hasDoc) {
-      const canvasW = blueprint.shape === "rectangle" ? 512 : 256;
-      const canvasH =
-        blueprint.shape === "rectangle" ? Math.max(192, Math.round((height / width) * 512)) : 256;
-      const canvas = document.createElement("canvas");
-      canvas.width = canvasW;
-      canvas.height = canvasH;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.clearRect(0, 0, canvasW, canvasH);
-        blueprint.drawFace(ctx, canvasW, canvasH);
-        tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-      }
+    const canvasW = blueprint.shape === "rectangle" ? 512 : 256;
+    const canvasH =
+      blueprint.shape === "rectangle" ? Math.max(192, Math.round((height / width) * 512)) : 256;
+    const hiRes = createHiResCanvas2D(canvasW, canvasH, 2);
+    if (hiRes) {
+      const { canvas, ctx } = hiRes;
+      ctx.clearRect(0, 0, canvasW, canvasH);
+      blueprint.drawFace(ctx, canvasW, canvasH);
+      tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
     }
 
     const faceMat = new THREE.MeshStandardMaterial({

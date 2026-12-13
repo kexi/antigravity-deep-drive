@@ -1,4 +1,9 @@
 import * as THREE from "three";
+import {
+  configureSharpTexture,
+  createHiResCanvas2D,
+  SHARP_JP_FONT_FAMILY,
+} from "../../textures/canvasTextureUtils";
 
 export type VehicleLampColor = "green" | "yellow" | "red";
 export type PedestrianLampKind = "red-standing" | "green-walking";
@@ -62,12 +67,10 @@ export class TrafficSignalMaterialLibrary {
     }[color];
 
     let lensTex: THREE.CanvasTexture | null = null;
-    if (typeof document !== "undefined") {
-      const canvas = document.createElement("canvas");
-      canvas.width = 128;
-      canvas.height = 128;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
+    const hiResLens = createHiResCanvas2D(128, 128, 2);
+    if (hiResLens) {
+      const { canvas, ctx } = hiResLens;
+      {
         const cx = 64;
         const cy = 64;
         ctx.clearRect(0, 0, 128, 128);
@@ -126,8 +129,7 @@ export class TrafficSignalMaterialLibrary {
           }
         }
       }
-      lensTex = new THREE.CanvasTexture(canvas);
-      lensTex.colorSpace = THREE.SRGBColorSpace;
+      lensTex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
     }
 
     const mat = isActive
@@ -163,12 +165,10 @@ export class TrafficSignalMaterialLibrary {
     }
 
     let arrowTex: THREE.CanvasTexture | null = null;
-    if (typeof document !== "undefined") {
-      const canvas = document.createElement("canvas");
-      canvas.width = 128;
-      canvas.height = 128;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
+    const hiResArrow = createHiResCanvas2D(128, 128, 2);
+    if (hiResArrow) {
+      const { canvas, ctx } = hiResArrow;
+      {
         ctx.fillStyle = "#0e131b";
         ctx.beginPath();
         ctx.arc(64, 64, 60, 0, Math.PI * 2);
@@ -186,8 +186,7 @@ export class TrafficSignalMaterialLibrary {
         ctx.lineTo(70, 88);
         ctx.stroke();
       }
-      arrowTex = new THREE.CanvasTexture(canvas);
-      arrowTex.colorSpace = THREE.SRGBColorSpace;
+      arrowTex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
     }
 
     const mat = new THREE.MeshStandardMaterial({
@@ -222,13 +221,11 @@ export class TrafficSignalMaterialLibrary {
     const inactiveDotCss = isRed ? "#29181b" : "#142826";
 
     let pedTex: THREE.CanvasTexture | null = null;
-    if (typeof document !== "undefined") {
-      const size = 256;
-      const canvas = document.createElement("canvas");
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
+    const size = 256;
+    const hiResPed = createHiResCanvas2D(size, size, 2);
+    if (hiResPed) {
+      const { canvas, ctx } = hiResPed;
+      {
         ctx.fillStyle = "#080b10";
         ctx.fillRect(0, 0, size, size);
 
@@ -347,8 +344,7 @@ export class TrafficSignalMaterialLibrary {
           }
         }
       }
-      pedTex = new THREE.CanvasTexture(canvas);
-      pedTex.colorSpace = THREE.SRGBColorSpace;
+      pedTex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
     }
 
     const mat = isActive
@@ -437,25 +433,20 @@ export class TrafficSignalMaterialLibrary {
       return this.pedHeaderMat;
     }
     let tex: THREE.CanvasTexture | null = null;
-    if (typeof document !== "undefined") {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 64;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.fillStyle = "#f8fafc";
-        ctx.fillRect(0, 0, 256, 64);
-        ctx.strokeStyle = "#1d4ed8";
-        ctx.lineWidth = 6;
-        ctx.strokeRect(4, 4, 248, 56);
-        ctx.fillStyle = "#0f172a";
-        ctx.font = "bold 24px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("歩行者・自転車専用", 128, 33);
-      }
-      tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
+    const hiResHeader = createHiResCanvas2D(256, 64, 2);
+    if (hiResHeader) {
+      const { canvas, ctx } = hiResHeader;
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(0, 0, 256, 64);
+      ctx.strokeStyle = "#1d4ed8";
+      ctx.lineWidth = 6;
+      ctx.strokeRect(4, 4, 248, 56);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = `800 24px ${SHARP_JP_FONT_FAMILY}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("歩行者・自転車専用", 128, 33);
+      tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
     }
     this.pedHeaderMat = new THREE.MeshStandardMaterial({
       name: "SignalPedBicycleHeaderMat",
@@ -499,28 +490,23 @@ export class TrafficSignalMaterialLibrary {
     if (cached) {
       return cached;
     }
-    if (typeof document === "undefined") {
+    const hiResPlate = createHiResCanvas2D(512, 172, 2);
+    if (!hiResPlate) {
       return null;
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 172;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, 512, 172);
-      ctx.strokeStyle = "#00428a";
-      ctx.lineWidth = 10;
-      ctx.strokeRect(8, 8, 496, 156);
-      ctx.fillStyle = "#00428a";
-      ctx.textAlign = "center";
-      ctx.font = "bold 52px sans-serif";
-      ctx.fillText(nameJa, 256, 76, 464);
-      ctx.font = "bold 28px sans-serif";
-      ctx.fillText(nameEn, 256, 132, 464);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const { canvas, ctx } = hiResPlate;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, 512, 172);
+    ctx.strokeStyle = "#00428a";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 156);
+    ctx.fillStyle = "#00428a";
+    ctx.textAlign = "center";
+    ctx.font = `800 52px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText(nameJa, 256, 76, 464);
+    ctx.font = `700 28px ${SHARP_JP_FONT_FAMILY}`;
+    ctx.fillText(nameEn, 256, 132, 464);
+    const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
     const mat = new THREE.MeshStandardMaterial({
       name: `SignalIntersectionPlate_${key}`,
       map: tex,
