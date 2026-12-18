@@ -271,6 +271,12 @@ export interface UiTranslationDictionary {
   drivingRulesOnBtn: string;
   drivingRulesOffBtn: string;
   drivingRulesResetBtn: string;
+  quickAutopilotOn: string;
+  quickAutopilotOff: string;
+  quickAutopilotTitle: string;
+  panelAutopilotPrefix: string;
+  autopilotOnBtn: string;
+  autopilotOffBtn: string;
 }
 
 /**
@@ -1352,6 +1358,12 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     drivingRulesOnBtn: "ON (評価有効)",
     drivingRulesOffBtn: "OFF (フリー走行)",
     drivingRulesResetBtn: "スコア・履歴リセット",
+    quickAutopilotOn: "🤖 自動運転: ON",
+    quickAutopilotOff: "🤖 自動運転: OFF",
+    quickAutopilotTitle: "自車オートパイロット（AI自動運転）ON/OFF [2]",
+    panelAutopilotPrefix: "自車オートパイロット (Autopilot) [2] — ",
+    autopilotOnBtn: "ON (AI自動運転)",
+    autopilotOffBtn: "OFF (手動運転)",
   },
   en: {
     documentTitle: "Antigravity Deep Drive - Tokyo 3D Driving Simulator",
@@ -1578,6 +1590,12 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     drivingRulesOnBtn: "ON (Active)",
     drivingRulesOffBtn: "OFF (Free Drive)",
     drivingRulesResetBtn: "Reset Score & Log",
+    quickAutopilotOn: "🤖 Auto: ON",
+    quickAutopilotOff: "🤖 Auto: OFF",
+    quickAutopilotTitle: "Toggle Player Autopilot (AI Self-Driving) [2]",
+    panelAutopilotPrefix: "Player Autopilot [2] — ",
+    autopilotOnBtn: "ON (Autopilot)",
+    autopilotOffBtn: "OFF (Manual)",
   },
   zh: {
     documentTitle: "Antigravity Deep Drive - 东京站・涩谷 3D驾驶模拟器",
@@ -1803,6 +1821,12 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     drivingRulesOnBtn: "开启 (评分)",
     drivingRulesOffBtn: "关闭 (自由驾驶)",
     drivingRulesResetBtn: "重置分数与记录",
+    quickAutopilotOn: "🤖 自动驾驶: ON",
+    quickAutopilotOff: "🤖 自动驾驶: OFF",
+    quickAutopilotTitle: "开启/关闭自车自动驾驶 [2]",
+    panelAutopilotPrefix: "自车自动驾驶 (Autopilot) [2] — ",
+    autopilotOnBtn: "开启 (AI自动驾驶)",
+    autopilotOffBtn: "关闭 (手动驾驶)",
   },
 };
 
@@ -2513,6 +2537,10 @@ export function applyDocumentTranslations(
   setText("#driving-rules-on-btn", dict.drivingRulesOnBtn);
   setText("#driving-rules-off-btn", dict.drivingRulesOffBtn);
   setText("#reset-driving-rules-btn", dict.drivingRulesResetBtn);
+  setAttr("#quick-autopilot-btn", "title", dict.quickAutopilotTitle);
+  setText("#autopilot-panel-prefix", dict.panelAutopilotPrefix);
+  setText("#autopilot-on-btn", dict.autopilotOnBtn);
+  setText("#autopilot-off-btn", dict.autopilotOffBtn);
   setText("#gamepad-panel-label", dict.panelGamepadLabel);
 
   // 言語ボタンの active 状態同期

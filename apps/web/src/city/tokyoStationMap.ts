@@ -70,6 +70,7 @@ import {
 } from "./openWorldStreaming";
 import {
   buildGreaterTokyoExpansion,
+  buildGreaterTokyoLaneGraphEdges,
   GREATER_TOKYO_ARTERIAL_ROADS,
   OUTER_GREATER_TOKYO_CHUNK_IDS,
   type GreaterTokyoExpansionBundle,
@@ -6308,11 +6309,19 @@ export class TokyoStationMap {
       this.shibuyaStreamEmissiveEntries.push(bundle.emissiveEntries[i]);
     }
 
+    // 大東京外周エリア（西新宿・お台場・東京スカイツリー・三軒茶屋等）の車線エッジを統一 LaneGraph へ統合
+    const outerLaneEdges = buildGreaterTokyoLaneGraphEdges(sampleShibuyaTerrainY);
+    this.laneGraph = {
+      ...this.laneGraph,
+      edges: [...this.laneGraph.edges, ...outerLaneEdges],
+    };
+
     logger.info("city", "greater_tokyo.tenfold_expansion_built", "大東京10倍拡張マップを構築完了", {
       areaSqKm: 86.0,
       outerChunkCount: bundle.outerChunkGroups.size,
       totalRoadLengthKm: bundle.totalRoadLengthKm,
       totalOuterBuildingCount: bundle.totalOuterBuildingCount,
+      outerLaneEdgeCount: outerLaneEdges.length,
     });
   }
 

@@ -7,6 +7,26 @@ import { resolveTrafficCensusProfile } from "../openData/urbanOpenData";
 import type { LaneCenterlineSample, LaneGraph, LaneGraphEdge } from "../roads/lanes/laneSchema";
 import type { TrafficSignalController } from "../roads/signals/trafficSignalController";
 import type { TimeOfDay } from "../types";
+import {
+  buildJunctionBezierCurve,
+  classifyTurnManeuver,
+  computeCurvatureSpeedLimit,
+  computeEdgeCurvatureProfile,
+  computeIdmAcceleration,
+  computeSmoothstep01,
+  computeStopLineIdmAcceleration,
+  createNpcDriverProfile,
+  dampAngle,
+  evaluateJunctionBezierPose,
+  evaluateLaneChangeSafety,
+  evaluateSignalDecision,
+  isTurnAllowedByLaneArrow,
+  resolveNpcVehicleDimensions,
+  type JunctionBezierCurve,
+  type NpcDriverProfile,
+  type NpcTurnManeuver,
+  type NpcTurnSignalMode,
+} from "./npcDrivingAi";
 
 export type NpcVehicleKind = "sedan" | "taxi" | "van" | "bus_toei" | "bus_tokyu";
 export type NpcVehicleModelSource = "fallback_box" | "blender_glb";
@@ -35,6 +55,7 @@ export interface NpcTrafficUpdateParams {
   dt: number;
   playerPos: THREE.Vector3;
   playerForward?: THREE.Vector3;
+  playerVelocity?: THREE.Vector3;
   cameraPos?: THREE.Vector3;
   cameraForward?: THREE.Vector3;
   headlightsOn: boolean;
@@ -185,6 +206,13 @@ export function isNpcSpawnBlockedByView(
   return false;
 }
 
+interface CompiledLaneTransition {
+  readonly edgeIndex: number;
+  readonly turnKind: NpcTurnManeuver;
+  readonly allowedByArrow: boolean;
+  readonly bridgeDist: number;
+}
+
 interface CompiledLaneEdge {
   edge: LaneGraphEdge;
   totalLength: number;
@@ -193,19 +221,29 @@ interface CompiledLaneEdge {
   startX: number;
   startY: number;
   startZ: number;
+  startTx: number;
+  startTz: number;
   endX: number;
   endY: number;
   endZ: number;
   endTx: number;
   endTz: number;
+  curvatures: Float32Array;
+  leftAdjacentEdgeIndex: number;
+  rightAdjacentEdgeIndex: number;
+  hasStopSignAtEnd: boolean;
   /** 交差点の信号軸判定（南北系を axis_a、東西系を axis_b として簡易マッピング） */
   signalAxis: "axis_a" | "axis_b";
   nextEdgeIndices: number[];
+  nextTransitions: CompiledLaneTransition[];
 }
 
 interface NpcAgent {
   active: boolean;
   vehicleKind: NpcVehicleKind;
+  driverProfile: NpcDriverProfile;
+  halfLengthM: number;
+  halfWidthM: number;
   edgeIndex: number;
   arcS: number;
   speedMps: number;
@@ -222,6 +260,8 @@ interface NpcAgent {
   worldZ: number;
   yaw: number;
   pitch: number;
+  plannedNextEdgeIndex: number;
+  plannedTurnKind: NpcTurnManeuver;
   inBridge: boolean;
   bridgeS: number;
   bridgeLength: number;
@@ -234,6 +274,20 @@ interface NpcAgent {
   bridgeNextEdgeIndex: number;
   bridgeYaw: number;
   bridgePitch: number;
+  bridgeCurve: JunctionBezierCurve | null;
+  laneChangeActive: boolean;
+  laneChangeFromEdgeIndex: number;
+  laneChangeFromArcS: number;
+  laneChangeProgress: number;
+  laneChangeDurationSec: number;
+  laneChangeDir: -1 | 0 | 1;
+  laneChangeCooldownSec: number;
+  slowBlockedTimerSec: number;
+  stopSignWaitSec: number;
+  stopSignClearedEdgeIndex: number;
+  yieldWaitSec: number;
+  turnSignal: NpcTurnSignalMode;
+  isYielding: boolean;
 }
 
 /** 東京の街並み（渋谷・丸の内）でよく見られる実車カラーパレット（セダン・プリウス・JPN TAXI・商用車等） */
@@ -282,6 +336,8 @@ function buildNpcVehicleGeometries(): {
   taxiRoofGeo: THREE.BufferGeometry;
   busBodyGeo: THREE.BufferGeometry;
   busStripeGeo: THREE.BufferGeometry;
+  leftBlinkerGeo: THREE.BufferGeometry;
+  rightBlinkerGeo: THREE.BufferGeometry;
 } {
   // 1. ボディ（ロアシャシー + ボンネット + キャビンルーフ + リアトランク + バンパー）
   const bodyParts: THREE.BufferGeometry[] = [];
@@ -408,6 +464,27 @@ function buildNpcVehicleGeometries(): {
   const busStripeGeo = mergeGeometries(busStripeParts, false);
   for (const p of busStripeParts) p.dispose();
 
+  // 10. 左右ウインカー（前後コーナーのアンバー LED: +Z 前進基準で +X=左・-X=右）
+  const leftBlinkerParts: THREE.BufferGeometry[] = [];
+  const flBlinker = new THREE.BoxGeometry(0.18, 0.12, 0.24);
+  flBlinker.translate(0.84, 0.7, 2.22);
+  leftBlinkerParts.push(normalizeForMerge(flBlinker));
+  const rlBlinker = new THREE.BoxGeometry(0.18, 0.12, 0.24);
+  rlBlinker.translate(0.84, 0.78, -2.22);
+  leftBlinkerParts.push(normalizeForMerge(rlBlinker));
+  const leftBlinkerGeo = mergeGeometries(leftBlinkerParts, false);
+  for (const p of leftBlinkerParts) p.dispose();
+
+  const rightBlinkerParts: THREE.BufferGeometry[] = [];
+  const frBlinker = new THREE.BoxGeometry(0.18, 0.12, 0.24);
+  frBlinker.translate(-0.84, 0.7, 2.22);
+  rightBlinkerParts.push(normalizeForMerge(frBlinker));
+  const rrBlinker = new THREE.BoxGeometry(0.18, 0.12, 0.24);
+  rrBlinker.translate(-0.84, 0.78, -2.22);
+  rightBlinkerParts.push(normalizeForMerge(rrBlinker));
+  const rightBlinkerGeo = mergeGeometries(rightBlinkerParts, false);
+  for (const p of rightBlinkerParts) p.dispose();
+
   return {
     bodyGeo,
     glassGeo,
@@ -418,6 +495,8 @@ function buildNpcVehicleGeometries(): {
     taxiRoofGeo,
     busBodyGeo,
     busStripeGeo,
+    leftBlinkerGeo,
+    rightBlinkerGeo,
   };
 }
 
@@ -502,6 +581,8 @@ export class NpcTrafficSystem {
   private readonly taxiRoofInstanced: THREE.InstancedMesh;
   private readonly busBodyInstanced: THREE.InstancedMesh;
   private readonly busStripeInstanced: THREE.InstancedMesh;
+  private readonly leftBlinkerInstanced: THREE.InstancedMesh;
+  private readonly rightBlinkerInstanced: THREE.InstancedMesh;
 
   private readonly bodyMat: THREE.MeshStandardMaterial;
   private readonly glassMat: THREE.MeshStandardMaterial;
@@ -510,6 +591,7 @@ export class NpcTrafficSystem {
   private readonly busBodyMat: THREE.MeshStandardMaterial;
   private readonly headlightMat: THREE.MeshStandardMaterial;
   private readonly taillightMat: THREE.MeshStandardMaterial;
+  private readonly blinkerMat: THREE.MeshStandardMaterial;
   private readonly taxiRoofMat: THREE.MeshStandardMaterial;
   private readonly busStripeMat: THREE.MeshStandardMaterial;
   private readonly busLedMat: THREE.MeshStandardMaterial;
@@ -530,6 +612,7 @@ export class NpcTrafficSystem {
   private readonly candidateEdgeIndices: number[] = [];
   private hasCompletedInitialSeed = false;
   private rngState = 20261210;
+  private elapsedSec = 0;
   private isDisposed = false;
 
   constructor(laneGraph: LaneGraph, options: NpcTrafficSystemOptions = {}) {
@@ -548,6 +631,8 @@ export class NpcTrafficSystem {
       taxiRoofGeo,
       busBodyGeo,
       busStripeGeo,
+      leftBlinkerGeo,
+      rightBlinkerGeo,
     } = buildNpcVehicleGeometries();
 
     this.bodyMat = new THREE.MeshStandardMaterial({
@@ -589,6 +674,14 @@ export class NpcTrafficSystem {
       color: 0xffffff,
       emissive: 0xff1a24,
       emissiveIntensity: 1.4,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+
+    this.blinkerMat = new THREE.MeshStandardMaterial({
+      color: 0xffb300,
+      emissive: 0xff9800,
+      emissiveIntensity: 3.2,
       roughness: 0.2,
       metalness: 0.1,
     });
@@ -661,6 +754,16 @@ export class NpcTrafficSystem {
       this.busStripeMat,
       this.maxVehicles,
     );
+    this.leftBlinkerInstanced = new THREE.InstancedMesh(
+      leftBlinkerGeo,
+      this.blinkerMat,
+      this.maxVehicles,
+    );
+    this.rightBlinkerInstanced = new THREE.InstancedMesh(
+      rightBlinkerGeo,
+      this.blinkerMat,
+      this.maxVehicles,
+    );
 
     const allMeshes = [
       this.bodyInstanced,
@@ -680,6 +783,12 @@ export class NpcTrafficSystem {
       mesh.receiveShadow = mesh === this.bodyInstanced || mesh === this.busBodyInstanced;
       this.group.add(mesh);
     }
+    for (const blinkerMesh of [this.leftBlinkerInstanced, this.rightBlinkerInstanced]) {
+      blinkerMesh.frustumCulled = false;
+      blinkerMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      blinkerMesh.setMatrixAt(0, this.hiddenMatrix);
+      this.shadowInstanced.add(blinkerMesh);
+    }
 
     const tempColor = new THREE.Color();
     for (let i = 0; i < this.maxVehicles; i++) {
@@ -687,9 +796,13 @@ export class NpcTrafficSystem {
       const defaultBodyHex = TOKYO_VEHICLE_PALETTE[colorIdx];
       const isSuvOrVan = i % 5 === 0;
       const isCompact = i % 4 === 2;
+      const defaultDims = resolveNpcVehicleDimensions("sedan");
       this.agents.push({
         active: false,
         vehicleKind: "sedan",
+        driverProfile: createNpcDriverProfile(i, "sedan"),
+        halfLengthM: defaultDims.halfLengthM,
+        halfWidthM: defaultDims.halfWidthM,
         edgeIndex: -1,
         arcS: 0,
         speedMps: 0,
@@ -706,6 +819,8 @@ export class NpcTrafficSystem {
         worldZ: 0,
         yaw: 0,
         pitch: 0,
+        plannedNextEdgeIndex: -1,
+        plannedTurnKind: "straight",
         inBridge: false,
         bridgeS: 0,
         bridgeLength: 0,
@@ -718,6 +833,20 @@ export class NpcTrafficSystem {
         bridgeNextEdgeIndex: -1,
         bridgeYaw: 0,
         bridgePitch: 0,
+        bridgeCurve: null,
+        laneChangeActive: false,
+        laneChangeFromEdgeIndex: -1,
+        laneChangeFromArcS: 0,
+        laneChangeProgress: 0,
+        laneChangeDurationSec: 2.5,
+        laneChangeDir: 0,
+        laneChangeCooldownSec: 0,
+        slowBlockedTimerSec: 0,
+        stopSignWaitSec: 0,
+        stopSignClearedEdgeIndex: -1,
+        yieldWaitSec: 0,
+        turnSignal: "off",
+        isYielding: false,
       });
 
       tempColor.setHex(defaultBodyHex);
@@ -728,6 +857,8 @@ export class NpcTrafficSystem {
       for (const mesh of allMeshes) {
         mesh.setMatrixAt(i, this.hiddenMatrix);
       }
+      this.leftBlinkerInstanced.setMatrixAt(i, this.hiddenMatrix);
+      this.rightBlinkerInstanced.setMatrixAt(i, this.hiddenMatrix);
     }
 
     if (this.bodyInstanced.instanceColor) {
@@ -1006,6 +1137,29 @@ export class NpcTrafficSystem {
   private writeAgentMatrices(index: number, agent: NpcAgent): void {
     const isBus = agent.vehicleKind === "bus_toei" || agent.vehicleKind === "bus_tokyu";
     const isTaxi = agent.vehicleKind === "taxi";
+    const blinkLit = Math.floor(this.elapsedSec * 4) % 2 === 0;
+    const showLeftBlinker = agent.turnSignal === "left" && blinkLit;
+    const showRightBlinker = agent.turnSignal === "right" && blinkLit;
+
+    const writeBlinkerMatrices = (): void => {
+      if (!showLeftBlinker && !showRightBlinker) {
+        this.leftBlinkerInstanced.setMatrixAt(index, this.hiddenMatrix);
+        this.rightBlinkerInstanced.setMatrixAt(index, this.hiddenMatrix);
+        return;
+      }
+      const blinkSX = Math.max(0.95, agent.halfWidthM / 0.88);
+      const blinkSZ = Math.max(0.95, agent.halfLengthM / 2.26);
+      this.dummy.scale.set(blinkSX, 1.0, blinkSZ);
+      this.dummy.updateMatrix();
+      this.leftBlinkerInstanced.setMatrixAt(
+        index,
+        showLeftBlinker ? this.dummy.matrix : this.hiddenMatrix,
+      );
+      this.rightBlinkerInstanced.setMatrixAt(
+        index,
+        showRightBlinker ? this.dummy.matrix : this.hiddenMatrix,
+      );
+    };
 
     this.dummy.position.set(agent.worldX, agent.worldY, agent.worldZ);
     this.dummy.rotation.set(agent.pitch, agent.yaw, 0, "YXZ");
@@ -1035,6 +1189,8 @@ export class NpcTrafficSystem {
         }
       }
 
+      writeBlinkerMatrices();
+
       // 接地コンタクトシャドウ（車種ごとの足跡サイズに合わせる）
       if (activeKey === "bus") {
         this.dummy.scale.set(1.16, 1.0, 1.96);
@@ -1059,6 +1215,8 @@ export class NpcTrafficSystem {
       this.glassInstanced.setMatrixAt(index, this.hiddenMatrix);
       this.taxiRoofInstanced.setMatrixAt(index, this.hiddenMatrix);
 
+      writeBlinkerMatrices();
+
       this.dummy.scale.set(agent.scaleX, 1.15, agent.scaleZ);
       this.dummy.updateMatrix();
       this.wheelInstanced.setMatrixAt(index, this.dummy.matrix);
@@ -1077,6 +1235,7 @@ export class NpcTrafficSystem {
       this.taxiRoofInstanced.setMatrixAt(index, isTaxi ? this.dummy.matrix : this.hiddenMatrix);
       this.busBodyInstanced.setMatrixAt(index, this.hiddenMatrix);
       this.busStripeInstanced.setMatrixAt(index, this.hiddenMatrix);
+      writeBlinkerMatrices();
     }
   }
 
@@ -1129,13 +1288,48 @@ export class NpcTrafficSystem {
       return last.s - first.s >= 22.0;
     });
 
-    for (const edge of validEdges) {
+    const stopSignArmsByJunction = new Map<
+      string,
+      Array<{ roadId?: string; x: number; z: number }>
+    >();
+    for (const junction of laneGraph.junctions) {
+      const stopArms: Array<{ roadId?: string; x: number; z: number }> = [];
+      for (const arm of junction.arms) {
+        if (arm.hasStopText) {
+          stopArms.push({ roadId: arm.roadId, x: arm.entryPoint.x, z: arm.entryPoint.z });
+        }
+      }
+      if (stopArms.length > 0) {
+        stopSignArmsByJunction.set(junction.id, stopArms);
+      }
+    }
+
+    const laneIdToEdgeIdx = new Map<string, number>();
+    for (let idx = 0; idx < validEdges.length; idx++) {
+      const edge = validEdges[idx];
+      laneIdToEdgeIdx.set(edge.laneId, idx);
       const first = edge.samples[0];
       const last = edge.samples[edge.samples.length - 1];
       const mid = edge.samples[Math.floor(edge.samples.length / 2)];
       const totalLength = Math.max(1.0, last.s - first.s);
       const signalAxis: "axis_a" | "axis_b" =
         Math.abs(last.tz) >= Math.abs(last.tx) ? "axis_a" : "axis_b";
+
+      let hasStopSignAtEnd = false;
+      if (edge.endJunctionId) {
+        const stopArms = stopSignArmsByJunction.get(edge.endJunctionId);
+        if (stopArms) {
+          for (const arm of stopArms) {
+            const matchesRoad = arm.roadId !== undefined && arm.roadId === edge.roadId;
+            const matchesEntry = Math.hypot(arm.x - last.x, arm.z - last.z) < 16.0;
+            if (matchesRoad || matchesEntry) {
+              hasStopSignAtEnd = true;
+              break;
+            }
+          }
+        }
+      }
+
       this.compiledEdges.push({
         edge,
         totalLength,
@@ -1144,17 +1338,35 @@ export class NpcTrafficSystem {
         startX: first.x,
         startY: first.y,
         startZ: first.z,
+        startTx: first.tx,
+        startTz: first.tz,
         endX: last.x,
         endY: last.y,
         endZ: last.z,
         endTx: last.tx,
         endTz: last.tz,
+        curvatures: computeEdgeCurvatureProfile(edge.samples),
+        leftAdjacentEdgeIndex: -1,
+        rightAdjacentEdgeIndex: -1,
+        hasStopSignAtEnd,
         signalAxis,
         nextEdgeIndices: [],
+        nextTransitions: [],
       });
     }
 
-    // エッジ間の接続候補を構築（終端と始端が近く、逆走にならないエッジを接続）
+    // 隣接車線インデックスを解決（MOBIL 車線変更・追い越し用）
+    for (let i = 0; i < this.compiledEdges.length; i++) {
+      const ce = this.compiledEdges[i];
+      if (ce.edge.leftAdjacentLaneId) {
+        ce.leftAdjacentEdgeIndex = laneIdToEdgeIdx.get(ce.edge.leftAdjacentLaneId) ?? -1;
+      }
+      if (ce.edge.rightAdjacentLaneId) {
+        ce.rightAdjacentEdgeIndex = laneIdToEdgeIdx.get(ce.edge.rightAdjacentLaneId) ?? -1;
+      }
+    }
+
+    // エッジ間の接続候補を構築（終端と始端が近く、逆走にならないエッジを接続・矢印標示分類）
     for (let i = 0; i < this.compiledEdges.length; i++) {
       const a = this.compiledEdges[i];
       for (let j = 0; j < this.compiledEdges.length; j++) {
@@ -1166,11 +1378,23 @@ export class NpcTrafficSystem {
         const isReachable = (sameJunction && dist < 48.0) || dist < 18.0;
         if (!isReachable) continue;
 
-        const bStart = b.edge.samples[0];
-        const dirDot = a.endTx * bStart.tx + a.endTz * bStart.tz;
+        const dirDot = a.endTx * b.startTx + a.endTz * b.startTz;
         if (dirDot > -0.25) {
-          a.nextEdgeIndices.push(j);
+          const turnKind = classifyTurnManeuver(a.endTx, a.endTz, b.startTx, b.startTz);
+          const allowedByArrow = isTurnAllowedByLaneArrow(a.edge.arrow, turnKind);
+          a.nextTransitions.push({
+            edgeIndex: j,
+            turnKind,
+            allowedByArrow,
+            bridgeDist: dist,
+          });
         }
+      }
+
+      const arrowFiltered = a.nextTransitions.filter((t) => t.allowedByArrow);
+      const activePool = arrowFiltered.length > 0 ? arrowFiltered : a.nextTransitions;
+      for (const t of activePool) {
+        a.nextEdgeIndices.push(t.edgeIndex);
       }
     }
   }
@@ -1251,7 +1475,8 @@ export class NpcTrafficSystem {
 
       // 行き止まりエッジの終端手前では即消滅を避けるためリスポーンしない
       const isDeadEndTooClose =
-        ce.nextEdgeIndices.length === 0 && ce.totalLength >= 45.0 && ce.totalLength - arcS < 40.0;
+        ce.nextEdgeIndices.length === 0 &&
+        ((ce.totalLength >= 45.0 && ce.totalLength - arcS < 40.0) || ce.totalLength - arcS < 16.0);
       if (isDeadEndTooClose) {
         continue;
       }
@@ -1339,11 +1564,18 @@ export class NpcTrafficSystem {
       this.syncAgentColorsToInstances(agentIndex, agent);
 
       const isBus = nextKind === "bus_toei" || nextKind === "bus_tokyu";
+      const dims = resolveNpcVehicleDimensions(nextKind);
+      const driverProfile = createNpcDriverProfile(agentIndex, nextKind);
+      const planned = this.chooseNextTransition(edgeIdx, nextKind);
+
       agent.active = true;
+      agent.driverProfile = driverProfile;
+      agent.halfLengthM = dims.halfLengthM;
+      agent.halfWidthM = dims.halfWidthM;
       agent.inBridge = false;
       agent.edgeIndex = edgeIdx;
       agent.arcS = arcS;
-      agent.targetCruiseMps = limitMps * (isBus ? 0.72 : 0.78 + this.nextRand() * 0.28);
+      agent.targetCruiseMps = limitMps * driverProfile.cruiseFactor;
       agent.speedMps = agent.targetCruiseMps * 0.65;
       agent.braking = false;
       agent.worldX = pose.x;
@@ -1351,6 +1583,25 @@ export class NpcTrafficSystem {
       agent.worldZ = pose.z;
       agent.yaw = pose.yaw;
       agent.pitch = pose.pitch;
+      agent.plannedNextEdgeIndex = planned ? planned.edgeIndex : -1;
+      agent.plannedTurnKind = planned ? planned.turnKind : "straight";
+      agent.bridgeS = 0;
+      agent.bridgeLength = 0;
+      agent.bridgeNextEdgeIndex = -1;
+      agent.bridgeCurve = null;
+      agent.laneChangeActive = false;
+      agent.laneChangeFromEdgeIndex = -1;
+      agent.laneChangeFromArcS = 0;
+      agent.laneChangeProgress = 0;
+      agent.laneChangeDurationSec = isBus ? 3.2 : 2.3;
+      agent.laneChangeDir = 0;
+      agent.laneChangeCooldownSec = 2.0;
+      agent.slowBlockedTimerSec = 0;
+      agent.stopSignWaitSec = 0;
+      agent.stopSignClearedEdgeIndex = -1;
+      agent.yieldWaitSec = 0;
+      agent.turnSignal = "off";
+      agent.isYielding = false;
       return;
     }
     // 視界外に安全な候補が見つからない場合でも絶対に目の前には出現させず非表示維持する
@@ -1367,6 +1618,18 @@ export class NpcTrafficSystem {
       const agent = this.agents[i];
       agent.active = false;
       agent.inBridge = false;
+      agent.bridgeCurve = null;
+      agent.laneChangeActive = false;
+      agent.laneChangeFromEdgeIndex = -1;
+      agent.laneChangeDir = 0;
+      agent.plannedNextEdgeIndex = -1;
+      agent.plannedTurnKind = "straight";
+      agent.turnSignal = "off";
+      agent.isYielding = false;
+      agent.stopSignWaitSec = 0;
+      agent.stopSignClearedEdgeIndex = -1;
+      agent.yieldWaitSec = 0;
+      agent.slowBlockedTimerSec = 0;
       agent.edgeIndex = -1;
       agent.worldY = -100;
       this.setAgentHidden(i);
@@ -1380,6 +1643,8 @@ export class NpcTrafficSystem {
     this.taxiRoofInstanced.instanceMatrix.needsUpdate = true;
     this.busBodyInstanced.instanceMatrix.needsUpdate = true;
     this.busStripeInstanced.instanceMatrix.needsUpdate = true;
+    this.leftBlinkerInstanced.instanceMatrix.needsUpdate = true;
+    this.rightBlinkerInstanced.instanceMatrix.needsUpdate = true;
     this.markAllGlbInstanceBuffersDirty(false);
   }
 
@@ -1404,7 +1669,7 @@ export class NpcTrafficSystem {
   }
 
   /**
-   * アクティブな全 NPC 車両の現在ワールド姿勢一覧を返す（検証・監査用）。
+   * アクティブな全 NPC 車両の現在ワールド姿勢・自律走行状態一覧を返す（検証・監査用）。
    */
   public getActiveAgentPoses(): Array<{
     id: number;
@@ -1413,6 +1678,15 @@ export class NpcTrafficSystem {
     z: number;
     yaw: number;
     inBridge: boolean;
+    edgeId: string;
+    speedMps: number;
+    turnSignal: NpcTurnSignalMode;
+    laneChangeActive: boolean;
+    isYielding: boolean;
+    vehicleKind: NpcVehicleKind;
+    plannedTurnKind: NpcTurnManeuver;
+    halfLengthM: number;
+    halfWidthM: number;
   }> {
     const poses: Array<{
       id: number;
@@ -1421,12 +1695,25 @@ export class NpcTrafficSystem {
       z: number;
       yaw: number;
       inBridge: boolean;
+      edgeId: string;
+      speedMps: number;
+      turnSignal: NpcTurnSignalMode;
+      laneChangeActive: boolean;
+      isYielding: boolean;
+      vehicleKind: NpcVehicleKind;
+      plannedTurnKind: NpcTurnManeuver;
+      halfLengthM: number;
+      halfWidthM: number;
     }> = [];
     for (let i = 0; i < this.agents.length; i++) {
       const agent = this.agents[i];
       if (!agent.active) {
         continue;
       }
+      const edgeId =
+        agent.edgeIndex >= 0 && agent.edgeIndex < this.compiledEdges.length
+          ? this.compiledEdges[agent.edgeIndex].edge.laneId
+          : "";
       poses.push({
         id: i,
         x: agent.worldX,
@@ -1434,21 +1721,496 @@ export class NpcTrafficSystem {
         z: agent.worldZ,
         yaw: agent.yaw,
         inBridge: agent.inBridge,
+        edgeId,
+        speedMps: agent.speedMps,
+        turnSignal: agent.turnSignal,
+        laneChangeActive: agent.laneChangeActive,
+        isYielding: agent.isYielding,
+        vehicleKind: agent.vehicleKind,
+        plannedTurnKind: agent.plannedTurnKind,
+        halfLengthM: agent.halfLengthM,
+        halfWidthM: agent.halfWidthM,
       });
     }
     return poses;
   }
 
-  private isRedSignalForEdge(ce: CompiledLaneEdge): boolean {
+  private resolveSignalAspectForEdge(
+    ce: CompiledLaneEdge,
+  ): { aspect: string; isScramble: boolean } | null {
     const junctionId = ce.edge.endJunctionId;
-    if (!junctionId) return false;
+    if (!junctionId) return null;
     const state = this.signalStateCache.get(junctionId);
-    if (!state) return false;
-    if (state.isScramble && state.axisA === "red" && state.axisB === "red") {
+    if (!state) return null;
+    const aspect = ce.signalAxis === "axis_a" ? state.axisA : state.axisB;
+    return { aspect, isScramble: state.isScramble };
+  }
+
+  private chooseNextTransition(
+    edgeIdx: number,
+    vehicleKind: NpcVehicleKind,
+  ): CompiledLaneTransition | null {
+    const ce = this.compiledEdges[edgeIdx];
+    if (!ce || ce.nextTransitions.length === 0) {
+      return null;
+    }
+
+    const allowed = ce.nextTransitions.filter((t) => t.allowedByArrow);
+    const pool = allowed.length > 0 ? allowed : ce.nextTransitions;
+    const isBus = vehicleKind === "bus_toei" || vehicleKind === "bus_tokyu";
+    if (isBus && pool.length > 1) {
+      // 路線バスは直進や十分な延長のある幹線出口を優先し、狭い路地への急旋回を抑制する
+      const busPreferred = pool.filter((t) => {
+        const nextEdge = this.compiledEdges[t.edgeIndex];
+        return (
+          (t.turnKind === "straight" || nextEdge.totalLength >= 32.0) && t.turnKind !== "uturn"
+        );
+      });
+      if (busPreferred.length > 0) {
+        return busPreferred[Math.floor(this.nextRand() * busPreferred.length)];
+      }
+    }
+
+    return pool[Math.floor(this.nextRand() * pool.length)];
+  }
+
+  private sampleCurvatureAt(ce: CompiledLaneEdge, arcS: number): number {
+    const samples = ce.edge.samples;
+    if (samples.length === 0 || ce.curvatures.length === 0) {
+      return 0;
+    }
+    const targetS = samples[0].s + Math.max(0, Math.min(ce.totalLength, arcS));
+    let lo = 0;
+    let hi = samples.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].s < targetS) {
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    const idx = Math.max(0, Math.min(ce.curvatures.length - 1, lo));
+    return ce.curvatures[idx];
+  }
+
+  private sampleCurvatureLookaheadSpeedLimit(
+    ce: CompiledLaneEdge,
+    arcS: number,
+    maxLateralAccelMps2: number,
+  ): number {
+    let maxCurvature = this.sampleCurvatureAt(ce, arcS);
+    const lookaheads = [6.0, 14.0, 22.0];
+    for (let k = 0; k < lookaheads.length; k++) {
+      const probeS = arcS + lookaheads[k];
+      if (probeS <= ce.totalLength) {
+        const kappa = this.sampleCurvatureAt(ce, probeS);
+        if (kappa > maxCurvature) {
+          maxCurvature = kappa;
+        }
+      }
+    }
+    return computeCurvatureSpeedLimit(maxCurvature, maxLateralAccelMps2);
+  }
+
+  private projectWorldOntoEdgeS(ce: CompiledLaneEdge, worldX: number, worldZ: number): number {
+    const samples = ce.edge.samples;
+    const firstS = samples[0].s;
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      const dx = worldX - s.x;
+      const dz = worldZ - s.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+    const nearest = samples[bestIdx];
+    const projOffset = (worldX - nearest.x) * nearest.tx + (worldZ - nearest.z) * nearest.tz;
+    const s = nearest.s - firstS + projOffset;
+    return Math.max(0, Math.min(ce.totalLength, s));
+  }
+
+  private findLeaderOnEdge(
+    agentIndex: number,
+    edgeIndex: number,
+    arcS: number,
+    egoHalfLengthM: number,
+  ): { netGapM: number; speedMps: number } | null {
+    let bestGap = Infinity;
+    let bestSpeed = 0;
+    for (let j = 0; j < this.agents.length; j++) {
+      if (j === agentIndex) continue;
+      const other = this.agents[j];
+      if (!other.active || other.inBridge || other.edgeIndex !== edgeIndex) {
+        continue;
+      }
+      if (other.arcS <= arcS) {
+        continue;
+      }
+      const netGap = other.arcS - other.halfLengthM - (arcS + egoHalfLengthM);
+      if (netGap < bestGap) {
+        bestGap = netGap;
+        bestSpeed = other.speedMps;
+      }
+    }
+    if (!Number.isFinite(bestGap)) {
+      return null;
+    }
+    return { netGapM: Math.max(0.05, bestGap), speedMps: bestSpeed };
+  }
+
+  private findPlayerAhead(
+    agent: NpcAgent,
+    playerPos: THREE.Vector3,
+    playerVelocity?: THREE.Vector3,
+  ): { netGapM: number; speedMps: number } | null {
+    const toPlayerX = playerPos.x - agent.worldX;
+    const toPlayerZ = playerPos.z - agent.worldZ;
+    const fwdX = Math.sin(agent.yaw);
+    const fwdZ = Math.cos(agent.yaw);
+    const forwardProj = toPlayerX * fwdX + toPlayerZ * fwdZ;
+    const lateralOffset = Math.abs(toPlayerX * fwdZ - toPlayerZ * fwdX);
+    const corridorHalfWidth = agent.halfWidthM + 1.45;
+    const isPlayerInCorridor =
+      forwardProj > 0.0 && forwardProj < 65.0 && lateralOffset < corridorHalfWidth;
+    if (!isPlayerInCorridor) {
+      return null;
+    }
+    const netGapM = Math.max(0.05, forwardProj - agent.halfLengthM - 2.36);
+    const playerFwdSpeed = playerVelocity ? playerVelocity.x * fwdX + playerVelocity.z * fwdZ : 0.0;
+    return {
+      netGapM,
+      speedMps: Math.max(0.0, playerFwdSpeed),
+    };
+  }
+
+  private isOncomingConflictForRightTurn(
+    agentIndex: number,
+    curEdge: CompiledLaneEdge,
+    nextEdgeIndex: number,
+    playerPos: THREE.Vector3,
+    playerVelocity?: THREE.Vector3,
+  ): boolean {
+    const agent = this.agents[agentIndex];
+    const nextEdge =
+      nextEdgeIndex >= 0 && nextEdgeIndex < this.compiledEdges.length
+        ? this.compiledEdges[nextEdgeIndex]
+        : null;
+    const junctionX = nextEdge ? (curEdge.endX + nextEdge.startX) * 0.5 : curEdge.endX;
+    const junctionZ = nextEdge ? (curEdge.endZ + nextEdge.startZ) * 0.5 : curEdge.endZ;
+    const junctionId = curEdge.edge.endJunctionId;
+
+    let closePhysicalThreat = false;
+    let approachingThreat = false;
+
+    for (let j = 0; j < this.agents.length; j++) {
+      if (j === agentIndex) continue;
+      const other = this.agents[j];
+      if (!other.active) continue;
+
+      const oFwdX = Math.sin(other.yaw);
+      const oFwdZ = Math.cos(other.yaw);
+      const headingDot = curEdge.endTx * oFwdX + curEdge.endTz * oFwdZ;
+
+      if (other.inBridge) {
+        const distToJunction = Math.hypot(other.worldX - junctionX, other.worldZ - junctionZ);
+        if (distToJunction < 18.0 && headingDot < -0.3) {
+          closePhysicalThreat = true;
+          approachingThreat = true;
+        }
+        continue;
+      }
+
+      if (headingDot >= -0.5) {
+        continue;
+      }
+
+      const otherEdge = this.compiledEdges[other.edgeIndex];
+      const sameJunctionTarget = junctionId !== null && otherEdge.edge.endJunctionId === junctionId;
+      const distToEnd = Math.hypot(other.worldX - curEdge.endX, other.worldZ - curEdge.endZ);
+      const nearSameJunction = sameJunctionTarget || distToEnd < 44.0;
+      if (!nearSameJunction) {
+        continue;
+      }
+
+      // 交差点中心を通過前の対向車のみを衝突候補にする（通過済みなら譲らない）
+      const toEndX = curEdge.endX - other.worldX;
+      const toEndZ = curEdge.endZ - other.worldZ;
+      const distAlongOncoming = toEndX * oFwdX + toEndZ * oFwdZ;
+      if (distAlongOncoming < -2.0 || distAlongOncoming > 40.0) {
+        continue;
+      }
+
+      const remainingOnEdge = otherEdge.totalLength - other.arcS;
+      const etaSec = remainingOnEdge / Math.max(2.0, other.speedMps);
+      const isMovingOrEntering = other.speedMps > 1.2 || remainingOnEdge < 10.0;
+      if (isMovingOrEntering && etaSec < 3.6) {
+        approachingThreat = true;
+        if (distAlongOncoming < 14.0) {
+          closePhysicalThreat = true;
+        }
+      }
+    }
+
+    // 対向から接近中のプレイヤー自車に対する右直回避
+    if (playerVelocity) {
+      const pSpeed = Math.hypot(playerVelocity.x, playerVelocity.z);
+      if (pSpeed > 2.2) {
+        const pDirX = playerVelocity.x / pSpeed;
+        const pDirZ = playerVelocity.z / pSpeed;
+        const headingDot = curEdge.endTx * pDirX + curEdge.endTz * pDirZ;
+        const toJuncX = curEdge.endX - playerPos.x;
+        const toJuncZ = curEdge.endZ - playerPos.z;
+        const forwardDist = toJuncX * pDirX + toJuncZ * pDirZ;
+        if (headingDot < -0.5 && forwardDist > 0.0 && forwardDist < 34.0) {
+          approachingThreat = true;
+          if (forwardDist < 14.0) {
+            closePhysicalThreat = true;
+          }
+        }
+      }
+    }
+
+    if (!approachingThreat) {
+      return false;
+    }
+    // 対向車が遠方で停止/微速膠着し続けた場合のデッドロック救済（物理至近脅威がなければ 4.5s 後に徐行進入）
+    if (agent.yieldWaitSec >= 4.5 && !closePhysicalThreat) {
+      return false;
+    }
+    return true;
+  }
+
+  private isExitLaneSpillbackBlocked(nextEdgeIndex: number, egoHalfLengthM: number): boolean {
+    if (nextEdgeIndex < 0 || nextEdgeIndex >= this.compiledEdges.length) {
+      return false;
+    }
+    const minEntryClearance = Math.max(8.5, egoHalfLengthM * 2.0 + 4.5);
+    for (let j = 0; j < this.agents.length; j++) {
+      const other = this.agents[j];
+      if (!other.active || other.inBridge || other.edgeIndex !== nextEdgeIndex) {
+        continue;
+      }
+      const occupiedStartS = other.arcS - other.halfLengthM;
+      if (occupiedStartS < minEntryClearance && other.speedMps < 1.2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private computeCrossEdgeConflictAccel(
+    agentIndex: number,
+    agent: NpcAgent,
+    desiredSpeedMps: number,
+  ): number {
+    let minAccel = Infinity;
+    const fwdX = Math.sin(agent.yaw);
+    const fwdZ = Math.cos(agent.yaw);
+    const rightX = fwdZ;
+    const rightZ = -fwdX;
+
+    for (let j = 0; j < this.agents.length; j++) {
+      if (j === agentIndex) continue;
+      const other = this.agents[j];
+      if (!other.active) continue;
+
+      const sameEdgeLeader =
+        !agent.inBridge && !other.inBridge && other.edgeIndex === agent.edgeIndex;
+      if (sameEdgeLeader) {
+        continue;
+      }
+
+      const dx = other.worldX - agent.worldX;
+      const dz = other.worldZ - agent.worldZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > 784.0) {
+        continue;
+      }
+
+      const forwardProj = dx * fwdX + dz * fwdZ;
+      if (forwardProj <= 0.2 || forwardProj > 26.0) {
+        continue;
+      }
+
+      const lateralOffset = Math.abs(dx * rightX + dz * rightZ);
+      const combinedHalfW = agent.halfWidthM + other.halfWidthM + 0.75;
+      if (lateralOffset > combinedHalfW) {
+        continue;
+      }
+
+      const oFwdX = Math.sin(other.yaw);
+      const oFwdZ = Math.cos(other.yaw);
+      const headingDot = fwdX * oFwdX + fwdZ * oFwdZ;
+      const relFwdSpeed = other.speedMps * headingDot;
+      const netGap = Math.max(0.05, forwardProj - agent.halfLengthM - other.halfLengthM);
+      const accel = computeIdmAcceleration(
+        agent.speedMps,
+        desiredSpeedMps,
+        netGap,
+        agent.speedMps - Math.max(0, relFwdSpeed),
+        agent.driverProfile,
+      );
+      if (accel < minAccel) {
+        minAccel = accel;
+      }
+    }
+
+    return minAccel;
+  }
+
+  private tryStartLaneChange(
+    agentIndex: number,
+    agent: NpcAgent,
+    curEdge: CompiledLaneEdge,
+    currentIdmAccel: number,
+    currentLeaderGap: number,
+    currentLeaderSpeed: number,
+    playerPos: THREE.Vector3,
+    playerVelocity?: THREE.Vector3,
+  ): boolean {
+    if (agent.inBridge || agent.laneChangeActive || agent.laneChangeCooldownSec > 0) {
+      return false;
+    }
+    const remainingToEnd = curEdge.totalLength - agent.arcS;
+    if (remainingToEnd < 28.0 || agent.arcS < 12.0) {
+      return false;
+    }
+    const isImpeded = currentIdmAccel < -0.35 || agent.slowBlockedTimerSec > 1.1;
+    if (!isImpeded) {
+      return false;
+    }
+
+    const candidates = [curEdge.leftAdjacentEdgeIndex, curEdge.rightAdjacentEdgeIndex];
+    const curPose = this.sampleEdgePose(curEdge.edge, agent.arcS);
+
+    for (let c = 0; c < candidates.length; c++) {
+      const targetIdx = candidates[c];
+      if (targetIdx < 0 || targetIdx >= this.compiledEdges.length) {
+        continue;
+      }
+      const targetEdge = this.compiledEdges[targetIdx];
+      const targetS = this.projectWorldOntoEdgeS(targetEdge, curPose.x, curPose.z);
+      if (targetS < 4.0 || targetS > targetEdge.totalLength - 22.0) {
+        continue;
+      }
+
+      const targetPose = this.sampleEdgePose(targetEdge.edge, targetS);
+      const dirDot = curPose.tx * targetPose.tx + curPose.tz * targetPose.tz;
+      const latDist = Math.hypot(targetPose.x - curPose.x, targetPose.z - curPose.z);
+      if (dirDot < 0.7 || latDist < 1.8 || latDist > 7.2) {
+        continue;
+      }
+
+      let targetFrontGap = 150.0;
+      let targetFrontSpeed = targetEdge.edge.speedLimit / 3.6;
+      let targetRearGap = 150.0;
+      let targetRearSpeed = 0.0;
+
+      for (let j = 0; j < this.agents.length; j++) {
+        if (j === agentIndex) continue;
+        const other = this.agents[j];
+        if (!other.active || other.inBridge || other.edgeIndex !== targetIdx) {
+          continue;
+        }
+        const rawGap = other.arcS - targetS;
+        if (rawGap >= 0) {
+          const net = rawGap - other.halfLengthM - agent.halfLengthM;
+          if (net < targetFrontGap) {
+            targetFrontGap = net;
+            targetFrontSpeed = other.speedMps;
+          }
+        } else {
+          const net = -rawGap - other.halfLengthM - agent.halfLengthM;
+          if (net < targetRearGap) {
+            targetRearGap = net;
+            targetRearSpeed = other.speedMps;
+          }
+        }
+      }
+
+      // プレイヤー自車の予測位置（1.0 秒先まで考慮）との隣接車線干渉チェック
+      const predPlayerX = playerPos.x + (playerVelocity ? playerVelocity.x * 0.9 : 0);
+      const predPlayerZ = playerPos.z + (playerVelocity ? playerVelocity.z * 0.9 : 0);
+      for (const samplePos of [
+        { px: playerPos.x, pz: playerPos.z },
+        { px: predPlayerX, pz: predPlayerZ },
+      ]) {
+        const dx = samplePos.px - targetPose.x;
+        const dz = samplePos.pz - targetPose.z;
+        const fwdProj = dx * targetPose.tx + dz * targetPose.tz;
+        const latProj = Math.abs(dx * targetPose.tz - dz * targetPose.tx);
+        if (latProj < agent.halfWidthM + 1.45) {
+          const playerFwdSpeed = Math.max(
+            0,
+            playerVelocity
+              ? playerVelocity.x * targetPose.tx + playerVelocity.z * targetPose.tz
+              : 0,
+          );
+          if (fwdProj >= 0) {
+            const net = fwdProj - agent.halfLengthM - 2.36;
+            if (net < targetFrontGap) {
+              targetFrontGap = net;
+              targetFrontSpeed = playerFwdSpeed;
+            }
+          } else {
+            const net = -fwdProj - agent.halfLengthM - 2.36;
+            if (net < targetRearGap) {
+              targetRearGap = net;
+              targetRearSpeed = playerFwdSpeed;
+            }
+          }
+        }
+      }
+
+      const isSafe = evaluateLaneChangeSafety(
+        agent.speedMps,
+        targetFrontGap,
+        targetFrontSpeed,
+        targetRearGap,
+        targetRearSpeed,
+        agent.driverProfile,
+      );
+      if (!isSafe) {
+        continue;
+      }
+
+      const hasClearAdvantage =
+        targetFrontGap > currentLeaderGap + 10.0 ||
+        (targetFrontGap > 18.0 && targetFrontSpeed > currentLeaderSpeed + 2.0);
+      if (!hasClearAdvantage) {
+        continue;
+      }
+
+      // leftNormal = (+tx_perp_z, -tx_perp_x) = (curPose.tz, -curPose.tx)
+      const leftDot =
+        (targetPose.x - curPose.x) * curPose.tz + (targetPose.z - curPose.z) * -curPose.tx;
+      const dir: -1 | 1 = leftDot >= 0 ? -1 : 1;
+      const isBus = agent.vehicleKind === "bus_toei" || agent.vehicleKind === "bus_tokyu";
+      const nextPlanned = this.chooseNextTransition(targetIdx, agent.vehicleKind);
+
+      agent.laneChangeActive = true;
+      agent.laneChangeFromEdgeIndex = agent.edgeIndex;
+      agent.laneChangeFromArcS = agent.arcS;
+      agent.laneChangeProgress = 0.0;
+      agent.laneChangeDurationSec = isBus ? 3.2 : 2.3;
+      agent.laneChangeDir = dir;
+      agent.laneChangeCooldownSec = 6.0;
+      agent.slowBlockedTimerSec = 0.0;
+      agent.edgeIndex = targetIdx;
+      agent.arcS = targetS;
+      agent.stopSignWaitSec = 0.0;
+      agent.plannedNextEdgeIndex = nextPlanned ? nextPlanned.edgeIndex : -1;
+      agent.plannedTurnKind = nextPlanned ? nextPlanned.turnKind : "straight";
+      agent.turnSignal = dir === -1 ? "left" : "right";
       return true;
     }
-    const aspect = ce.signalAxis === "axis_a" ? state.axisA : state.axisB;
-    return aspect === "red" || aspect === "yellow";
+
+    return false;
   }
 
   public getActiveCount(): number {
@@ -1503,8 +2265,8 @@ export class NpcTrafficSystem {
       const aFwdZ = Math.cos(agent.yaw);
       const aRightX = aFwdZ;
       const aRightZ = -aFwdX;
-      const aHalfW = 0.89 * agent.scaleX;
-      const aHalfL = 2.23 * agent.scaleZ;
+      const aHalfW = agent.halfWidthM;
+      const aHalfL = agent.halfLengthM;
 
       const overlapsOnAxis = (ax: number, az: number): boolean => {
         const distProj = Math.abs(dx * ax + dz * az);
@@ -1540,9 +2302,11 @@ export class NpcTrafficSystem {
       return;
     }
     const dt = Math.max(0.0, Math.min(0.1, params.dt));
+    this.elapsedSec += dt;
     const {
       playerPos,
       playerForward,
+      playerVelocity,
       cameraPos,
       cameraForward,
       headlightsOn,
@@ -1564,9 +2328,10 @@ export class NpcTrafficSystem {
       }
     }
 
-    // 時間帯・天候に応じてヘッドライト＆テールランプ＆タクシー行灯＆バス行先LEDの HDR 発光強度を同期（Bloom と連動）
+    // 時間帯・天候に応じてヘッドライト＆テールランプ＆ウインカー＆タクシー行灯＆バス行先LEDの発光強度を同期
     this.headlightMat.emissiveIntensity = headlightsOn ? 3.8 + nightFactor * 2.2 : 0.45;
     this.taillightMat.emissiveIntensity = headlightsOn ? 2.6 + nightFactor * 1.6 : 1.1;
+    this.blinkerMat.emissiveIntensity = headlightsOn ? 2.4 + nightFactor * 1.2 : 1.8;
     this.taxiRoofMat.emissiveIntensity = headlightsOn ? 1.85 + nightFactor * 1.2 : 0.38;
     this.busLedMat.emissiveIntensity = headlightsOn ? 1.85 + nightFactor * 1.1 : 0.85;
 
@@ -1617,25 +2382,46 @@ export class NpcTrafficSystem {
         }
       }
 
+      agent.laneChangeCooldownSec = Math.max(0.0, agent.laneChangeCooldownSec - dt);
+
       if (agent.inBridge) {
-        let desiredSpeed = agent.targetCruiseMps;
-        const toPlayerX = playerPos.x - agent.worldX;
-        const toPlayerZ = playerPos.z - agent.worldZ;
-        const fwdX = Math.sin(agent.yaw);
-        const fwdZ = Math.cos(agent.yaw);
-        const forwardProj = toPlayerX * fwdX + toPlayerZ * fwdZ;
-        const lateralOffset = Math.abs(toPlayerX * fwdZ - toPlayerZ * fwdX);
-        if (forwardProj > 0.0 && forwardProj < 16.0 && lateralOffset < 2.3) {
-          const safeSpeed = forwardProj <= 7.8 ? 0.0 : ((forwardProj - 7.8) / 8.2) * desiredSpeed;
-          desiredSpeed = Math.min(desiredSpeed, safeSpeed);
+        const turnSpeedCap =
+          agent.plannedTurnKind === "left" || agent.plannedTurnKind === "right"
+            ? agent.driverProfile.turnSpeedMps
+            : agent.targetCruiseMps;
+        const desiredCruise = Math.min(agent.targetCruiseMps, turnSpeedCap);
+
+        let accelMps2 = computeIdmAcceleration(
+          agent.speedMps,
+          desiredCruise,
+          Infinity,
+          0,
+          agent.driverProfile,
+        );
+
+        const playerAhead = this.findPlayerAhead(agent, playerPos, playerVelocity);
+        if (playerAhead) {
+          const pAccel = computeIdmAcceleration(
+            agent.speedMps,
+            desiredCruise,
+            playerAhead.netGapM,
+            agent.speedMps - playerAhead.speedMps,
+            agent.driverProfile,
+          );
+          if (pAccel < accelMps2) accelMps2 = pAccel;
         }
 
-        const accelRate = desiredSpeed < agent.speedMps ? 7.5 : 3.2;
-        const nextSpeed =
-          agent.speedMps +
-          Math.sign(desiredSpeed - agent.speedMps) *
-            Math.min(Math.abs(desiredSpeed - agent.speedMps), accelRate * dt);
-        const isBrakingNow = desiredSpeed < agent.speedMps - 0.35 || nextSpeed < 0.8;
+        const crossAccel = this.computeCrossEdgeConflictAccel(i, agent, desiredCruise);
+        if (crossAccel < accelMps2) {
+          accelMps2 = crossAccel;
+        }
+
+        const nextSpeed = Math.max(
+          0.0,
+          Math.min(desiredCruise + 1.5, agent.speedMps + accelMps2 * dt),
+        );
+        const isBrakingNow =
+          accelMps2 < -0.65 || (nextSpeed < 0.4 && desiredCruise > 0.5 && accelMps2 < 0);
         if (agent.braking !== isBrakingNow) {
           agent.braking = isBrakingNow;
           this.syncAgentTaillightColor(
@@ -1645,72 +2431,262 @@ export class NpcTrafficSystem {
           tailColorDirty = true;
         }
 
-        agent.speedMps = Math.max(0.0, nextSpeed);
+        agent.turnSignal =
+          agent.plannedTurnKind === "left"
+            ? "left"
+            : agent.plannedTurnKind === "right"
+              ? "right"
+              : "off";
+        agent.isYielding = false;
+        agent.speedMps = nextSpeed;
         agent.bridgeS += agent.speedMps * dt;
 
         const hasFinishedBridge = agent.bridgeS >= agent.bridgeLength;
         if (hasFinishedBridge) {
           const overshootS = Math.max(0, agent.bridgeS - agent.bridgeLength);
           agent.inBridge = false;
+          agent.bridgeCurve = null;
           agent.edgeIndex = agent.bridgeNextEdgeIndex;
           agent.arcS = overshootS;
+          agent.stopSignWaitSec = 0;
+          agent.stopSignClearedEdgeIndex = -1;
+          agent.yieldWaitSec = 0;
+          const nextPlanned = this.chooseNextTransition(agent.edgeIndex, agent.vehicleKind);
+          agent.plannedNextEdgeIndex = nextPlanned ? nextPlanned.edgeIndex : -1;
+          agent.plannedTurnKind = nextPlanned ? nextPlanned.turnKind : "straight";
+          agent.turnSignal = "off";
+
           const activeEdge = this.compiledEdges[agent.edgeIndex];
           const pose = this.sampleEdgePose(activeEdge.edge, agent.arcS);
           agent.worldX = pose.x;
           agent.worldY = pose.y;
           agent.worldZ = pose.z;
-          agent.yaw = pose.yaw;
-          agent.pitch = pose.pitch;
+          agent.yaw = dampAngle(agent.yaw, pose.yaw, 14.0, dt);
+          agent.pitch = dampAngle(agent.pitch, pose.pitch, 10.0, dt);
+        } else if (agent.bridgeCurve) {
+          const pose = evaluateJunctionBezierPose(agent.bridgeCurve, agent.bridgeS);
+          agent.worldX = pose.x;
+          agent.worldY = pose.y;
+          agent.worldZ = pose.z;
+          agent.yaw = dampAngle(agent.yaw, pose.yaw, 14.0, dt);
+          agent.pitch = dampAngle(agent.pitch, pose.pitch, 10.0, dt);
         } else {
           const t = agent.bridgeLength > 1e-4 ? agent.bridgeS / agent.bridgeLength : 1.0;
           agent.worldX = agent.bridgeStartX + (agent.bridgeEndX - agent.bridgeStartX) * t;
           agent.worldY = agent.bridgeStartY + (agent.bridgeEndY - agent.bridgeStartY) * t;
           agent.worldZ = agent.bridgeStartZ + (agent.bridgeEndZ - agent.bridgeStartZ) * t;
-          agent.yaw = agent.bridgeYaw;
-          agent.pitch = agent.bridgePitch;
+          agent.yaw = dampAngle(agent.yaw, agent.bridgeYaw, 14.0, dt);
+          agent.pitch = dampAngle(agent.pitch, agent.bridgePitch, 10.0, dt);
         }
       } else {
         const curEdge = this.compiledEdges[agent.edgeIndex];
         const remainingToEnd = curEdge.totalLength - agent.arcS;
 
-        // 1. 信号停止判定（停止線手前 3m〜18m の区間で赤・黄なら減速停止）
-        let desiredSpeed = agent.targetCruiseMps;
-        if (remainingToEnd < 18.0 && remainingToEnd > 1.5 && this.isRedSignalForEdge(curEdge)) {
-          const stopDist = Math.max(0.0, remainingToEnd - 4.0);
-          desiredSpeed = Math.min(desiredSpeed, stopDist * 0.9);
-        }
-
-        // 2. 同一車線の先行 NPC との車間距離制御
-        for (let j = 0; j < this.agents.length; j++) {
-          if (i === j || !this.agents[j].active || this.agents[j].inBridge) continue;
-          const other = this.agents[j];
-          if (other.edgeIndex !== agent.edgeIndex) continue;
-          const gap = other.arcS - agent.arcS;
-          if (gap > 0.0 && gap < 16.0) {
-            const safeSpeed = gap <= 7.5 ? 0.0 : ((gap - 7.5) / 8.5) * other.speedMps;
-            desiredSpeed = Math.min(desiredSpeed, safeSpeed);
+        // 進行予定の次エッジが未設定・無効なら決定する
+        if (agent.plannedNextEdgeIndex < 0 && curEdge.nextTransitions.length > 0) {
+          const planned = this.chooseNextTransition(agent.edgeIndex, agent.vehicleKind);
+          if (planned) {
+            agent.plannedNextEdgeIndex = planned.edgeIndex;
+            agent.plannedTurnKind = planned.turnKind;
           }
         }
 
-        // 3. プレイヤー自車との前方衝突回避（自車の直前・進行方向上にいる場合のみ減速）
-        const toPlayerX = playerPos.x - agent.worldX;
-        const toPlayerZ = playerPos.z - agent.worldZ;
-        const fwdX = Math.sin(agent.yaw);
-        const fwdZ = Math.cos(agent.yaw);
-        const forwardProj = toPlayerX * fwdX + toPlayerZ * fwdZ;
-        const lateralOffset = Math.abs(toPlayerX * fwdZ - toPlayerZ * fwdX);
-        if (forwardProj > 0.0 && forwardProj < 16.0 && lateralOffset < 2.3) {
-          const safeSpeed = forwardProj <= 7.8 ? 0.0 : ((forwardProj - 7.8) / 8.2) * desiredSpeed;
-          desiredSpeed = Math.min(desiredSpeed, safeSpeed);
+        // 1. 曲率および右左折減速上限から目標巡航速度を制限
+        const curvatureCap = this.sampleCurvatureLookaheadSpeedLimit(
+          curEdge,
+          agent.arcS,
+          agent.driverProfile.maxLateralAccelMps2,
+        );
+        let turnApproachCap = agent.targetCruiseMps;
+        const isTurningSoon =
+          remainingToEnd < 26.0 &&
+          (agent.plannedTurnKind === "left" || agent.plannedTurnKind === "right");
+        if (isTurningSoon) {
+          const blend = 1.0 - Math.max(0.0, remainingToEnd) / 26.0;
+          turnApproachCap =
+            agent.targetCruiseMps +
+            (agent.driverProfile.turnSpeedMps - agent.targetCruiseMps) * blend;
+        }
+        const desiredCruise = Math.max(
+          2.5,
+          Math.min(agent.targetCruiseMps, curvatureCap, turnApproachCap),
+        );
+
+        // 2. ウインカー指示（車線変更中は車線変更側、そうでなければ交差点 32m 手前から進路方向へ点灯）
+        if (agent.laneChangeActive) {
+          agent.turnSignal = agent.laneChangeDir === -1 ? "left" : "right";
+        } else if (
+          remainingToEnd < 32.0 &&
+          (agent.plannedTurnKind === "left" || agent.plannedTurnKind === "right")
+        ) {
+          agent.turnSignal = agent.plannedTurnKind;
+        } else {
+          agent.turnSignal = "off";
         }
 
-        // 4. 加減速シミュレーション
-        const accelRate = desiredSpeed < agent.speedMps ? 7.5 : 3.2;
-        const nextSpeed =
-          agent.speedMps +
-          Math.sign(desiredSpeed - agent.speedMps) *
-            Math.min(Math.abs(desiredSpeed - agent.speedMps), accelRate * dt);
-        const isBrakingNow = desiredSpeed < agent.speedMps - 0.35 || nextSpeed < 0.8;
+        // 3. 自由走行 IDM ベース加速度
+        let accelMps2 = computeIdmAcceleration(
+          agent.speedMps,
+          desiredCruise,
+          Infinity,
+          0,
+          agent.driverProfile,
+        );
+        let hasStopConstraint = false;
+
+        // 4. 信号停止・右折矢印・黄色ジレンマゾーン制御
+        const signalInfo = this.resolveSignalAspectForEdge(curEdge);
+        const stopLineOffsetM = 3.2 + agent.halfLengthM;
+        const distToStopLineM = remainingToEnd - stopLineOffsetM;
+        if (signalInfo && remainingToEnd < 38.0 && remainingToEnd > 1.2) {
+          const decision = evaluateSignalDecision(
+            signalInfo.aspect,
+            signalInfo.isScramble,
+            agent.plannedTurnKind,
+            agent.speedMps,
+            Math.max(0.0, distToStopLineM),
+          );
+          if (decision === "stop") {
+            hasStopConstraint = true;
+            const sigAccel = computeStopLineIdmAcceleration(
+              agent.speedMps,
+              desiredCruise,
+              Math.max(0.05, distToStopLineM),
+              agent.driverProfile,
+            );
+            if (sigAccel < accelMps2) accelMps2 = sigAccel;
+          }
+        }
+
+        // 5. 「止まれ」一時停止標示（hasStopText）の完全停止＋一時保持制御
+        const needsStopSignHold =
+          curEdge.hasStopSignAtEnd && agent.stopSignClearedEdgeIndex !== agent.edgeIndex;
+        if (needsStopSignHold && remainingToEnd < 26.0) {
+          const stopDistM = Math.max(0.05, remainingToEnd - (3.0 + agent.halfLengthM));
+          if (remainingToEnd <= 5.5 + agent.halfLengthM && agent.speedMps <= 0.45) {
+            agent.stopSignWaitSec += dt;
+            if (agent.stopSignWaitSec >= agent.driverProfile.stopSignHoldSec) {
+              agent.stopSignClearedEdgeIndex = agent.edgeIndex;
+            } else {
+              hasStopConstraint = true;
+              accelMps2 = Math.min(accelMps2, -agent.driverProfile.comfortDecelMps2);
+            }
+          } else {
+            hasStopConstraint = true;
+            const signAccel = computeStopLineIdmAcceleration(
+              agent.speedMps,
+              desiredCruise,
+              stopDistM,
+              agent.driverProfile,
+            );
+            if (signAccel < accelMps2) accelMps2 = signAccel;
+          }
+        }
+
+        // 6. 右折時の対向直進車譲り（右直事故防止：赤右折矢印時は対向が赤のため譲り不要）
+        const isRedRightArrowPhase = signalInfo?.aspect === "red_right_arrow";
+        const checkRightYield =
+          agent.plannedTurnKind === "right" &&
+          remainingToEnd < 18.0 &&
+          remainingToEnd > 0.5 &&
+          !hasStopConstraint &&
+          !isRedRightArrowPhase;
+        if (
+          checkRightYield &&
+          this.isOncomingConflictForRightTurn(
+            i,
+            curEdge,
+            agent.plannedNextEdgeIndex,
+            playerPos,
+            playerVelocity,
+          )
+        ) {
+          agent.isYielding = true;
+          agent.yieldWaitSec += dt;
+          hasStopConstraint = true;
+          const yieldDist = Math.max(0.05, remainingToEnd - (1.8 + agent.halfLengthM));
+          const yieldAccel = computeStopLineIdmAcceleration(
+            agent.speedMps,
+            desiredCruise,
+            yieldDist,
+            agent.driverProfile,
+          );
+          if (yieldAccel < accelMps2) accelMps2 = yieldAccel;
+        } else {
+          agent.isYielding = false;
+          agent.yieldWaitSec = 0.0;
+        }
+
+        // 7. 交差点スピルバック（前方詰まり）進入抑止
+        if (
+          remainingToEnd < 12.0 &&
+          !hasStopConstraint &&
+          agent.plannedNextEdgeIndex >= 0 &&
+          this.isExitLaneSpillbackBlocked(agent.plannedNextEdgeIndex, agent.halfLengthM)
+        ) {
+          hasStopConstraint = true;
+          const spillDist = Math.max(0.05, remainingToEnd - (2.4 + agent.halfLengthM));
+          const spillAccel = computeStopLineIdmAcceleration(
+            agent.speedMps,
+            desiredCruise,
+            spillDist,
+            agent.driverProfile,
+          );
+          if (spillAccel < accelMps2) accelMps2 = spillAccel;
+        }
+
+        // 8. 同一車線先行 NPC 車両への IDM 追従制御
+        const leader = this.findLeaderOnEdge(i, agent.edgeIndex, agent.arcS, agent.halfLengthM);
+        let leaderGapForMobil = 150.0;
+        let leaderSpeedForMobil = desiredCruise;
+        let leaderIdmAccel = accelMps2;
+        if (leader) {
+          leaderGapForMobil = leader.netGapM;
+          leaderSpeedForMobil = leader.speedMps;
+          const lAccel = computeIdmAcceleration(
+            agent.speedMps,
+            desiredCruise,
+            leader.netGapM,
+            agent.speedMps - leader.speedMps,
+            agent.driverProfile,
+          );
+          leaderIdmAccel = lAccel;
+          if (lAccel < accelMps2) accelMps2 = lAccel;
+        }
+
+        // 9. プレイヤー自車への IDM 追従・前方回避
+        const playerAhead = this.findPlayerAhead(agent, playerPos, playerVelocity);
+        if (playerAhead) {
+          if (playerAhead.netGapM < leaderGapForMobil) {
+            leaderGapForMobil = playerAhead.netGapM;
+            leaderSpeedForMobil = playerAhead.speedMps;
+          }
+          const pAccel = computeIdmAcceleration(
+            agent.speedMps,
+            desiredCruise,
+            playerAhead.netGapM,
+            agent.speedMps - playerAhead.speedMps,
+            agent.driverProfile,
+          );
+          if (pAccel < leaderIdmAccel) leaderIdmAccel = pAccel;
+          if (pAccel < accelMps2) accelMps2 = pAccel;
+        }
+
+        // 10. 交差・合流・ブリッジ通過中の周辺 NPC との衝突回避
+        const crossAccel = this.computeCrossEdgeConflictAccel(i, agent, desiredCruise);
+        if (crossAccel < accelMps2) {
+          accelMps2 = crossAccel;
+        }
+
+        // 11. 速度統合＆ブレーキランプ制御
+        const nextSpeed = Math.max(
+          0.0,
+          Math.min(desiredCruise + 1.5, agent.speedMps + accelMps2 * dt),
+        );
+        const isBrakingNow =
+          accelMps2 < -0.65 ||
+          (hasStopConstraint && nextSpeed < 0.6) ||
+          (agent.speedMps > 0.2 && nextSpeed < 0.35);
         if (agent.braking !== isBrakingNow) {
           agent.braking = isBrakingNow;
           this.syncAgentTaillightColor(
@@ -1720,51 +2696,124 @@ export class NpcTrafficSystem {
           tailColorDirty = true;
         }
 
-        agent.speedMps = Math.max(0.0, nextSpeed);
-        agent.arcS += agent.speedMps * dt;
+        agent.speedMps = nextSpeed;
 
-        // 5. 車線エッジ終端の次エッジ遷移（ギャップ > 2.5m の交差点は連続ブリッジ補間、行き止まりは視界外リスポーン）
-        if (agent.arcS >= curEdge.totalLength) {
-          if (curEdge.nextEdgeIndices.length > 0) {
-            const nextIdx =
-              curEdge.nextEdgeIndices[Math.floor(this.nextRand() * curEdge.nextEdgeIndices.length)];
+        // 12. 低速走行が続く場合のみ MOBIL 隣接車線変更を試行（赤信号・一時停止待ち時は禁止）
+        const isBlockedByVehicle = !hasStopConstraint && (leader !== null || playerAhead !== null);
+        if (isBlockedByVehicle && nextSpeed < desiredCruise * 0.62) {
+          agent.slowBlockedTimerSec += dt;
+        } else {
+          agent.slowBlockedTimerSec = 0.0;
+        }
+        if (isBlockedByVehicle && (leaderIdmAccel < -0.35 || agent.slowBlockedTimerSec > 1.1)) {
+          this.tryStartLaneChange(
+            i,
+            agent,
+            curEdge,
+            leaderIdmAccel,
+            leaderGapForMobil,
+            leaderSpeedForMobil,
+            playerPos,
+            playerVelocity,
+          );
+        }
+
+        // tryStartLaneChange 成功時は edgeIndex/arcS が隣接車線へ移っている
+        const activeEdgeAfterMobil = this.compiledEdges[agent.edgeIndex];
+        agent.arcS += agent.speedMps * dt;
+        if (agent.laneChangeActive) {
+          agent.laneChangeFromArcS += agent.speedMps * dt;
+          agent.laneChangeProgress += dt / Math.max(0.5, agent.laneChangeDurationSec);
+        }
+
+        // 13. 車線エッジ終端の次エッジ遷移（ギャップ > 2.5m の交差点は 3次ベジェ曲線で連続旋回、行き止まりは視界外リスポーン）
+        if (agent.arcS >= activeEdgeAfterMobil.totalLength) {
+          agent.laneChangeActive = false;
+          agent.laneChangeDir = 0;
+
+          let nextIdx = agent.plannedNextEdgeIndex;
+          if (
+            nextIdx < 0 ||
+            nextIdx >= this.compiledEdges.length ||
+            !activeEdgeAfterMobil.nextEdgeIndices.includes(nextIdx)
+          ) {
+            const fallbackTransition = this.chooseNextTransition(
+              agent.edgeIndex,
+              agent.vehicleKind,
+            );
+            nextIdx = fallbackTransition ? fallbackTransition.edgeIndex : -1;
+            if (fallbackTransition) {
+              agent.plannedTurnKind = fallbackTransition.turnKind;
+            }
+          }
+
+          if (nextIdx >= 0) {
             const nextEdge = this.compiledEdges[nextIdx];
-            const gapDx = nextEdge.startX - curEdge.endX;
-            const gapDy = nextEdge.startY - curEdge.endY;
-            const gapDz = nextEdge.startZ - curEdge.endZ;
+            const gapDx = nextEdge.startX - activeEdgeAfterMobil.endX;
+            const gapDz = nextEdge.startZ - activeEdgeAfterMobil.endZ;
             const gapDist = Math.hypot(gapDx, gapDz);
-            const overshootS = Math.max(0, agent.arcS - curEdge.totalLength);
+            const overshootS = Math.max(0, agent.arcS - activeEdgeAfterMobil.totalLength);
 
             const needsJunctionBridge = gapDist > 2.5;
             if (needsJunctionBridge) {
+              const turnKind = classifyTurnManeuver(
+                activeEdgeAfterMobil.endTx,
+                activeEdgeAfterMobil.endTz,
+                nextEdge.startTx,
+                nextEdge.startTz,
+              );
+              const curve = buildJunctionBezierCurve({
+                startX: activeEdgeAfterMobil.endX,
+                startY: activeEdgeAfterMobil.endY,
+                startZ: activeEdgeAfterMobil.endZ,
+                startTx: activeEdgeAfterMobil.endTx,
+                startTz: activeEdgeAfterMobil.endTz,
+                endX: nextEdge.startX,
+                endY: nextEdge.startY,
+                endZ: nextEdge.startZ,
+                endTx: nextEdge.startTx,
+                endTz: nextEdge.startTz,
+                turnKind,
+              });
               agent.inBridge = true;
-              agent.bridgeLength = gapDist;
-              agent.bridgeS = Math.min(gapDist, overshootS);
-              agent.bridgeStartX = curEdge.endX;
-              agent.bridgeStartY = curEdge.endY;
-              agent.bridgeStartZ = curEdge.endZ;
+              agent.bridgeCurve = curve;
+              agent.bridgeLength = curve.totalLength;
+              agent.bridgeS = Math.min(curve.totalLength, overshootS);
+              agent.bridgeStartX = activeEdgeAfterMobil.endX;
+              agent.bridgeStartY = activeEdgeAfterMobil.endY;
+              agent.bridgeStartZ = activeEdgeAfterMobil.endZ;
               agent.bridgeEndX = nextEdge.startX;
               agent.bridgeEndY = nextEdge.startY;
               agent.bridgeEndZ = nextEdge.startZ;
               agent.bridgeNextEdgeIndex = nextIdx;
               agent.bridgeYaw = Math.atan2(gapDx, gapDz);
-              agent.bridgePitch = -Math.atan2(gapDy, Math.max(0.01, gapDist));
+              agent.bridgePitch = -Math.atan2(
+                nextEdge.startY - activeEdgeAfterMobil.endY,
+                Math.max(0.01, gapDist),
+              );
+              agent.plannedTurnKind = turnKind;
 
-              const t = agent.bridgeS / Math.max(1e-4, gapDist);
-              agent.worldX = agent.bridgeStartX + gapDx * t;
-              agent.worldY = agent.bridgeStartY + gapDy * t;
-              agent.worldZ = agent.bridgeStartZ + gapDz * t;
-              agent.yaw = agent.bridgeYaw;
-              agent.pitch = agent.bridgePitch;
+              const pose = evaluateJunctionBezierPose(curve, agent.bridgeS);
+              agent.worldX = pose.x;
+              agent.worldY = pose.y;
+              agent.worldZ = pose.z;
+              agent.yaw = dampAngle(agent.yaw, pose.yaw, 14.0, dt);
+              agent.pitch = dampAngle(agent.pitch, pose.pitch, 10.0, dt);
             } else {
               agent.edgeIndex = nextIdx;
               agent.arcS = overshootS;
+              agent.stopSignWaitSec = 0;
+              agent.stopSignClearedEdgeIndex = -1;
+              agent.yieldWaitSec = 0;
+              const nextPlanned = this.chooseNextTransition(nextIdx, agent.vehicleKind);
+              agent.plannedNextEdgeIndex = nextPlanned ? nextPlanned.edgeIndex : -1;
+              agent.plannedTurnKind = nextPlanned ? nextPlanned.turnKind : "straight";
               const pose = this.sampleEdgePose(nextEdge.edge, agent.arcS);
               agent.worldX = pose.x;
               agent.worldY = pose.y;
               agent.worldZ = pose.z;
-              agent.yaw = pose.yaw;
-              agent.pitch = pose.pitch;
+              agent.yaw = dampAngle(agent.yaw, pose.yaw, 14.0, dt);
+              agent.pitch = dampAngle(agent.pitch, pose.pitch, 10.0, dt);
             }
           } else {
             if (!respawnWithBudget(i, agent)) {
@@ -1773,13 +2822,42 @@ export class NpcTrafficSystem {
             }
           }
         } else {
-          const activeEdge = this.compiledEdges[agent.edgeIndex];
-          const pose = this.sampleEdgePose(activeEdge.edge, agent.arcS);
-          agent.worldX = pose.x;
-          agent.worldY = pose.y;
-          agent.worldZ = pose.z;
-          agent.yaw = pose.yaw;
-          agent.pitch = pose.pitch;
+          const targetPose = this.sampleEdgePose(activeEdgeAfterMobil.edge, agent.arcS);
+          if (
+            agent.laneChangeActive &&
+            agent.laneChangeProgress < 1.0 &&
+            agent.laneChangeFromEdgeIndex >= 0 &&
+            agent.laneChangeFromEdgeIndex < this.compiledEdges.length
+          ) {
+            const fromEdge = this.compiledEdges[agent.laneChangeFromEdgeIndex];
+            const fromPose = this.sampleEdgePose(fromEdge.edge, agent.laneChangeFromArcS);
+            const alpha = computeSmoothstep01(agent.laneChangeProgress);
+            agent.worldX = fromPose.x + (targetPose.x - fromPose.x) * alpha;
+            agent.worldY = fromPose.y + (targetPose.y - fromPose.y) * alpha;
+            agent.worldZ = fromPose.z + (targetPose.z - fromPose.z) * alpha;
+            const lateralDx = targetPose.x - fromPose.x;
+            const lateralDz = targetPose.z - fromPose.z;
+            const headingBias = Math.sin(Math.PI * alpha) * 0.16;
+            const steerTx =
+              targetPose.tx +
+              (lateralDx / Math.max(2.0, Math.hypot(lateralDx, lateralDz))) * headingBias;
+            const steerTz =
+              targetPose.tz +
+              (lateralDz / Math.max(2.0, Math.hypot(lateralDx, lateralDz))) * headingBias;
+            const steerYaw = Math.atan2(steerTx, steerTz);
+            agent.yaw = dampAngle(agent.yaw, steerYaw, 12.0, dt);
+            agent.pitch = dampAngle(agent.pitch, targetPose.pitch, 10.0, dt);
+          } else {
+            if (agent.laneChangeActive) {
+              agent.laneChangeActive = false;
+              agent.laneChangeDir = 0;
+            }
+            agent.worldX = targetPose.x;
+            agent.worldY = targetPose.y;
+            agent.worldZ = targetPose.z;
+            agent.yaw = dampAngle(agent.yaw, targetPose.yaw, 14.0, dt);
+            agent.pitch = dampAngle(agent.pitch, targetPose.pitch, 10.0, dt);
+          }
         }
       }
 
@@ -1787,6 +2865,9 @@ export class NpcTrafficSystem {
     }
 
     this.hasCompletedInitialSeed = true;
+
+    this.leftBlinkerInstanced.instanceMatrix.needsUpdate = true;
+    this.rightBlinkerInstanced.instanceMatrix.needsUpdate = true;
 
     if (this.glbArchetypes) {
       this.shadowInstanced.instanceMatrix.needsUpdate = true;
@@ -1817,6 +2898,8 @@ export class NpcTrafficSystem {
     this.taxiRoofInstanced.setMatrixAt(index, this.hiddenMatrix);
     this.busBodyInstanced.setMatrixAt(index, this.hiddenMatrix);
     this.busStripeInstanced.setMatrixAt(index, this.hiddenMatrix);
+    this.leftBlinkerInstanced.setMatrixAt(index, this.hiddenMatrix);
+    this.rightBlinkerInstanced.setMatrixAt(index, this.hiddenMatrix);
     if (this.glbArchetypes) {
       const sets = [
         this.glbArchetypes.sedan,
@@ -1849,6 +2932,8 @@ export class NpcTrafficSystem {
       this.taxiRoofInstanced,
       this.busBodyInstanced,
       this.busStripeInstanced,
+      this.leftBlinkerInstanced,
+      this.rightBlinkerInstanced,
     ];
     for (const mesh of meshes) {
       mesh.geometry.dispose();
@@ -1860,6 +2945,7 @@ export class NpcTrafficSystem {
     this.busBodyMat.dispose();
     this.headlightMat.dispose();
     this.taillightMat.dispose();
+    this.blinkerMat.dispose();
     this.taxiRoofMat.dispose();
     this.busStripeMat.dispose();
     this.busLedMat.dispose();

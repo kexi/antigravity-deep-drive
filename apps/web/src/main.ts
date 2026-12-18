@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { PhysicsWorld } from "./physics/physicsWorld";
 import { VehiclePhysics } from "./physics/vehicle";
 import { CarModel } from "./vehicle/carModel";
+import { PlayerAutopilotController } from "./vehicle/playerAutopilot";
 import { TokyoStationMap, type DriveAreaId } from "./city/tokyoStationMap";
 import { GsiAerialGroundSystem } from "./city/gsiAerialGroundSystem";
 import { NpcTrafficSystem } from "./city/npcTrafficSystem";
@@ -270,6 +271,7 @@ async function bootstrap(): Promise<void> {
     motionBlurEnabled: initialGraphicsPreset.postProcessMotionBlur,
     boostEnabled: parseBoostOption(window.location),
     drivingRulesEnabled: urlQuery.drivingRules ?? true,
+    autopilotEnabled: urlQuery.autopilot ?? false,
     locale: initialLocale,
   });
 
@@ -313,6 +315,10 @@ async function bootstrap(): Promise<void> {
   const hudBoostBadge = document.getElementById("hud-boost-badge");
   const quickSoundBtn = document.getElementById("quick-sound-btn") as HTMLButtonElement | null;
   const quickRulesBtn = document.getElementById("quick-rules-btn") as HTMLButtonElement | null;
+  const quickAutopilotBtn = document.getElementById(
+    "quick-autopilot-btn",
+  ) as HTMLButtonElement | null;
+  const hudAutopilotBadge = document.getElementById("hud-autopilot-badge");
   const hudDrivingRulesBadge = document.getElementById("hud-driving-rules-badge");
   const resetDrivingRulesBtn = document.getElementById(
     "reset-driving-rules-btn",
@@ -355,6 +361,9 @@ async function bootstrap(): Promise<void> {
   );
   const drivingRulesBtns = document.querySelectorAll<HTMLButtonElement>(
     "#driving-rules-buttons button[data-driving-rules]",
+  );
+  const autopilotBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#autopilot-buttons button[data-autopilot]",
   );
 
   type LoadingStageKey =
@@ -479,6 +488,7 @@ async function bootstrap(): Promise<void> {
     spatialRuleIndex,
     store.get("drivingRulesEnabled"),
   );
+  const playerAutopilot = new PlayerAutopilotController(laneGraph);
   const npcTraffic = new NpcTrafficSystem(laneGraph, { maxVehicles: 56 });
   scene.add(npcTraffic.group);
 
@@ -804,6 +814,51 @@ async function bootstrap(): Promise<void> {
   };
   syncDrivingRuleUiTexts();
 
+  const syncAutopilotUiTexts = (): void => {
+    const enabled = store.get("autopilotEnabled");
+    const dict = getUiTranslations(i18n.getLocale());
+    if (quickAutopilotBtn) {
+      quickAutopilotBtn.textContent = enabled ? dict.quickAutopilotOn : dict.quickAutopilotOff;
+      quickAutopilotBtn.classList.toggle("active", enabled);
+    }
+    autopilotBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.autopilot === (enabled ? "on" : "off"));
+    });
+    if (hudAutopilotBadge) {
+      const status = playerAutopilot.getStatus();
+      hudAutopilotBadge.textContent = enabled
+        ? `ON (${status.mode} · ${status.targetSpeedKmh} km/h)`
+        : "OFF";
+    }
+  };
+
+  const setAutopilotEnabled = (enabled: boolean, source: string): void => {
+    const wasEnabled = store.get("autopilotEnabled");
+    store.setState({ autopilotEnabled: enabled });
+    playerAutopilot.reset();
+    if (!enabled && wasEnabled && store.get("turnSignal") !== "hazard") {
+      setTurnSignalState("off", "autopilot");
+    }
+    syncAutopilotUiTexts();
+    logger.info("vehicle", "autopilot.toggle", "自車オートパイロット切替", {
+      enabled,
+      source,
+    });
+  };
+
+  quickAutopilotBtn?.addEventListener("click", () => {
+    setAutopilotEnabled(!store.get("autopilotEnabled"), "quickbar");
+  });
+  autopilotBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setAutopilotEnabled(btn.dataset.autopilot === "on", "drawer");
+    });
+  });
+  inputManager.onAutopilotToggle = () => {
+    setAutopilotEnabled(!store.get("autopilotEnabled"), "keyboard");
+  };
+  syncAutopilotUiTexts();
+
   // --- 各種サブシステム状態制御ヘルパー ---
   const setWiperMode = (mode: WiperMode): void => {
     store.setState({ wiperMode: mode });
@@ -1111,6 +1166,7 @@ async function bootstrap(): Promise<void> {
           yawRadians: spawn.yawRadians,
         };
         vehiclePhysics.resetPosition(spawn.position, spawn.yawRadians);
+        playerAutopilot.reset();
         drivingRuleEngine.notifyTeleportOrReset();
         npcTraffic.clearAllAgents();
         syncAreaButtons(area);
@@ -1383,7 +1439,7 @@ async function bootstrap(): Promise<void> {
 
   const setTurnSignalState = (
     nextState: TurnSignalState,
-    source: "keyboard" | "ui" | "auto_cancel" | "reset" | "init" = "keyboard",
+    source: "keyboard" | "ui" | "auto_cancel" | "reset" | "init" | "autopilot" = "keyboard",
   ): void => {
     if (store.get("turnSignal") === nextState && source !== "init") {
       return;
@@ -1623,6 +1679,7 @@ async function bootstrap(): Promise<void> {
     syncGraphicsHudTexts();
     syncBoostHudTexts();
     syncDrivingRuleUiTexts();
+    syncAutopilotUiTexts();
     syncGamepadHudStatus();
     syncStreamingHudAndBanner(streamingSystem.getStatus());
   });
@@ -1631,6 +1688,7 @@ async function bootstrap(): Promise<void> {
   inputManager.onResetVehicle = () => {
     setTurnSignalState("off", "reset");
     vehiclePhysics.resetPosition(activeSpawnTransform.position, activeSpawnTransform.yawRadians);
+    playerAutopilot.reset();
     drivingRuleEngine.notifyTeleportOrReset();
     cityMap.updateDistanceCulling(activeSpawnTransform.position, 380, true);
     updateGpsDisplays(activeSpawnTransform.position, activeSpawnTransform.yawRadians, true);
@@ -1888,6 +1946,7 @@ async function bootstrap(): Promise<void> {
     const targetPos = new THREE.Vector3(x, groundY + 0.62, z);
     activeSpawnTransform = { position: targetPos.clone(), yawRadians: headingRad };
     vehiclePhysics.resetPosition(targetPos, headingRad);
+    playerAutopilot.reset();
     drivingRuleEngine.notifyTeleportOrReset();
     npcTraffic.clearAllAgents();
     const speedMs = speedKmh / 3.6;
@@ -1976,6 +2035,11 @@ async function bootstrap(): Promise<void> {
       setEnabled: (enabled: boolean) => setDrivingRulesEnabled(enabled, "debug"),
       resetSession: () => resetDrivingRuleSession("debug"),
       engine: drivingRuleEngine,
+    },
+    autopilot: {
+      isEnabled: () => store.get("autopilotEnabled"),
+      setEnabled: (enabled: boolean) => setAutopilotEnabled(enabled, "debug"),
+      getStatus: () => playerAutopilot.getStatus(),
     },
     dev: {
       store,
@@ -2092,9 +2156,34 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    const activeInput = store.get("isTitleScreenDismissed")
-      ? rawInput
-      : { throttle: 0, brake: 1, steer: 0, handbrake: true };
+    let activeInput = rawInput;
+    let autopilotRecommendedTurnSignal: "off" | "left" | "right" | null = null;
+    if (!store.get("isTitleScreenDismissed")) {
+      activeInput = { throttle: 0, brake: 1, steer: 0, handbrake: true };
+    } else if (store.get("autopilotEnabled") && !store.get("isWarpStreamingInProgress")) {
+      const hasManualTakeover =
+        Math.abs(rawInput.steer) > 0.25 ||
+        rawInput.brake > 0.25 ||
+        rawInput.throttle > 0.45 ||
+        rawInput.handbrake;
+      if (hasManualTakeover) {
+        setAutopilotEnabled(false, "manual_override");
+      } else {
+        const autopilotOut = playerAutopilot.computeControl({
+          dt,
+          vehicleState: vehiclePhysics.getState(),
+          trafficSignalController,
+          npcAgents: npcTraffic.getActiveAgentPoses(),
+          roadSurface: store.get("roadSurface"),
+        });
+        activeInput = autopilotOut.input;
+        autopilotRecommendedTurnSignal = autopilotOut.recommendedTurnSignal;
+        if (frameCounter % 15 === 0) {
+          syncAutopilotUiTexts();
+        }
+      }
+    }
+
     if (store.get("isTitleScreenDismissed")) {
       physics.stepFixed(dt, (fixedDt) => {
         vehiclePhysics.update(fixedDt, activeInput);
@@ -2102,8 +2191,18 @@ async function bootstrap(): Promise<void> {
     }
 
     const vehicleState = vehiclePhysics.getState();
+    if (
+      autopilotRecommendedTurnSignal !== null &&
+      store.get("turnSignal") !== "hazard" &&
+      store.get("turnSignal") !== autopilotRecommendedTurnSignal
+    ) {
+      setTurnSignalState(autopilotRecommendedTurnSignal, "autopilot");
+    }
     const currentTurnSignal = store.get("turnSignal");
-    if (currentTurnSignal === "left" || currentTurnSignal === "right") {
+    if (
+      !store.get("autopilotEnabled") &&
+      (currentTurnSignal === "left" || currentTurnSignal === "right")
+    ) {
       const isSteeredTowardSignal =
         (currentTurnSignal === "left" && vehicleState.steeringAngle >= 0.18) ||
         (currentTurnSignal === "right" && vehicleState.steeringAngle <= -0.18) ||
@@ -2171,6 +2270,7 @@ async function bootstrap(): Promise<void> {
       dt,
       playerPos: carPos,
       playerForward: reusableVehicleForward,
+      playerVelocity: carVelocity,
       cameraPos: cameraController.camera.position,
       cameraForward: reusableCameraForward,
       headlightsOn: weatherSystem.shouldEnableHeadlights(),

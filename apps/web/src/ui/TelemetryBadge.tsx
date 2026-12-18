@@ -24,6 +24,7 @@ export function TelemetryBadge({ store, speedKmh, gear }: TelemetryBadgeProps) {
   const quality = useAppStateKey(store, "graphicsQuality");
   const cameraMode = useAppStateKey(store, "cameraMode");
   const turnSignal = useAppStateKey(store, "turnSignal");
+  const autopilotEnabled = useAppStateKey(store, "autopilotEnabled");
 
   const roundedSpeed = Math.max(0, Math.round(speedKmh));
   const areaLabel = AREA_DISPLAY_LABELS[area] ?? area.toUpperCase();
@@ -37,6 +38,7 @@ export function TelemetryBadge({ store, speedKmh, gear }: TelemetryBadgeProps) {
       <span className="react-telemetry-chip">{areaLabel}</span>
       <span className="react-telemetry-chip">{quality.toUpperCase()}</span>
       <span className="react-telemetry-chip">{cameraMode.toUpperCase()}</span>
+      {autopilotEnabled ? <span className="react-telemetry-autopilot">AUTO</span> : null}
       {turnSignal !== "off" ? (
         <span className="react-telemetry-signal">{turnSignal.toUpperCase()}</span>
       ) : null}

@@ -90,6 +90,7 @@ export const AppUrlQuerySchema = z.object({
   debugLanes: z.boolean().optional(),
   boost: z.boolean().optional(),
   drivingRules: z.boolean().optional(),
+  autopilot: z.boolean().optional(),
   plateau3dTiles: Plateau3DTilesModeSchema.optional(),
 });
 
@@ -165,6 +166,7 @@ export function parseAppUrlQuery(search: string): ParsedAppUrlQuery {
     debugLanes: parseOptionalBooleanFlag(params.get("debugLanes")),
     boost: parseOptionalBooleanFlag(params.get("boost") ?? params.get("shaderBoost")),
     drivingRules: parseOptionalBooleanFlag(params.get("rules") ?? params.get("drivingRules")),
+    autopilot: parseOptionalBooleanFlag(params.get("autopilot") ?? params.get("auto")),
     plateau3dTiles: pickEnum(Plateau3DTilesModeSchema, normalizedPlateau3d),
   });
 }
@@ -183,6 +185,7 @@ export interface AppState {
   boostEnabled: boolean;
   shaderPrebuilt: boolean;
   drivingRulesEnabled: boolean;
+  autopilotEnabled: boolean;
   locale: SupportedLocale;
   isTitleScreenDismissed: boolean;
   isWarpStreamingInProgress: boolean;
@@ -213,6 +216,7 @@ const DEFAULT_APP_STATE: AppState = {
   boostEnabled: false,
   shaderPrebuilt: false,
   drivingRulesEnabled: true,
+  autopilotEnabled: false,
   locale: "ja",
   isTitleScreenDismissed: false,
   isWarpStreamingInProgress: false,

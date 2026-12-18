@@ -24,6 +24,7 @@ export interface InputEventMap {
   assetManagerToggle: () => void;
   hudVisibilityToggle: () => void;
   drivingRulesToggle: () => void;
+  autopilotToggle: () => void;
   turnSignalToggle: (target: "left" | "right" | "hazard") => void;
   gazePreset: (preset: GazePreset) => void;
   gazeDragDelta: (deltaYawRad: number, deltaPitchRad: number) => void;
@@ -107,6 +108,7 @@ export class InputManager {
   public onAssetManagerToggle?: () => void;
   public onHudVisibilityToggle?: () => void;
   public onDrivingRulesToggle?: () => void;
+  public onAutopilotToggle?: () => void;
   public onTurnSignalToggle?: (target: "left" | "right" | "hazard") => void;
   public onGazePreset?: (preset: GazePreset) => void;
   public onGazeDragDelta?: (deltaYawRad: number, deltaPitchRad: number) => void;
@@ -233,6 +235,7 @@ export class InputManager {
       assetManagerToggle: this.onAssetManagerToggle,
       hudVisibilityToggle: this.onHudVisibilityToggle,
       drivingRulesToggle: this.onDrivingRulesToggle,
+      autopilotToggle: this.onAutopilotToggle,
       turnSignalToggle: this.onTurnSignalToggle,
       gazePreset: this.onGazePreset,
       gazeDragDelta: this.onGazeDragDelta,
@@ -803,6 +806,15 @@ export class InputManager {
     if (isDrivingRulesToggleKey && !this.isModalDialogOpen() && !isTitleScreenOpen) {
       if (!e.repeat) {
         this.emitEvent("drivingRulesToggle");
+      }
+      return;
+    }
+
+    const isAutopilotToggleKey =
+      key === "2" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (isAutopilotToggleKey && !this.isModalDialogOpen() && !isTitleScreenOpen) {
+      if (!e.repeat) {
+        this.emitEvent("autopilotToggle");
       }
       return;
     }

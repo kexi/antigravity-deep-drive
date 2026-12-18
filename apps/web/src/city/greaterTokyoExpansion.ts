@@ -12,7 +12,11 @@ import {
   japaneseRoadRuleEngine,
   resolveCompliantLaneWidth,
   resolveNoLaneChangeSolidLength,
+  type LaneArrowType,
+  type LaneCenterlineSample,
+  type LaneGraphEdge,
 } from "../roads/lanes";
+import { leftNormal2D } from "../roads/lanes/junctionTopology";
 
 /**
  * 大東京 10倍拡張オープンワールドの全体空間境界 (東西 15.4 km × 南北 10.6 km = 163.2 km²)
@@ -2442,4 +2446,136 @@ export function buildGreaterTokyoExpansion(params: {
     deactivateOuterChunkColliders,
     setPlateauCoverageSuppression,
   };
+}
+
+function findMatchedGreaterIntersection(
+  x: number,
+  z: number,
+  maxDistM = 20.0,
+): GreaterTokyoIntersectionSpec | null {
+  let best: GreaterTokyoIntersectionSpec | null = null;
+  let bestDist = maxDistM;
+  for (let i = 0; i < GREATER_TOKYO_INTERSECTIONS.length; i++) {
+    const inter = GREATER_TOKYO_INTERSECTIONS[i];
+    const dist = Math.hypot(x - inter.x, z - inter.z);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = inter;
+    }
+  }
+  return best;
+}
+
+/**
+ * 大東京10倍拡張（125km超幹線網：西新宿・お台場・東京スカイツリー・三軒茶屋等）から
+ * 日本の左側通行に準拠した `LaneGraphEdge[]` を生成し、外周全エリアでの NPC 自動運転走行を可能にする。
+ */
+export function buildGreaterTokyoLaneGraphEdges(
+  sampleTerrainY: (x: number, z: number) => number,
+): LaneGraphEdge[] {
+  const edges: LaneGraphEdge[] = [];
+  const centerHalfClear =
+    JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteGapM * 0.5 +
+    JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteLineWidthM;
+
+  for (let rIdx = 0; rIdx < GREATER_TOKYO_ARTERIAL_ROADS.length; rIdx++) {
+    const road = GREATER_TOKYO_ARTERIAL_ROADS[rIdx];
+    const halfRoadW = road.widthMeters * 0.5;
+    const laneCount = Math.max(1, road.lanesPerDirection);
+    const laneWidth = Math.max(
+      2.8,
+      resolveCompliantLaneWidth(halfRoadW - 0.65 - centerHalfClear, laneCount),
+    );
+    const speedLimit = laneCount >= 3 ? 60 : 50;
+
+    for (let sIdx = 0; sIdx < road.points.length - 1; sIdx++) {
+      const a = road.points[sIdx];
+      const b = road.points[sIdx + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const segLen = Math.hypot(dx, dz);
+      if (segLen < 24.0) {
+        continue;
+      }
+
+      const startInt = findMatchedGreaterIntersection(a.x, a.z);
+      const endInt = findMatchedGreaterIntersection(b.x, b.z);
+      const startTrim = startInt && segLen >= 48.0 ? 12.0 : 0.0;
+      const endTrim = endInt && segLen >= 48.0 ? 12.0 : 0.0;
+      const effectiveLen = segLen - startTrim - endTrim;
+      if (effectiveLen < 22.0) {
+        continue;
+      }
+
+      const dirX = dx / segLen;
+      const dirZ = dz / segLen;
+      const sampleSteps = Math.max(2, Math.ceil(effectiveLen / 30.0));
+
+      for (const direction of ["inbound", "oncoming"] as const) {
+        const tx = direction === "inbound" ? dirX : -dirX;
+        const tz = direction === "inbound" ? dirZ : -dirZ;
+        const norm = leftNormal2D(tx, tz);
+
+        for (let laneIndex = 0; laneIndex < laneCount; laneIndex++) {
+          const rawOffset = centerHalfClear + (laneIndex + 0.5) * laneWidth;
+          const laneCenterOffset = Math.min(rawOffset, Math.max(1.5, halfRoadW - 1.2));
+          const arrow: LaneArrowType =
+            laneCount === 1
+              ? "straight-left-right"
+              : laneIndex === 0
+                ? "straight-right"
+                : laneIndex === laneCount - 1
+                  ? "straight-left"
+                  : "straight";
+
+          const samples: LaneCenterlineSample[] = [];
+          for (let k = 0; k <= sampleSteps; k++) {
+            const frac = k / sampleSteps;
+            const arcAlongAtoB =
+              direction === "inbound"
+                ? startTrim + frac * effectiveLen
+                : segLen - endTrim - frac * effectiveLen;
+            const wx = a.x + dirX * arcAlongAtoB + norm.x * laneCenterOffset;
+            const wz = a.z + dirZ * arcAlongAtoB + norm.z * laneCenterOffset;
+            const groundY = wx < -395 ? sampleTerrainY(wx, wz) : 0;
+            samples.push({
+              x: wx,
+              y: groundY + 0.015,
+              z: wz,
+              s: frac * effectiveLen,
+              tx,
+              tz,
+              width: laneWidth,
+            });
+          }
+
+          const laneId = `gt:${road.id}:s${sIdx}:${direction}:${laneIndex}`;
+          const leftAdjacentLaneId =
+            laneIndex + 1 < laneCount
+              ? `gt:${road.id}:s${sIdx}:${direction}:${laneIndex + 1}`
+              : null;
+          const rightAdjacentLaneId =
+            laneIndex - 1 >= 0 ? `gt:${road.id}:s${sIdx}:${direction}:${laneIndex - 1}` : null;
+
+          edges.push({
+            laneId,
+            roadId: road.id,
+            roadName: road.displayName,
+            direction,
+            laneIndex,
+            arrow,
+            speedLimit,
+            leftAdjacentLaneId,
+            rightAdjacentLaneId,
+            startJunctionId:
+              direction === "inbound" ? (startInt?.id ?? null) : (endInt?.id ?? null),
+            endJunctionId: direction === "inbound" ? (endInt?.id ?? null) : (startInt?.id ?? null),
+            samples,
+          });
+        }
+      }
+    }
+  }
+
+  return edges;
 }
