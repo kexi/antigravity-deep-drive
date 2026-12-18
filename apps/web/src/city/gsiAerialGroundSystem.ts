@@ -1,7 +1,94 @@
 import * as THREE from "three";
 import { assetManager } from "../assets/assetManager";
 import { localToWgs84, wgs84ToLocal } from "../openData/geoCoords";
-import { sampleShibuyaTerrainY } from "../openData/gsiPlateauLoader";
+import {
+  computeShibuyaVisualTerrainOffset,
+  sampleShibuyaTerrainY,
+  SHIBUYA_TERRAIN_BOUNDS,
+} from "../openData/gsiPlateauLoader";
+
+/**
+ * 東京駅丸の内（回転座標系）専用空中写真オーバーレイの有効境界 (m)。
+ * Why minX を -392 に制限するか: `marunouchi` モザイク原画像は x = -600 まで広がるが、
+ * 渋谷盆地 (`x <= -392`) の起伏地形へ平坦面を侵入させると道路・坂道下端へ突き抜けるため。
+ */
+export const MARUNOUCHI_ROTATED_AERIAL_BOUNDS = {
+  minX: -392,
+  maxX: 900,
+  minZ: -950,
+  maxZ: 950,
+} as const;
+
+export function isTileEntirelyInMarunouchiRotated(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): boolean {
+  return (
+    minX >= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.minX &&
+    maxX <= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.maxX &&
+    minZ >= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.minZ &&
+    maxZ <= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.maxZ
+  );
+}
+
+/**
+ * ライブ GSI 空中写真タイル (`zoom=16`) の地形追従ジオメトリを生成する。
+ * How: 渋谷盆地と重なるタイルは `ShibuyaTerrainMesh` (8m 間隔) と同等の 64 分割メッシュ
+ * (`~7.8m` 間隔) とし、丸の内回転座標系内は `-0.14m` へ退避させて侵入を防ぐ。
+ * Why not 12 分割 (41.7m 間隔) にしないか: 渋谷東端の凹状コサインテーパー (`x ∈ [-500, -395]`) を
+ * 粗い弦で跨ぐと、国道 246 号等の路面・車両より約 0.9m 上へ空中写真メッシュが突き抜けるため。
+ */
+export function buildLiveAerialTileGeometry(bounds: {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}): { geometry: THREE.PlaneGeometry; overlapsShibuya: boolean; cx: number; cz: number } {
+  const w = Math.max(10, bounds.maxX - bounds.minX);
+  const d = Math.max(10, bounds.maxZ - bounds.minZ);
+  const cx = (bounds.minX + bounds.maxX) * 0.5;
+  const cz = (bounds.minZ + bounds.maxZ) * 0.5;
+
+  const overlapsShibuya =
+    bounds.maxX >= SHIBUYA_TERRAIN_BOUNDS.xMin &&
+    bounds.minX <= SHIBUYA_TERRAIN_BOUNDS.xMax &&
+    bounds.maxZ >= SHIBUYA_TERRAIN_BOUNDS.zMin &&
+    bounds.minZ <= SHIBUYA_TERRAIN_BOUNDS.zMax;
+  const segs = overlapsShibuya ? 64 : 1;
+  const geometry = new THREE.PlaneGeometry(w, d, segs, segs);
+  geometry.rotateX(-Math.PI / 2);
+
+  if (overlapsShibuya) {
+    const pos = geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i) + cx;
+      const wz = pos.getZ(i) + cz;
+      const isInsideMarunouchi =
+        wx >= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.minX &&
+        wx <= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.maxX &&
+        wz >= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.minZ &&
+        wz <= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.maxZ;
+      const isInsideShibuya =
+        wx >= SHIBUYA_TERRAIN_BOUNDS.xMin &&
+        wx <= SHIBUYA_TERRAIN_BOUNDS.xMax &&
+        wz >= SHIBUYA_TERRAIN_BOUNDS.zMin &&
+        wz <= SHIBUYA_TERRAIN_BOUNDS.zMax;
+      if (isInsideMarunouchi) {
+        pos.setY(i, -0.14);
+      } else if (isInsideShibuya) {
+        const y = sampleShibuyaTerrainY(wx, wz) + computeShibuyaVisualTerrainOffset(wx, wz) + 0.015;
+        pos.setY(i, y);
+      } else {
+        pos.setY(i, -0.005);
+      }
+    }
+    geometry.computeVertexNormals();
+  }
+
+  return { geometry, overlapsShibuya, cx, cz };
+}
 import { getUrbanOpenData } from "../openData/urbanOpenData";
 import type { GraphicsQuality } from "../types";
 
@@ -97,8 +184,16 @@ export class GsiAerialGroundSystem {
     for (let i = 0; i < gPos.count; i++) {
       const wx = gPos.getX(i) + gCx;
       const wz = gPos.getZ(i) + gCz;
-      const isInShibuyaBasin = wx >= -1944 && wx <= -392 && wz >= -680 && wz <= 1360;
-      const isInMarunouchi = wx >= -600 && wx <= 900 && wz >= -950 && wz <= 950;
+      const isInShibuyaBasin =
+        wx >= SHIBUYA_TERRAIN_BOUNDS.xMin &&
+        wx <= SHIBUYA_TERRAIN_BOUNDS.xMax &&
+        wz >= SHIBUYA_TERRAIN_BOUNDS.zMin &&
+        wz <= SHIBUYA_TERRAIN_BOUNDS.zMax;
+      const isInMarunouchi =
+        wx >= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.minX &&
+        wx <= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.maxX &&
+        wz >= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.minZ &&
+        wz <= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.maxZ;
       // 渋谷盆地と丸の内コアは専用メッシュへ譲るためわずかに沈める
       const y = isInShibuyaBasin ? -0.62 : isInMarunouchi ? -0.09 : -0.008;
       gPos.setY(i, y);
@@ -107,8 +202,9 @@ export class GsiAerialGroundSystem {
 
     const globalMat = new THREE.MeshStandardMaterial({
       color: 0xbcc2ca,
-      roughness: 0.94,
-      metalness: 0.02,
+      roughness: 0.98,
+      metalness: 0.0,
+      envMapIntensity: 0.3,
       polygonOffset: true,
       polygonOffsetFactor: 4,
       polygonOffsetUnits: 4,
@@ -129,16 +225,24 @@ export class GsiAerialGroundSystem {
     this.baseGeometries.push(globalGeo);
     this.baseMaterials.push(globalMat);
 
-    // 2. 東京駅丸の内（回転座標系）専用 空中写真オーバーレイ
+    // 2. 東京駅丸の内（回転座標系）専用 空中写真オーバーレイ（渋谷盆地 x <= -392 をクリップ）
     const mb = mosaics.marunouchi.bounds;
-    const mWidth = mb.maxX - mb.minX;
+    const effMinX = Math.max(mb.minX, MARUNOUCHI_ROTATED_AERIAL_BOUNDS.minX);
+    const fullWidth = mb.maxX - mb.minX;
+    const mWidth = Math.max(1, mb.maxX - effMinX);
     const mDepth = mb.maxZ - mb.minZ;
     const maruGeo = new THREE.PlaneGeometry(mWidth, mDepth, 1, 1);
     maruGeo.rotateX(-Math.PI / 2);
+    const uMin = (effMinX - mb.minX) / fullWidth;
+    const maruUv = maruGeo.getAttribute("uv");
+    for (let i = 0; i < maruUv.count; i++) {
+      maruUv.setX(i, uMin + maruUv.getX(i) * (1 - uMin));
+    }
     const maruMat = new THREE.MeshStandardMaterial({
       color: 0xbec4cc,
-      roughness: 0.93,
-      metalness: 0.02,
+      roughness: 0.98,
+      metalness: 0.0,
+      envMapIntensity: 0.3,
       polygonOffset: true,
       polygonOffsetFactor: 4,
       polygonOffsetUnits: 4,
@@ -154,7 +258,7 @@ export class GsiAerialGroundSystem {
     }
     const maruMesh = new THREE.Mesh(maruGeo, maruMat);
     maruMesh.name = "GsiAerialMarunouchiBase";
-    maruMesh.position.set((mb.minX + mb.maxX) * 0.5, -0.006, (mb.minZ + mb.maxZ) * 0.5);
+    maruMesh.position.set((effMinX + mb.maxX) * 0.5, -0.006, (mb.minZ + mb.maxZ) * 0.5);
     maruMesh.receiveShadow = true;
     maruMesh.userData.isRoadInfrastructure = true;
     this.group.add(maruMesh);
@@ -246,6 +350,25 @@ export class GsiAerialGroundSystem {
   }
 
   private loadLiveTile(zoom: number, tx: number, ty: number, key: string, nowMs: number): void {
+    const bounds = tileIndexToWgs84Bounds(tx, ty, zoom);
+    const nw = wgs84ToLocal(bounds.north, bounds.west);
+    const se = wgs84ToLocal(bounds.south, bounds.east);
+    const tileBounds = {
+      minX: Math.min(nw.x, se.x),
+      maxX: Math.max(nw.x, se.x),
+      minZ: Math.min(nw.z, se.z),
+      maxZ: Math.max(nw.z, se.z),
+    };
+    const isCoveredByMarunouchi = isTileEntirelyInMarunouchiRotated(
+      tileBounds.minX,
+      tileBounds.maxX,
+      tileBounds.minZ,
+      tileBounds.maxZ,
+    );
+    if (isCoveredByMarunouchi) {
+      return;
+    }
+
     this.loadingKeys.add(key);
     const url = `https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/${zoom}/${tx}/${ty}.jpg`;
     this.textureLoader.load(
@@ -261,41 +384,17 @@ export class GsiAerialGroundSystem {
         texture.wrapS = THREE.ClampToEdgeWrapping;
         texture.wrapT = THREE.ClampToEdgeWrapping;
 
-        const bounds = tileIndexToWgs84Bounds(tx, ty, zoom);
-        const nw = wgs84ToLocal(bounds.north, bounds.west);
-        const se = wgs84ToLocal(bounds.south, bounds.east);
-        const minX = Math.min(nw.x, se.x);
-        const maxX = Math.max(nw.x, se.x);
-        const minZ = Math.min(nw.z, se.z);
-        const maxZ = Math.max(nw.z, se.z);
-        const w = Math.max(10, maxX - minX);
-        const d = Math.max(10, maxZ - minZ);
-        const cx = (minX + maxX) * 0.5;
-        const cz = (minZ + maxZ) * 0.5;
-
-        const overlapsShibuya = maxX >= -1944 && minX <= -392 && maxZ >= -680 && minZ <= 1360;
-        const segs = overlapsShibuya ? 12 : 1;
-        const geo = new THREE.PlaneGeometry(w, d, segs, segs);
-        geo.rotateX(-Math.PI / 2);
-        if (overlapsShibuya) {
-          const pos = geo.attributes.position;
-          for (let i = 0; i < pos.count; i++) {
-            const wx = pos.getX(i) + cx;
-            const wz = pos.getZ(i) + cz;
-            const y = sampleShibuyaTerrainY(wx, wz) - 0.132;
-            pos.setY(i, y);
-          }
-          geo.computeVertexNormals();
-        }
+        const { geometry: geo, overlapsShibuya, cx, cz } = buildLiveAerialTileGeometry(tileBounds);
 
         const mat = new THREE.MeshStandardMaterial({
           map: texture,
           color: 0xc2c7ce,
-          roughness: 0.94,
-          metalness: 0.02,
+          roughness: 0.98,
+          metalness: 0.0,
+          envMapIntensity: 0.3,
           polygonOffset: true,
-          polygonOffsetFactor: 3.5,
-          polygonOffsetUnits: 3.5,
+          polygonOffsetFactor: 2.5,
+          polygonOffsetUnits: 2.5,
         });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.name = `GsiAerialLiveTile_${zoom}_${tx}_${ty}`;

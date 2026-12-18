@@ -15,6 +15,35 @@ import {
 } from "../textures/canvasTextureUtils";
 import type { GraphicsQuality } from "../types";
 
+/**
+ * 水平フラットな OSM 公園芝生クアッドを配置してよいか判定する。
+ * Why not 全公園へ一律に水平クアッドを配置しないか:
+ * 渋谷東端などの急斜面では中心標高に合わせた水平クアッドが下り坂側の道路（例: OOTEMORI と国道246号）の
+ * 数メートル上空へ宙浮きするため、四隅と中心の高低差が 0.35m を超える公園は除外する。
+ */
+export function shouldPlaceFlatParkLawn(
+  park: { x: number; z: number; w: number; d: number },
+  sampleGroundY: (x: number, z: number) => number,
+  isBlockedByRoad: (x: number, z: number, clearanceM: number) => boolean,
+): boolean {
+  const isCenterBlocked = isBlockedByRoad(park.x, park.z, 4.0);
+  if (isCenterBlocked) {
+    return false;
+  }
+  const halfW = Math.min(park.w * 0.72, 220) * 0.5;
+  const halfD = Math.min(park.d * 0.72, 220) * 0.5;
+  const ys = [
+    sampleGroundY(park.x, park.z),
+    sampleGroundY(park.x - halfW, park.z - halfD),
+    sampleGroundY(park.x + halfW, park.z - halfD),
+    sampleGroundY(park.x - halfW, park.z + halfD),
+    sampleGroundY(park.x + halfW, park.z + halfD),
+  ];
+  const elevationDelta = Math.max(...ys) - Math.min(...ys);
+  const isFlatEnough = elevationDelta <= 0.35;
+  return isFlatEnough;
+}
+
 export interface UrbanStreetscapeOptions {
   /** 車道・交差点内部にプロップが侵入しないか判定するコールバック（true なら配置スキップ） */
   readonly isBlockedByRoad?: (x: number, z: number, clearanceM: number) => boolean;
@@ -570,7 +599,9 @@ export class UrbanStreetscapeSystem {
     if (parks.length === 0) {
       return 0;
     }
-    const validParks = parks.filter((p) => !this.isBlockedByRoad(p.x, p.z, 4.0));
+    const validParks = parks.filter((p) =>
+      shouldPlaceFlatParkLawn(p, this.sampleGroundY, this.isBlockedByRoad),
+    );
     if (validParks.length === 0) {
       return 0;
     }

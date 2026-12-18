@@ -226,6 +226,38 @@ function computeFallbackShibuyaValleyTp(x: number, z: number): number {
 }
 
 /**
+ * 渋谷 3D 起伏地形メッシュ（ShibuyaTerrainMesh）のワールド境界 (m)。
+ */
+export const SHIBUYA_TERRAIN_BOUNDS = {
+  xMin: -1944,
+  xMax: -392,
+  zMin: -680,
+  zMax: 1360,
+} as const;
+
+/**
+ * 渋谷ビジュアル地形メッシュ（ShibuyaTerrainMesh）の標高オフセット (m) を返す。
+ * How: 傾斜のある内部領域では -0.14m 沈めて粗い 8m 三角形が路面へ突き抜けるのを防ぎ、
+ * 大東京平坦面（y = 0）へ接続する外周 8m リム上では -0.14m から -0.015m へ滑らかに戻す。
+ * Why not 一律 -0.14m にしないか: y = 0 の外周境界で隣接する丸の内・広域地面 (-0.006m / -0.01m)
+ * との間に 13.4cm の段差・隙間が生じてしまうため。
+ */
+export function computeShibuyaVisualTerrainOffset(x: number, z: number): number {
+  const rimWidth = 8;
+  const interiorOffset = -0.14;
+  const rimOffset = -0.015;
+  const distToXEdge = Math.min(x - SHIBUYA_TERRAIN_BOUNDS.xMin, SHIBUYA_TERRAIN_BOUNDS.xMax - x);
+  const distToZEdge = Math.min(z - SHIBUYA_TERRAIN_BOUNDS.zMin, SHIBUYA_TERRAIN_BOUNDS.zMax - z);
+  const distToEdge = Math.min(distToXEdge, distToZEdge);
+  const isInterior = distToEdge >= rimWidth;
+  if (isInterior) {
+    return interiorOffset;
+  }
+  const t = Math.max(0, Math.min(1, distToEdge / rimWidth));
+  return rimOffset + (interiorOffset - rimOffset) * t;
+}
+
+/**
  * 渋谷エリア（`x < -395`）の平滑済み実測 3D 地形・道路標高 Y (m) を計算する。
  * How: 国土地理院 DEM5A 5mメッシュに 2 パス分離平滑化を適用し、渋谷川・明治通り谷底 (`TP +15.0m`) を
  * `y = 0.0m` 基準として実勾配 (`SLOPE_SCALE = 0.72`) を算出する。

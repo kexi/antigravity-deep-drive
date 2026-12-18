@@ -56,6 +56,7 @@ import { shibuyaTextureManager } from "../textures/shibuyaTextureManager";
 import { assetManager } from "../assets/assetManager";
 import { getDriveAreaDefinition, type DriveAreaId } from "../openData/geoCoords";
 import {
+  computeShibuyaVisualTerrainOffset,
   getOpenDataCurvedRoadCorridors,
   getPlateauBuildingsForMap,
   getPlateauWaterBodies,
@@ -889,12 +890,13 @@ export class TokyoStationMap {
         physicsTerrainVerts[idx3 + 1] = y;
         physicsTerrainVerts[idx3 + 2] = z;
 
-        // Why ビジュアル地形頂点を物理地形より -0.14m 下げ polygonOffset を付与するか:
+        // Why ビジュアル地形頂点を物理地形より下げ polygonOffset を付与するか:
         // 8m 解像度の粗い三角形は渋谷の谷底・坂道凹曲面で路面曲面より最大 10cm 近く上へ張り出し、
         // 明治通りやスクランブル交差点のアスファルト上に灰色の三角形が突き抜ける原因になっていたため。
+        // 外周 8m の平坦リムでは隣接する丸の内・広域地面との段差を防ぐため -0.015m へ滑らかに戻す。
         // 物理走行コライダー (physicsTerrainVerts) は厳密な標高 y を維持しつつ描画側のみ沈める。
         visualTerrainVerts[idx3] = x;
-        visualTerrainVerts[idx3 + 1] = y - 0.14;
+        visualTerrainVerts[idx3 + 1] = y + computeShibuyaVisualTerrainOffset(x, z);
         visualTerrainVerts[idx3 + 2] = z;
       }
     }

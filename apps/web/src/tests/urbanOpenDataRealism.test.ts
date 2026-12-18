@@ -2,13 +2,20 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import publicAssetsYaml from "../../public/config/assets.yml?raw";
 import urbanOpenDataRaw from "../../public/data/tokyo_urban_opendata.json?raw";
-import { GsiAerialGroundSystem } from "../city/gsiAerialGroundSystem";
+import {
+  buildLiveAerialTileGeometry,
+  GsiAerialGroundSystem,
+  isTileEntirelyInMarunouchiRotated,
+} from "../city/gsiAerialGroundSystem";
 import { NpcTrafficSystem } from "../city/npcTrafficSystem";
-import { UrbanStreetscapeSystem } from "../city/urbanStreetscapeSystem";
+import { shouldPlaceFlatParkLawn, UrbanStreetscapeSystem } from "../city/urbanStreetscapeSystem";
 import { UrbanTransitSystem } from "../city/urbanTransitSystem";
 import { parseAppUrlQuery } from "../core/appStore";
 import { GIS_ANCHOR_LOCAL, GIS_ANCHOR_WGS84 } from "../openData/geoCoords";
-import { sampleShibuyaTerrainY } from "../openData/gsiPlateauLoader";
+import {
+  computeShibuyaVisualTerrainOffset,
+  sampleShibuyaTerrainY,
+} from "../openData/gsiPlateauLoader";
 import {
   computeB3dmLocalTransformMatrix,
   ecefToWgs84,
@@ -393,6 +400,105 @@ describe("大東京実測オープンデータ統合・街並みリアル化・3
     streetscape.setNightFactor(1.0);
     streetscape.setGraphicsQuality("low");
     streetscape.dispose();
+    setUrbanOpenDataForTest(FALLBACK_URBAN_OPEN_DATA);
+  });
+
+  it("渋谷東端境界のライブ空中写真タイル (16/58200/25811) と丸の内ベース空中写真が道路・車両へ突き抜けないことを保証する", () => {
+    setUrbanOpenDataForTest(parsedBundle);
+
+    expect(computeShibuyaVisualTerrainOffset(-450, 100)).toBeCloseTo(-0.14, 6);
+    expect(computeShibuyaVisualTerrainOffset(-392, 98)).toBeCloseTo(-0.015, 6);
+
+    expect(isTileEntirelyInMarunouchiRotated(-300, 200, -200, 300)).toBe(true);
+    expect(isTileEntirelyInMarunouchiRotated(-844.98, -344.07, 23.97, 519.14)).toBe(false);
+    expect(isTileEntirelyInMarunouchiRotated(-400, 200, -200, 300)).toBe(false);
+
+    const aerial = new GsiAerialGroundSystem({ enableLiveTiles: false });
+    const maruMesh = aerial.group.getObjectByName("GsiAerialMarunouchiBase") as
+      | THREE.Mesh
+      | undefined;
+    expect(maruMesh).toBeDefined();
+    maruMesh!.updateMatrixWorld(true);
+    const maruBox = new THREE.Box3().setFromObject(maruMesh!);
+    expect(maruBox.min.x).toBeGreaterThanOrEqual(-392.0 - 1e-3);
+    aerial.dispose();
+
+    const tile = buildLiveAerialTileGeometry({
+      minX: -844.98,
+      maxX: -344.07,
+      minZ: 23.97,
+      maxZ: 519.14,
+    });
+    expect(tile.overlapsShibuya).toBe(true);
+
+    const pos = tile.geometry.getAttribute("position");
+    const index = tile.geometry.getIndex();
+    expect(index).not.toBeNull();
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const c = new THREE.Vector3();
+    const sampleTileY = (wx: number, wz: number): number => {
+      const idxArr = index!.array;
+      for (let i = 0; i < idxArr.length; i += 3) {
+        const i0 = idxArr[i];
+        const i1 = idxArr[i + 1];
+        const i2 = idxArr[i + 2];
+        const ax = pos.getX(i0) + tile.cx;
+        const az = pos.getZ(i0) + tile.cz;
+        const bx = pos.getX(i1) + tile.cx;
+        const bz = pos.getZ(i1) + tile.cz;
+        const cxv = pos.getX(i2) + tile.cx;
+        const czv = pos.getZ(i2) + tile.cz;
+        const denom = (bz - czv) * (ax - cxv) + (cxv - bx) * (az - czv);
+        if (Math.abs(denom) < 1e-9) {
+          continue;
+        }
+        const u = ((bz - czv) * (wx - cxv) + (cxv - bx) * (wz - czv)) / denom;
+        const v = ((czv - az) * (wx - cxv) + (ax - cxv) * (wz - czv)) / denom;
+        const w = 1 - u - v;
+        const isInsideTri = u >= -1e-6 && v >= -1e-6 && w >= -1e-6;
+        if (isInsideTri) {
+          a.fromBufferAttribute(pos, i0);
+          b.fromBufferAttribute(pos, i1);
+          c.fromBufferAttribute(pos, i2);
+          return u * a.y + v * b.y + w * c.y;
+        }
+      }
+      throw new Error(`Point (${wx}, ${wz}) not covered by live tile triangles`);
+    };
+
+    const targetY = sampleTileY(-402.57, 98.24);
+    expect(targetY).toBeLessThanOrEqual(sampleShibuyaTerrainY(-402.57, 98.24) - 0.02);
+
+    for (let x = -500; x <= -394; x += 2) {
+      for (let z = 60; z <= 140; z += 2) {
+        const interpolatedY = sampleTileY(x, z);
+        const terrainY = sampleShibuyaTerrainY(x, z);
+        expect(interpolatedY, `tile Y at (${x}, ${z}) exceeded terrain - 0.02`).toBeLessThanOrEqual(
+          terrainY - 0.02,
+        );
+      }
+    }
+
+    for (let x = -390; x <= -346; x += 2) {
+      for (let z = 60; z <= 140; z += 4) {
+        const eastY = sampleTileY(x, z);
+        expect(eastY, `east tile Y at (${x}, ${z}) exceeded -0.10`).toBeLessThanOrEqual(-0.1);
+      }
+    }
+
+    expect(
+      shouldPlaceFlatParkLawn(
+        { x: -430.03, z: 117.28, w: 113.4, d: 95.5 },
+        sampleShibuyaTerrainY,
+        () => false,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPlaceFlatParkLawn({ x: 100, z: 100, w: 40, d: 40 }, sampleShibuyaTerrainY, () => false),
+    ).toBe(true);
+
+    tile.geometry.dispose();
     setUrbanOpenDataForTest(FALLBACK_URBAN_OPEN_DATA);
   });
 
