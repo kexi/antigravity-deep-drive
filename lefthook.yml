@@ -3,6 +3,10 @@ pre-commit:
   commands:
     gitleaks:
       run: gitleaks git --pre-commit --staged --redact
+
+pre-push:
+  parallel: true
+  commands:
     pinact:
       glob: ".github/workflows/*.{yml,yaml}"
       run: pinact run --check
