@@ -15,9 +15,14 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 57本）
+## 現行アーキテクチャ SSOT（Active: 66本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
+- [088-enoshima-kamakura-plateau-hdr-gi-bodycam.md](./088-enoshima-kamakura-plateau-hdr-gi-bodycam.md): 江ノ島・鎌倉高校前1号踏切 PLATEAU 25自治体統合・HDR GI/相模湾シェーダー・Bodycam 歩行モード（3ラウンド実写比較収束）
+- [084-plateau-all-roads-and-buildings-23-wards-physics.md](./084-plateau-all-roads-and-buildings-23-wards-physics.md): Project PLATEAU 2025 全23区・全道路MVT立体化・建物Rapier物理衝突・層別LRU・40km×40km地盤統合
+- [083-plateau-2025-all-23-wards-22-layers-utilization.md](./083-plateau-2025-all-23-wards-22-layers-utilization.md): Project PLATEAU 2025 全23区・全22データセット種別統合活用基盤（10層3D Tiles・MVT都市計画・GeoJSON/CZML防災・テーマ着色）
+- [082-open-world-progressive-multilayer-map-streaming.md](./082-open-world-progressive-multilayer-map-streaming.md): オープンワールド型プログレッシブ起動＆3層マルチレイヤーマップストリーミング基盤（非ブロッキング構築・並列先読み・出現補間）
+- [081-shibuya-outer-taper-spawn-grounding-fix.md](./081-shibuya-outer-taper-spawn-grounding-fix.md): 渋谷外周コサインテーパー帯の地下スポーン・奈落落下・東京駅強制ワープ修正（sampleWorldGroundY SSOT 化）
 - [079-shibuya-boundary-aerial-ground-submersion-fix.md](./079-shibuya-boundary-aerial-ground-submersion-fix.md): 渋谷東端境界の空中写真タイル突き抜け・地面めり込み修正（zoom=16 細分割・丸の内境界クリップ・外周リム補間）
 - [075-photorealistic-texture-overhaul-and-hidpi-crispness.md](./075-photorealistic-texture-overhaul-and-hidpi-crispness.md): 全テクスチャ実写刷新・2Kベクター標識化・2xスーパーサンプリング＆HiDPI鮮明化オーバーホール
 - [074-tokyo-urban-open-data-realism-and-3dtiles-integration.md](./074-tokyo-urban-open-data-realism-and-3dtiles-integration.md): 大東京マルチソース実測オープンデータ統合・街並みリアル化・PLATEAU 3D Tiles ストリーミング
@@ -52,6 +57,9 @@ trust_signals:
 - [064-intersection-sidewalk-continuity-and-arbitrary-angle-connectors.md](./064-intersection-sidewalk-continuity-and-arbitrary-angle-connectors.md): 交差点歩道の完全連続化・L字外周歩道・T字端キャップクリッピング・任意角度歩道コネクタ設計
 
 ### 車両・物理・当たり判定・コックピット
+- [087-ai-traffic-rule-strict-compliance.md](./087-ai-traffic-rule-strict-compliance.md): AI（自動運転 & NPC 交通車両）交通規則完全遵守修正（赤停止線誤発進根絶・途中3D信号空間連携・事前合図・標識323/330先読み・停車TTC）
+- [085-autonomous-driving-ai-v2-stanley-ttc-rule-compliance.md](./085-autonomous-driving-ai-v2-stanley-ttc-rule-compliance.md): 自動運転AI v2（Stanley×Pure Pursuit×曲率FF・予測TTC/AEB・完全法規準拠・勾配/路面適応・走行スタイル）
+- [080-npc-vehicle-physical-collision-system.md](./080-npc-vehicle-physical-collision-system.md): NPC 交通車両との Rapier 3D 物理衝突判定システム（キネマティックコライダー・ルーフ乗り上げ防止・ハザード停止・衝撃音連携）
 - [078-player-vehicle-autopilot-system.md](./078-player-vehicle-autopilot-system.md): プレイヤー自車オートパイロットシステム（PlayerAutopilotController・Pure Pursuit × IDM × MOBIL・手動即座オーバーライド）
 - [077-npc-autonomous-driving-ai-overhaul.md](./077-npc-autonomous-driving-ai-overhaul.md): NPC 交通車両の AI 自動運転高度化（IDM・3次ベジェ右左折・MOBIL車線変更・右直譲り・大東京外縁幹線網統合）
 - [076-blender-all-vehicles-npc-and-rail-modeling.md](./076-blender-all-vehicles-npc-and-rail-modeling.md): 全車両 Blender 3Dモデリング（NPC 4車種・都市鉄道 3車種6アーキタイプ）と 360度収束レビュー統合
@@ -62,6 +70,7 @@ trust_signals:
 - [032-cockpit-mirrors-backface-culling-and-frame-cadence.md](./032-cockpit-mirrors-backface-culling-and-frame-cadence.md): 車内ルームミラー・左右ドアミラーの描画バジェット階層化と BMesh 法線カリング防止設計
 
 ### シェーダー・描画・天候・ライティング
+- [086-shader-and-render-pipeline-optimization.md](./086-shader-and-render-pipeline-optimization.md): シェーダー＆描画パイプライン包括最適化（動的パスバイパス・Luma-in-Alpha FXAA・雲2D FBM 95%削減・3D帯域半減・ALUハッシュ・プログラム統合）
 - [004-puddle-shader.md](./004-puddle-shader.md): 物理ベース水たまりシェーダーと動的雨滴リップル法線表現
 - [005-windshield-raindrop-shader.md](./005-windshield-raindrop-shader.md): フロントガラス雨粒シェーダーと動的ワイパー払拭・風圧シミュレーション
 - [006-water-surface-shader.md](./006-water-surface-shader.md): 皇居のお堀（和田倉濠・日比谷濠）とトロコイドGerstner波水面シェーダー

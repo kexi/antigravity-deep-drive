@@ -19,7 +19,14 @@ export interface LocalCoordinate {
   readonly z: number;
 }
 
-export type DriveAreaId = "shibuya" | "tokyo" | "shinjuku" | "odaiba" | "skytree" | "sangenjaya";
+export type DriveAreaId =
+  | "shibuya"
+  | "tokyo"
+  | "shinjuku"
+  | "odaiba"
+  | "skytree"
+  | "sangenjaya"
+  | "enoshima";
 
 /** JGD2011 / EPSG:6668 東京付近の 1度あたりメートル換算係数 */
 export const METERS_PER_DEG_LAT = 110946.0;
@@ -110,6 +117,30 @@ export const GREATER_TOKYO_LANDMARK_COORDS = {
     wgs84: { lat: 35.7111, lon: 139.79636 },
     local: wgs84ToLocal(35.7111, 139.79636),
   },
+  enoshimaCrossing: {
+    wgs84: { lat: 35.306611, lon: 139.502083 },
+    local: wgs84ToLocal(35.306611, 139.502083),
+  },
+  kamakuraKokoMaeSta: {
+    wgs84: { lat: 35.306724, lon: 139.5005 },
+    local: wgs84ToLocal(35.306724, 139.5005),
+  },
+  shichirigahamaSta: {
+    wgs84: { lat: 35.306188, lon: 139.510008 },
+    local: wgs84ToLocal(35.306188, 139.510008),
+  },
+  koshigoeSta: {
+    wgs84: { lat: 35.308381, lon: 139.493205 },
+    local: wgs84ToLocal(35.308381, 139.493205),
+  },
+  enoshimaBentenBridgeNorth: {
+    wgs84: { lat: 35.3075, lon: 139.4832 },
+    local: wgs84ToLocal(35.3075, 139.4832),
+  },
+  enoshimaSeaCandle: {
+    wgs84: { lat: 35.29982, lon: 139.47855 },
+    local: wgs84ToLocal(35.29982, 139.47855),
+  },
 } as const;
 
 export interface DriveAreaDefinition {
@@ -191,6 +222,20 @@ export const DRIVE_AREA_DEFINITIONS: Record<DriveAreaId, DriveAreaDefinition> = 
     spawnYawRadians: Math.PI * 0.5,
     spawnGroundOffsetY: 0.72,
   },
+  enoshima: {
+    id: "enoshima",
+    labelJa: "江ノ島・鎌倉高校前 (日坂 / 国道134号)",
+    labelEn: "Enoshima / Kamakura-koko-mae (Nissaka / Route 134)",
+    wgs84: GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.wgs84,
+    gisLocal: GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.local,
+    // 日坂上部 (x_rel=+0.5, z_rel=-29.0)、車両ローカル前方 (0,0,+1) で方位 ~195° SSW (踏切・相模湾・江ノ島方向)
+    spawnLocal: {
+      x: Number((GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.local.x + 0.5).toFixed(2)),
+      z: Number((GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.local.z - 29.0).toFixed(2)),
+    },
+    spawnYawRadians: -((15 * Math.PI) / 180),
+    spawnGroundOffsetY: 0.72,
+  },
 };
 
 export const DRIVE_AREA_LIST: ReadonlyArray<DriveAreaDefinition> = [
@@ -200,6 +245,7 @@ export const DRIVE_AREA_LIST: ReadonlyArray<DriveAreaDefinition> = [
   DRIVE_AREA_DEFINITIONS.odaiba,
   DRIVE_AREA_DEFINITIONS.skytree,
   DRIVE_AREA_DEFINITIONS.sangenjaya,
+  DRIVE_AREA_DEFINITIONS.enoshima,
 ];
 
 export function getDriveAreaDefinition(area: DriveAreaId): DriveAreaDefinition {

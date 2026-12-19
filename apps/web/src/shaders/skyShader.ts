@@ -146,9 +146,24 @@ export class AtmosphericSky {
         float moonDisk = smoothstep(0.99915, 0.99942, moonCos);
         outMoonDiskMask = moonDisk;
 
-        // 大気中の氷晶・エアロゾルによる月光コロナ（Aureole）とソフトな銀青色ハロー
-        float moonHalo = pow(max(0.0, moonCos), 12.0) * 0.24;
-        float moonCorona = pow(max(0.0, moonCos), 96.0) * 0.72;
+        // 大気中の氷晶・エアロゾルによる月光コロナ（Aureole）とソフトな銀青色ハロー（角度ガード + 自乗連鎖で pow 回避）
+        float moonHalo = 0.0;
+        if (moonCos > 0.35) {
+          float mc2 = moonCos * moonCos;
+          float mc4 = mc2 * mc2;
+          float mc8 = mc4 * mc4;
+          moonHalo = (mc8 * mc4) * 0.24;
+        }
+        float moonCorona = 0.0;
+        if (moonCos > 0.85) {
+          float mc2 = moonCos * moonCos;
+          float mc4 = mc2 * mc2;
+          float mc8 = mc4 * mc4;
+          float mc16 = mc8 * mc8;
+          float mc32 = mc16 * mc16;
+          float mc64 = mc32 * mc32;
+          moonCorona = (mc64 * mc32) * 0.72;
+        }
 
         // 雲による月ディスクおよび月光コロナの物理オクルージョン
         float moonDiskOcclusion = 1.0 - smoothstep(0.22, 0.80, cloudAlpha);
@@ -204,11 +219,32 @@ export class AtmosphericSky {
         float horizonFade = pow(1.0 - elevation, 4.2);
         vec3 skyColor = mix(uZenithColor, uHorizonColor, horizonFade);
 
-        // 2. 太陽ディスク & ミー散乱コロナ（ビルの谷間の青空や積乱雲が白飛びしないようコロナの広がり指数を締め、シャープな太陽円盤を強調）
+        // 2. 太陽ディスク & ミー散乱コロナ（角度ガード + 自乗連鎖で全天 90% 以上のピクセルの pow を完全回避）
         float sunActiveWeight = clamp(1.0 - uMoonIntensity * 0.88, 0.0, 1.0);
         float cosTheta = dot(rayDir, sunDir);
-        float sunAureole = pow(max(0.0, cosTheta), 64.0) * 0.14 * sunActiveWeight;
-        float sunGlow = pow(max(0.0, cosTheta), 420.0) * 0.55 * sunActiveWeight;
+        float sunAureole = 0.0;
+        if (sunActiveWeight > 0.001 && cosTheta > 0.75) {
+          float sc2 = cosTheta * cosTheta;
+          float sc4 = sc2 * sc2;
+          float sc8 = sc4 * sc4;
+          float sc16 = sc8 * sc8;
+          float sc32 = sc16 * sc16;
+          float sc64 = sc32 * sc32;
+          sunAureole = sc64 * 0.14 * sunActiveWeight;
+        }
+        float sunGlow = 0.0;
+        if (sunActiveWeight > 0.001 && cosTheta > 0.95) {
+          float sc2 = cosTheta * cosTheta;
+          float sc4 = sc2 * sc2;
+          float sc8 = sc4 * sc4;
+          float sc16 = sc8 * sc8;
+          float sc32 = sc16 * sc16;
+          float sc64 = sc32 * sc32;
+          float sc128 = sc64 * sc64;
+          float sc256 = sc128 * sc128;
+          // 256 + 128 + 32 + 4 = 420
+          sunGlow = (sc256 * sc128 * sc32 * sc4) * 0.55 * sunActiveWeight;
+        }
         float sunDisk = smoothstep(0.99925, 0.99962, cosTheta) * sunActiveWeight;
 
         // 3. 夜間恒星 (Stars & Twinkling - 雲層および月円盤より奥の宇宙空間として先に描画)

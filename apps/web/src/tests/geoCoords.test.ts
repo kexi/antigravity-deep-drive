@@ -14,7 +14,7 @@ import {
 import { GREATER_TOKYO_LANDMARKS } from "../city/greaterTokyoExpansion";
 import { resolveChunkIdAtPosition } from "../city/openWorldStreaming";
 
-describe("GeoCoords - 単一右手法線 GIS 座標系 (+X=東, -Z=北) および 6エリア SSOT 検証", () => {
+describe("GeoCoords - 単一右手法線 GIS 座標系 (+X=東, -Z=北) および 7エリア SSOT 検証", () => {
   it("アンカー座標（渋谷ストリーム）が誤差 0m で一致し、旧境界 x = -345 を跨いでも連続（境界ワープゼロ）であることを保証する", () => {
     const anchorLocal = wgs84ToLocal(GIS_ANCHOR_WGS84.lat, GIS_ANCHOR_WGS84.lon);
     expect(anchorLocal.x).toBeCloseTo(GIS_ANCHOR_LOCAL.x, 4);
@@ -37,8 +37,8 @@ describe("GeoCoords - 単一右手法線 GIS 座標系 (+X=東, -Z=北) およ�
     expect(eastLocal.z).toBeCloseTo(anchorLocal.z, 2);
   });
 
-  it("全6ドライブエリアのスポーン座標で detectDriveArea が各エリアIDと 100% 一致することを保証する", () => {
-    expect(DRIVE_AREA_LIST).toHaveLength(6);
+  it("全7ドライブエリアのスポーン座標で detectDriveArea が各エリアIDと 100% 一致することを保証する", () => {
+    expect(DRIVE_AREA_LIST).toHaveLength(7);
 
     const expectedAreas: DriveAreaId[] = [
       "shibuya",
@@ -47,6 +47,7 @@ describe("GeoCoords - 単一右手法線 GIS 座標系 (+X=東, -Z=北) およ�
       "odaiba",
       "skytree",
       "sangenjaya",
+      "enoshima",
     ];
     for (const areaId of expectedAreas) {
       const def = getDriveAreaDefinition(areaId);

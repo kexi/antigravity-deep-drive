@@ -110,6 +110,12 @@ describe("PuddleMaterial & JapaneseRoadMaterial - Physically Based Puddles, Ripp
     expect(hasRoughnessMirroring).toBe(true);
     expect(hasEmissivePlanarMirror).toBe(true);
     expect(hasCloudProjection).toBe(true);
+    expect(puddleMat.customProgramCacheKey()).toBe("puddle-planar-mirror-unified-v6");
+    const puddleHashBody =
+      mockShader.fragmentShader.match(/vec2 puddleHash2D\([^)]*\)\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(puddleHashBody.length).toBeGreaterThan(0);
+    expect(puddleHashBody).not.toContain("sin(");
+    expect(mockShader.fragmentShader).toContain("out float outBrickHue");
   });
 
   it("JapaneseRoadMaterial でも車線の轍（Wheel Ruts）水たまりと解析的平面鏡面反射GLSLコードが遠距離（175m〜185m）まで注入されることを保証する", () => {
@@ -178,5 +184,12 @@ describe("PuddleMaterial & JapaneseRoadMaterial - Physically Based Puddles, Ripp
     expect(hasLongRangePuddleNormal).toBe(true);
     expect(hasMeniscusRing).toBe(true);
     expect(hasZeroRippleWhenNotRaining).toBe(true);
+    expect(roadMat.customProgramCacheKey()).toBe("japanese-road-mat-3d-unified-v7");
+    const roadHashBody =
+      mockShader.fragmentShader.match(/vec2 roadHash2D\([^)]*\)\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(roadHashBody.length).toBeGreaterThan(0);
+    expect(roadHashBody).not.toContain("sin(");
+    expect(mockShader.fragmentShader).not.toMatch(/pow\([^;]*,\s*2\.0\)/);
+    expect(mockShader.fragmentShader).toContain("roadCamDist < 18.0 && puddleCoreMask < 0.96");
   });
 });

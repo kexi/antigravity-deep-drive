@@ -993,6 +993,28 @@ export class JapaneseRoadBuilder {
       const segSignalGroupId = `midblock_${config.roadId ?? config.name ?? "road"}_${Math.round(group.position.x)}_${Math.round(group.position.z)}`;
       const segPhaseOffset =
         Math.abs(Math.round(group.position.x * 0.11 + group.position.z * 0.09)) % 24;
+      const cosSegRot = Math.cos(group.rotation.y);
+      const sinSegRot = Math.sin(group.rotation.y);
+      const attachMidblockSpatial = (
+        handle: {
+          worldX?: number;
+          worldZ?: number;
+          worldRotationY?: number;
+          stopLineBeforePoleM?: number;
+          maxLateralWidthM?: number;
+          isMidblockSpatial?: boolean;
+        },
+        localX: number,
+        localZ: number,
+        localRotY: number,
+      ): void => {
+        handle.worldX = group.position.x + localX * cosSegRot + localZ * sinSegRot;
+        handle.worldZ = group.position.z - localX * sinSegRot + localZ * cosSegRot;
+        handle.worldRotationY = group.rotation.y + localRotY;
+        handle.stopLineBeforePoleM = 8.5;
+        handle.maxLateralWidthM = halfRoadWidth + 2.5;
+        handle.isMidblockSpatial = true;
+      };
 
       // 北側横断歩道前に日本の信号機を配置（左歩道側＋対向車線側）
       const northSignalX = halfRoadWidth + 0.45;
@@ -1017,6 +1039,7 @@ export class JapaneseRoadBuilder {
             axisGroup: "axis_a",
           },
         );
+        attachMidblockSpatial(northManaged.handle, northSignalX, northSignalZ, Math.PI);
         this.props.signalController.registerSignal(northManaged.handle, {
           timing: { phaseOffsetSec: segPhaseOffset },
         });
@@ -1050,6 +1073,7 @@ export class JapaneseRoadBuilder {
             axisGroup: "axis_a",
           },
         );
+        attachMidblockSpatial(northOppManaged.handle, northOppSignalX, northOppSignalZ, 0);
         this.props.signalController.registerSignal(northOppManaged.handle, {
           timing: { phaseOffsetSec: segPhaseOffset },
         });
@@ -1087,6 +1111,7 @@ export class JapaneseRoadBuilder {
             axisGroup: "axis_a",
           },
         );
+        attachMidblockSpatial(southManaged.handle, southSignalX, southSignalZ, Math.PI);
         this.props.signalController.registerSignal(southManaged.handle, {
           timing: { phaseOffsetSec: (segPhaseOffset + 8) % 24 },
         });
@@ -1118,6 +1143,7 @@ export class JapaneseRoadBuilder {
             axisGroup: "axis_a",
           },
         );
+        attachMidblockSpatial(southOppManaged.handle, southOppSignalX, southOppSignalZ, 0);
         this.props.signalController.registerSignal(southOppManaged.handle, {
           timing: { phaseOffsetSec: (segPhaseOffset + 8) % 24 },
         });
@@ -2609,6 +2635,12 @@ export class JapaneseRoadBuilder {
               axisGroup: "axis_a",
             },
           );
+          managedTl.handle.worldX = lightPosX;
+          managedTl.handle.worldZ = lightPosZ;
+          managedTl.handle.worldRotationY = lightYaw;
+          managedTl.handle.stopLineBeforePoleM = 3.0;
+          managedTl.handle.maxLateralWidthM = halfDriveable + 2.5;
+          managedTl.handle.isMidblockSpatial = true;
           this.props.signalController.registerSignal(managedTl.handle);
           const signalGroundY = evalY(lightPosX, lightPosZ, baseY);
           managedTl.group.position.y = signalGroundY;

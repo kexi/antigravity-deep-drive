@@ -140,4 +140,106 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     expect(blurDisposeSpy).toHaveBeenCalledTimes(1);
     expect(bloomDisposeSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("低速時および太陽が背後/レンズフレア無効時に不要なフルスクリーン HDR パスをスキップし、DepthFog から BloomFxaa へ直接接続することを保証する", () => {
+    const { renderer } = createMockRenderer();
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+    camera.position.set(0, 1.2, 0);
+    camera.lookAt(0, 1.2, -100);
+    camera.updateMatrixWorld();
+
+    const scene = new THREE.Scene();
+    const pipeline = new RenderPipeline(renderer, camera, 1280, 720, "high");
+    // 太陽をカメラ背後 (+Z) に配置
+    pipeline.lensFlarePass.setSunWorldPosition(new THREE.Vector3(0, 10, 200));
+    pipeline.lensFlarePass.setParams({ enabled: true, intensity: 1.0 });
+
+    const depthSpy = vi.spyOn(pipeline.depthFogPass, "render");
+    const flareSpy = vi.spyOn(pipeline.lensFlarePass, "render");
+    const blurSpy = vi.spyOn(pipeline.motionBlurPass, "renderFromTexture");
+    const bloomSpy = vi.spyOn(pipeline.bloomFxaaPass, "render");
+
+    pipeline.render({
+      scene,
+      camera,
+      quality: "high",
+      isTitleScreenDismissed: true,
+      motionBlurEnabled: true,
+      speedKmh: 25,
+      cameraMode: "cockpit",
+    });
+
+    expect(depthSpy).toHaveBeenCalledTimes(1);
+    expect(depthSpy.mock.calls[0][2]).toBe(pipeline.bloomFxaaPass.renderTarget);
+    expect(flareSpy).not.toHaveBeenCalled();
+    expect(blurSpy).not.toHaveBeenCalled();
+    expect(bloomSpy).toHaveBeenCalledTimes(1);
+
+    // 太陽を正面に配置して高速走行した場合のみ全パスが直列実行される
+    depthSpy.mockClear();
+    flareSpy.mockClear();
+    blurSpy.mockClear();
+    pipeline.lensFlarePass.setSunWorldPosition(new THREE.Vector3(0, 10, -200));
+    pipeline.render({
+      scene,
+      camera,
+      quality: "high",
+      isTitleScreenDismissed: true,
+      motionBlurEnabled: true,
+      speedKmh: 85,
+      cameraMode: "cockpit",
+    });
+
+    expect(depthSpy.mock.calls[0][2]).toBe(pipeline.lensFlarePass.renderTarget);
+    expect(flareSpy).toHaveBeenCalledTimes(1);
+    expect(flareSpy.mock.calls[0][3]).toBe(pipeline.motionBlurPass.renderTarget);
+    expect(blurSpy).toHaveBeenCalledTimes(1);
+    expect(blurSpy.mock.calls[0][2]).toBe(pipeline.bloomFxaaPass.renderTarget);
+
+    pipeline.dispose();
+  });
+
+  it("getPostProcessCompileTargets が BloomFxaaPass を含む全7マテリアルを返し、Luma-in-Alpha と bloomBlurPasses 制御が機能することを保証する", () => {
+    const { renderer, renderCalls } = createMockRenderer();
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+    const pipeline = new RenderPipeline(renderer, camera, 1280, 720, "high");
+
+    const targets = pipeline.getPostProcessCompileTargets();
+    expect(targets.map((t) => t.name)).toEqual([
+      "DepthFog",
+      "LensFlare",
+      "MotionBlur",
+      "BloomBright",
+      "BloomBlur",
+      "BloomComposite",
+      "Fxaa",
+    ]);
+
+    const compositeGlsl = pipeline.bloomFxaaPass.compositeMaterial.fragmentShader;
+    const fxaaGlsl = pipeline.bloomFxaaPass.fxaaMaterial.fragmentShader;
+    expect(compositeGlsl).toContain("uPackLumaInAlpha");
+    expect(fxaaGlsl).toContain("texture2D(tInput, vUv + vec2(-px.x, -px.y)).a");
+    expect(fxaaGlsl).toContain("gl_FragColor = vec4(finalRgb, 1.0);");
+
+    const inputTex = new THREE.Texture();
+    // high: bright(1) + blur1(2) + blur2(2) + composite(1) + fxaa(1) = 7 calls
+    pipeline.bloomFxaaPass.setParams({
+      bloomEnabled: true,
+      bloomIntensity: 0.25,
+      bloomBlurPasses: 2,
+      fxaaEnabled: true,
+    });
+    renderCalls.length = 0;
+    pipeline.bloomFxaaPass.render(renderer, inputTex, null);
+    expect(renderCalls).toHaveLength(7);
+    expect(pipeline.bloomFxaaPass.compositeMaterial.uniforms.uPackLumaInAlpha.value).toBe(1.0);
+
+    // medium 相当: bright(1) + blur1(2) + composite(1) + fxaa(1) = 5 calls
+    pipeline.bloomFxaaPass.setParams({ bloomBlurPasses: 1 });
+    renderCalls.length = 0;
+    pipeline.bloomFxaaPass.render(renderer, inputTex, null);
+    expect(renderCalls).toHaveLength(5);
+
+    pipeline.dispose();
+  });
 });

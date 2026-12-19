@@ -25,6 +25,7 @@ export interface InputEventMap {
   hudVisibilityToggle: () => void;
   drivingRulesToggle: () => void;
   autopilotToggle: () => void;
+  walkViewpoint: (index: number) => void;
   turnSignalToggle: (target: "left" | "right" | "hazard") => void;
   gazePreset: (preset: GazePreset) => void;
   gazeDragDelta: (deltaYawRad: number, deltaPitchRad: number) => void;
@@ -92,6 +93,7 @@ export class InputManager {
   private onSteerVisualChange?: (steer: number) => void;
   private readonly cleanupCallbacks: Array<() => void> = [];
   private readonly eventListeners = new Map<InputEventName, Set<(...args: never[]) => void>>();
+  private isWalkModeActive = false;
 
   public onCameraToggle?: () => void;
   public onAreaToggle?: () => void;
@@ -109,6 +111,7 @@ export class InputManager {
   public onHudVisibilityToggle?: () => void;
   public onDrivingRulesToggle?: () => void;
   public onAutopilotToggle?: () => void;
+  public onWalkViewpoint?: (index: number) => void;
   public onTurnSignalToggle?: (target: "left" | "right" | "hazard") => void;
   public onGazePreset?: (preset: GazePreset) => void;
   public onGazeDragDelta?: (deltaYawRad: number, deltaPitchRad: number) => void;
@@ -236,6 +239,7 @@ export class InputManager {
       hudVisibilityToggle: this.onHudVisibilityToggle,
       drivingRulesToggle: this.onDrivingRulesToggle,
       autopilotToggle: this.onAutopilotToggle,
+      walkViewpoint: this.onWalkViewpoint,
       turnSignalToggle: this.onTurnSignalToggle,
       gazePreset: this.onGazePreset,
       gazeDragDelta: this.onGazeDragDelta,
@@ -778,6 +782,42 @@ export class InputManager {
     return document.querySelector("#title-screen-overlay:not(.is-hidden)") !== null;
   }
 
+  /**
+   * 歩行 (Bodycam) モードの有効状態を設定する。有効時は数字キー `1`〜`5` を視点プリセット切替へ優先割り当てする。
+   */
+  public setWalkMode(enabled: boolean): void {
+    this.isWalkModeActive = enabled;
+  }
+
+  public isSprintPressed(): boolean {
+    return Boolean(this.keys["shift"]);
+  }
+
+  /**
+   * 一人称歩行コントローラー向けの移動入力（前後・左右・スプリント）を返す。
+   */
+  public getWalkInput(): { forward: number; right: number; sprint: boolean } {
+    const isModalOpen = this.isModalDialogOpen();
+    if (isModalOpen) {
+      return { forward: 0, right: 0, sprint: false };
+    }
+    let forward = 0;
+    if (Boolean(this.keys["w"]) || Boolean(this.keys["arrowup"])) {
+      forward += 1;
+    }
+    if (Boolean(this.keys["s"]) || Boolean(this.keys["arrowdown"])) {
+      forward -= 1;
+    }
+    let right = 0;
+    if (Boolean(this.keys["d"]) || Boolean(this.keys["arrowright"])) {
+      right += 1;
+    }
+    if (Boolean(this.keys["a"]) || Boolean(this.keys["arrowleft"])) {
+      right -= 1;
+    }
+    return { forward, right, sprint: this.isSprintPressed() };
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
     const isTyping = this.isTypingInFormField(e.target);
     if (isTyping) {
@@ -800,9 +840,25 @@ export class InputManager {
       return;
     }
 
+    const isTitleScreenOpen = this.isTitleScreenOverlayOpen();
+    const isWalkViewpointKey =
+      (key === "1" || key === "2" || key === "3" || key === "4" || key === "5") &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.shiftKey &&
+      (e.altKey || this.isWalkModeActive);
+    if (isWalkViewpointKey && !this.isModalDialogOpen() && !isTitleScreenOpen) {
+      // Why 歩行モード時（または Alt 併用時）のみ 1〜5 を視点プリセットへ割り当てるか:
+      // 運転モードでの既存ショートカット [1] 交通ルール / [2] オートパイロットを破壊せず共存させるため。
+      e.preventDefault();
+      if (!e.repeat) {
+        this.emitEvent("walkViewpoint", Number(key));
+      }
+      return;
+    }
+
     const isDrivingRulesToggleKey =
       key === "1" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
-    const isTitleScreenOpen = this.isTitleScreenOverlayOpen();
     if (isDrivingRulesToggleKey && !this.isModalDialogOpen() && !isTitleScreenOpen) {
       if (!e.repeat) {
         this.emitEvent("drivingRulesToggle");

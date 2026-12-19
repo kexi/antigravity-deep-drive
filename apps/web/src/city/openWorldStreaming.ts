@@ -57,7 +57,10 @@ export type WorldChunkId =
   | "monzennakacho-kiyosumi"
   | "kiba-toyosu-east"
   | "ryogoku-sumida"
-  | "kinshicho-skytree";
+  | "kinshicho-skytree"
+  // --- 江ノ島・鎌倉高校前・七里ヶ浜エリア（2チャンク） ---
+  | "enoshima-kamakura-core"
+  | "enoshima-island-west";
 
 /**
  * チャンクのライフサイクル状態
@@ -77,8 +80,8 @@ export interface WorldChunkDefinition {
   nameJa: string;
   nameEn: string;
   nameZh: string;
-  /** エリア所属（渋谷エリア / Corridor / 東京駅・丸の内エリア） */
-  zone: "shibuya" | "corridor" | "tokyo";
+  /** エリア所属（渋谷 / Corridor / 東京駅・丸の内 / 江ノ島・鎌倉） */
+  zone: "shibuya" | "corridor" | "tokyo" | "enoshima";
   /** チャンク中心座標 (x, z) */
   centerX: number;
   centerZ: number;
@@ -826,6 +829,37 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     associatedGlbModelIds: ["odaiba_plateau_buildings"],
     isPrimaryHub: false,
   },
+  // 5. 江ノ島・鎌倉高校前・七里ヶ浜（神奈川県 鎌倉市 14204 / 藤沢市 14205）
+  {
+    id: "enoshima-kamakura-core",
+    nameJa: "鎌倉高校前1号踏切・日坂・七里ヶ浜・国道134号",
+    nameEn: "Kamakura-koko-mae Crossing, Nissaka Slope, Shichirigahama & R134",
+    nameZh: "镰仓高校前道口・日坂坡道・七里滨・国道134号",
+    zone: "enoshima",
+    centerX: -19088.55,
+    centerZ: 39426.27,
+    bounds: { minX: -20200, maxX: -17200, minZ: 37800, maxZ: 41200 },
+    estimatedMemoryMb: 28,
+    associatedGlbModelIds: [
+      "enoden_300_train",
+      "enoshima_crossing_props",
+      "enoshima_island_landmark",
+    ],
+    isPrimaryHub: true,
+  },
+  {
+    id: "enoshima-island-west",
+    nameJa: "江の島・弁天橋・片瀬・シーキャンドル・腰越",
+    nameEn: "Enoshima Island, Benten Bridge, Katase, Sea Candle & Koshigoe",
+    nameZh: "江之岛・辩天桥・片濑・海烛展望塔・腰越",
+    zone: "enoshima",
+    centerX: -21234.47,
+    centerZ: 40179.7,
+    bounds: { minX: -22500, maxX: -20200, minZ: 37800, maxZ: 41200 },
+    estimatedMemoryMb: 22,
+    associatedGlbModelIds: ["enoshima_island_landmark", "enoden_300_train"],
+    isPrimaryHub: true,
+  },
 ] as const;
 
 /**
@@ -923,7 +957,7 @@ export function resolveStreamingBudgetProfile(
     isMobileChrome,
     activeRadiusM: isMobileChrome ? 310 : 410,
     prefetchRadiusM: isMobileChrome ? 500 : 660,
-    unloadRadiusM: isMobileChrome ? 560 : 680,
+    unloadRadiusM: isMobileChrome ? 580 : 780,
     lookaheadSeconds: 4.8,
     forwardConeBoostM: 210,
     memoryBudgetMb: isMobileChrome ? 128 : 195,
@@ -996,6 +1030,8 @@ export function computeChunkPriorityScore(params: {
   headingAngleRad: number;
   speedKmh: number;
   budget: StreamingBudgetProfile;
+  forwardX?: number;
+  forwardZ?: number;
 }): {
   priorityScore: number;
   distanceFromVehicleM: number;
@@ -1003,24 +1039,52 @@ export function computeChunkPriorityScore(params: {
   isWithinActiveRadius: boolean;
   isWithinPrefetchCone: boolean;
 } {
-  const { chunk, vehicleX, vehicleZ, velocityX, velocityZ, headingAngleRad, speedKmh, budget } =
-    params;
+  const {
+    chunk,
+    vehicleX,
+    vehicleZ,
+    velocityX,
+    velocityZ,
+    headingAngleRad,
+    speedKmh,
+    budget,
+    forwardX,
+    forwardZ,
+  } = params;
 
   const distBoundsM = computeDistanceToChunkBounds(vehicleX, vehicleZ, chunk);
   const distCenterM = Math.hypot(vehicleX - chunk.centerX, vehicleZ - chunk.centerZ);
   const distanceFromVehicleM = distBoundsM * 0.75 + distCenterM * 0.25;
 
-  // 進行方向単位ベクトル（速度が十分にある場合は速度ベクトル優先、停止・極低速時は車体向き）
-  // VehicleController の forward は (-sin(heading), -cos(heading)) または速度ベクトル方向
+  // 進行方向単位ベクトル（速度優先、停止・極低速時は明示 forwardX/forwardZ、未指定時は既存互換の -sin/-cos）
   const speedMs = Math.hypot(velocityX, velocityZ);
   const isMovingSignificantly = speedMs > 1.2;
-  const dirX = isMovingSignificantly ? velocityX / speedMs : -Math.sin(headingAngleRad);
-  const dirZ = isMovingSignificantly ? velocityZ / speedMs : -Math.cos(headingAngleRad);
+  const explicitForwardLen =
+    forwardX !== undefined && forwardZ !== undefined ? Math.hypot(forwardX, forwardZ) : 0;
+  let dirX: number;
+  let dirZ: number;
+  if (isMovingSignificantly) {
+    dirX = velocityX / speedMs;
+    dirZ = velocityZ / speedMs;
+  } else if (explicitForwardLen > 1e-4 && forwardX !== undefined && forwardZ !== undefined) {
+    dirX = forwardX / explicitForwardLen;
+    dirZ = forwardZ / explicitForwardLen;
+  } else {
+    dirX = -Math.sin(headingAngleRad);
+    dirZ = -Math.cos(headingAngleRad);
+  }
 
-  // 到達予測位置: 現在位置 + 速度ベクトル × lookaheadSeconds + 前方バイアス
+  // 速度適応型先読みボーナス（高速走行時に前方先読み距離を拡大しつつ unloadRadiusM 未満にクランプ）
+  const speedLookaheadBonusM = Math.max(0, Math.min(140, (speedKmh - 45) * 1.4));
+  const effectiveForwardConeBoostM = budget.forwardConeBoostM + speedLookaheadBonusM * 0.65;
   const effectiveLeadDistance = Math.min(
-    budget.forwardConeBoostM,
+    effectiveForwardConeBoostM,
     speedMs * budget.lookaheadSeconds + (speedKmh > 15 ? 65 : 25),
+  );
+  const maxSafePrefetchRadiusM = Math.max(budget.prefetchRadiusM, budget.unloadRadiusM - 20);
+  const effectivePrefetchRadiusM = Math.min(
+    maxSafePrefetchRadiusM,
+    budget.prefetchRadiusM + speedLookaheadBonusM * 0.5,
   );
   const predictedX = vehicleX + dirX * effectiveLeadDistance;
   const predictedZ = vehicleZ + dirZ * effectiveLeadDistance;
@@ -1039,7 +1103,7 @@ export function computeChunkPriorityScore(params: {
   const isAheadInCone = forwardAlignment >= 0.25;
   const isWithinActiveRadius = distBoundsM <= budget.activeRadiusM;
   const isWithinPrefetchCone =
-    distBoundsM <= budget.prefetchRadiusM &&
+    distBoundsM <= effectivePrefetchRadiusM &&
     (isAheadInCone || predBoundsM <= budget.activeRadiusM * 1.15);
 
   // 優先度スコア計算（1000点満点基準）
@@ -1101,6 +1165,10 @@ export class OpenWorldStreamingSystem {
   private lastErrorMessage: string | null = null;
   private simulatedFailureChunkIds = new Set<WorldChunkId>();
   private readonly statusListeners = new Set<(status: OpenWorldStreamingStatus) => void>();
+  private readonly inFlightActivations = new Map<WorldChunkId, Promise<boolean>>();
+  private readonly chunkActivationEpoch = new Map<WorldChunkId, number>();
+  private elapsedSimSec = 0;
+  private readonly budgetEvictedAtSimSec = new Map<WorldChunkId, number>();
 
   constructor(options?: {
     quality?: GraphicsQuality;
@@ -1202,6 +1270,8 @@ export class OpenWorldStreamingSystem {
     options?: {
       isWarp?: boolean;
       headingAngleRad?: number;
+      forwardX?: number;
+      forwardZ?: number;
       onProgress?: (progressPercent: number, status: OpenWorldStreamingStatus) => void;
     },
   ): Promise<OpenWorldStreamingStatus> {
@@ -1214,6 +1284,7 @@ export class OpenWorldStreamingSystem {
       async () => {
         this.phase = isWarp ? "warping" : "booting";
         this.lastErrorMessage = null;
+        this.budgetEvictedAtSimSec.clear();
         this.currentChunkId = resolveChunkIdAtPosition(x, z);
 
         // 現在位置および初期進行方向の近傍チャンクを抽出
@@ -1227,6 +1298,8 @@ export class OpenWorldStreamingSystem {
             headingAngleRad,
             speedKmh: 0,
             budget: this.budget,
+            forwardX: options?.forwardX,
+            forwardZ: options?.forwardZ,
           });
           const runtime = this.chunks.get(def.id)!;
           runtime.priorityScore = scoreInfo.priorityScore;
@@ -1274,13 +1347,14 @@ export class OpenWorldStreamingSystem {
         this.emitStatus();
         options?.onProgress?.(this.computePriorityProgressPercent(), this.getStatus());
 
-        // 優先チャンクを順番にロード＆有効化
-        for (let i = 0; i < priorityIds.length; i++) {
-          const targetId = priorityIds[i];
-          await this.activateChunkWithRetry(targetId, { immediateTransition: true });
-          const progress = this.computePriorityProgressPercent();
-          options?.onProgress?.(progress, this.getStatus());
-        }
+        // 優先チャンクを並列ロード＆有効化（I/O待ち時間を重ねて起動・ワープ時間を短縮）
+        await Promise.all(
+          priorityIds.map(async (targetId) => {
+            await this.activateChunkWithRetry(targetId, { immediateTransition: true });
+            const progress = this.computePriorityProgressPercent();
+            options?.onProgress?.(progress, this.getStatus());
+          }),
+        );
 
         const currentZone = this.chunks.get(this.currentChunkId)?.definition.zone ?? "shibuya";
 
@@ -1346,56 +1420,103 @@ export class OpenWorldStreamingSystem {
       return true;
     }
 
-    chunk.state = "loading";
-    chunk.lastError = null;
-    this.emitStatus();
-
-    const maxAttempts = this.budget.maxAutoRetries + 1;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const isSimulatedFail = this.simulatedFailureChunkIds.has(chunkId);
-        if (isSimulatedFail) {
-          throw new Error(`Simulated chunk load failure for ${chunkId}`);
-        }
-
-        await this.callbacks.onActivateChunk?.(chunkId);
-
-        chunk.state = "active";
-        chunk.isResidentInMemory = true;
-        chunk.lastActiveTimestampMs = Date.now();
-        chunk.retryCount = attempt - 1;
-        chunk.lastError = null;
-
-        const shouldShowImmediately = Boolean(options?.immediateTransition);
-        chunk.transitionAlpha = shouldShowImmediately ? 1.0 : Math.max(0.18, chunk.transitionAlpha);
-        this.callbacks.onUpdateChunkTransition?.(chunkId, chunk.transitionAlpha);
-
-        this.emitStatus();
-        return true;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        chunk.retryCount = attempt;
-        chunk.lastError = message;
-        this.lastErrorMessage = `${chunk.definition.nameJa}: ${message}`;
-
-        const hasMoreRetries = attempt < maxAttempts;
-        if (hasMoreRetries) {
-          // テスト環境やシミュレート時は短時間でバックオフ
-          const delayMs = Math.min(80, this.budget.retryBaseDelayMs * Math.pow(1.5, attempt - 1));
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-        }
+    const existingPromise = this.inFlightActivations.get(chunkId);
+    if (existingPromise) {
+      const ok = await existingPromise;
+      const shouldApplyImmediate =
+        ok && Boolean(options?.immediateTransition) && chunk.state === "active";
+      if (shouldApplyImmediate) {
+        chunk.transitionAlpha = 1.0;
+        this.callbacks.onUpdateChunkTransition?.(chunkId, 1.0);
       }
+      return ok;
     }
 
-    chunk.state = "failed";
-    this.phase = "error";
-    logger.warn("streaming", "chunk.load_failed", `Chunk ${chunkId} failed to load after retries`, {
-      chunkId,
-      retryCount: chunk.retryCount,
-      error: chunk.lastError,
-    });
-    this.emitStatus();
-    return false;
+    const startEpoch = this.chunkActivationEpoch.get(chunkId) ?? 0;
+    const activationPromise = (async (): Promise<boolean> => {
+      chunk.state = "loading";
+      chunk.lastError = null;
+      this.emitStatus();
+
+      const maxAttempts = this.budget.maxAutoRetries + 1;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const isSimulatedFail = this.simulatedFailureChunkIds.has(chunkId);
+          if (isSimulatedFail) {
+            throw new Error(`Simulated chunk load failure for ${chunkId}`);
+          }
+
+          await this.callbacks.onActivateChunk?.(chunkId);
+
+          const wasEvictedMidFlight = (this.chunkActivationEpoch.get(chunkId) ?? 0) !== startEpoch;
+          if (wasEvictedMidFlight) {
+            this.callbacks.onEvictChunk?.(chunkId);
+            return false;
+          }
+
+          chunk.state = "active";
+          chunk.isResidentInMemory = true;
+          chunk.lastActiveTimestampMs = Date.now();
+          chunk.retryCount = attempt - 1;
+          chunk.lastError = null;
+
+          const shouldShowImmediately = Boolean(options?.immediateTransition);
+          chunk.transitionAlpha = shouldShowImmediately
+            ? 1.0
+            : Math.max(0.18, chunk.transitionAlpha);
+          this.callbacks.onUpdateChunkTransition?.(chunkId, chunk.transitionAlpha);
+
+          this.emitStatus();
+          return true;
+        } catch (err) {
+          const wasEvictedMidFlight = (this.chunkActivationEpoch.get(chunkId) ?? 0) !== startEpoch;
+          if (wasEvictedMidFlight) {
+            return false;
+          }
+
+          const message = err instanceof Error ? err.message : String(err);
+          chunk.retryCount = attempt;
+          chunk.lastError = message;
+          this.lastErrorMessage = `${chunk.definition.nameJa}: ${message}`;
+
+          const hasMoreRetries = attempt < maxAttempts;
+          if (hasMoreRetries) {
+            // テスト環境やシミュレート時は短時間でバックオフ
+            const delayMs = Math.min(80, this.budget.retryBaseDelayMs * Math.pow(1.5, attempt - 1));
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+          }
+        }
+      }
+
+      const wasEvictedBeforeFail = (this.chunkActivationEpoch.get(chunkId) ?? 0) !== startEpoch;
+      if (wasEvictedBeforeFail) {
+        return false;
+      }
+
+      chunk.state = "failed";
+      this.phase = "error";
+      logger.warn(
+        "streaming",
+        "chunk.load_failed",
+        `Chunk ${chunkId} failed to load after retries`,
+        {
+          chunkId,
+          retryCount: chunk.retryCount,
+          error: chunk.lastError,
+        },
+      );
+      this.emitStatus();
+      return false;
+    })();
+
+    this.inFlightActivations.set(chunkId, activationPromise);
+    try {
+      return await activationPromise;
+    } finally {
+      if (this.inFlightActivations.get(chunkId) === activationPromise) {
+        this.inFlightActivations.delete(chunkId);
+      }
+    }
   }
 
   /**
@@ -1438,11 +1559,23 @@ export class OpenWorldStreamingSystem {
     headingAngleRad: number;
     speedKmh: number;
     deltaSeconds: number;
+    forwardX?: number;
+    forwardZ?: number;
   }): OpenWorldStreamingStatus {
     const frameStartMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     const nowMs = Date.now();
-    const { vehicleX, vehicleZ, velocityX, velocityZ, headingAngleRad, speedKmh, deltaSeconds } =
-      params;
+    const {
+      vehicleX,
+      vehicleZ,
+      velocityX,
+      velocityZ,
+      headingAngleRad,
+      speedKmh,
+      deltaSeconds,
+      forwardX,
+      forwardZ,
+    } = params;
+    this.elapsedSimSec += Math.max(0, Math.min(0.5, deltaSeconds));
 
     this.currentChunkId = resolveChunkIdAtPosition(vehicleX, vehicleZ);
     const currentZone = this.chunks.get(this.currentChunkId)?.definition.zone ?? "shibuya";
@@ -1455,7 +1588,8 @@ export class OpenWorldStreamingSystem {
     const scoredChunks: Array<{
       chunk: WorldChunkRuntimeState;
       shouldBeCandidate: boolean;
-      isCurrentOrActiveZone: boolean;
+      isWithinActiveRadius: boolean;
+      selectionScore: number;
     }> = [];
 
     for (const chunk of this.chunks.values()) {
@@ -1468,6 +1602,8 @@ export class OpenWorldStreamingSystem {
         headingAngleRad,
         speedKmh,
         budget: this.budget,
+        forwardX,
+        forwardZ,
       });
 
       chunk.priorityScore = score.priorityScore;
@@ -1487,10 +1623,17 @@ export class OpenWorldStreamingSystem {
         (!isBlockedCrossCityFar &&
           (isCurrentOrActiveZone || score.isWithinPrefetchCone) &&
           isWithinUnloadBoundary);
-      scoredChunks.push({ chunk, shouldBeCandidate, isCurrentOrActiveZone });
+      const isAlreadyActiveAndRetainable = chunk.state === "active" && isWithinUnloadBoundary;
+      const selectionScore = score.priorityScore + (isAlreadyActiveAndRetainable ? 35 : 0);
+      scoredChunks.push({
+        chunk,
+        shouldBeCandidate,
+        isWithinActiveRadius: score.isWithinActiveRadius,
+        selectionScore,
+      });
     }
 
-    scoredChunks.sort((a, b) => b.chunk.priorityScore - a.chunk.priorityScore);
+    scoredChunks.sort((a, b) => b.selectionScore - a.selectionScore);
     const allowedTargetIds = new Set<WorldChunkId>();
     let projectedMemoryMb = 24; // computeEstimatedMemoryUsedMb() のベースライン (24MB) と一致させる
     for (const item of scoredChunks) {
@@ -1526,7 +1669,7 @@ export class OpenWorldStreamingSystem {
     const candidateQueue: WorldChunkRuntimeState[] = [];
     let queuedMemMb = activeAllowedMemMb;
     let queuedCount = activeAllowedCount;
-    for (const { chunk } of scoredChunks) {
+    for (const { chunk, isWithinActiveRadius } of scoredChunks) {
       const isAllowedTarget = allowedTargetIds.has(chunk.definition.id);
       if (chunk.state === "active") {
         if (isAllowedTarget) {
@@ -1534,6 +1677,15 @@ export class OpenWorldStreamingSystem {
         }
       } else if (chunk.state === "unloaded" && isAllowedTarget) {
         const isCurrent = chunk.definition.id === this.currentChunkId;
+        const lastBudgetEvictSec = this.budgetEvictedAtSimSec.get(chunk.definition.id);
+        const isInBudgetCooldown =
+          !isCurrent &&
+          !isWithinActiveRadius &&
+          lastBudgetEvictSec !== undefined &&
+          this.elapsedSimSec - lastBudgetEvictSec < 1.0;
+        if (isInBudgetCooldown) {
+          continue;
+        }
         const canQueueCount = queuedCount < this.budget.maxResidentChunks;
         const canQueueMem =
           queuedMemMb + chunk.definition.estimatedMemoryMb <= this.budget.memoryBudgetMb;
@@ -1663,6 +1815,7 @@ export class OpenWorldStreamingSystem {
       }
 
       const victim = candidates[0];
+      this.budgetEvictedAtSimSec.set(victim.definition.id, this.elapsedSimSec);
       this.evictSingleChunk(victim);
       evictedNow++;
     }
@@ -1671,6 +1824,8 @@ export class OpenWorldStreamingSystem {
   }
 
   private evictSingleChunk(chunk: WorldChunkRuntimeState): void {
+    const nextEpoch = (this.chunkActivationEpoch.get(chunk.definition.id) ?? 0) + 1;
+    this.chunkActivationEpoch.set(chunk.definition.id, nextEpoch);
     chunk.state = "unloaded";
     chunk.isResidentInMemory = false;
     chunk.transitionAlpha = 0;
@@ -1702,6 +1857,12 @@ export class OpenWorldStreamingSystem {
     targetZone: WorldChunkDefinition["zone"],
     distanceFromVehicleM: number,
   ): boolean {
+    const isEnoshimaBoundary =
+      (currentZone === "enoshima" && targetZone !== "enoshima") ||
+      (currentZone !== "enoshima" && targetZone === "enoshima");
+    if (isEnoshimaBoundary) {
+      return distanceFromVehicleM > this.budget.activeRadiusM;
+    }
     const isOppositeCity =
       (currentZone === "tokyo" && targetZone === "shibuya") ||
       (currentZone === "shibuya" && targetZone === "tokyo");

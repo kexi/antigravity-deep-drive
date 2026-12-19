@@ -36,6 +36,7 @@ export class CameraController {
   public static readonly MAX_TORSO_YAW_RAD = THREE.MathUtils.degToRad(40);
   public static readonly MAX_COCKPIT_YAW_RAD = THREE.MathUtils.degToRad(110);
   public static readonly MAX_CHASE_YAW_RAD = THREE.MathUtils.degToRad(180);
+  public static readonly WALK_FOV_DEG = 74;
   public static readonly MIN_PITCH_RAD = THREE.MathUtils.degToRad(-35);
   public static readonly MAX_PITCH_RAD = THREE.MathUtils.degToRad(25);
 
@@ -76,9 +77,8 @@ export class CameraController {
     const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9;
     this.currentAspect = safeAspect;
     const initialFov = this.computeResponsiveFov(safeAspect);
-    // 10倍大拡張大東京オープンワールド（86km²: 新宿都庁〜渋谷〜東京タワー〜お台場〜東京スカイツリー634m）の
-    // 遠景超高層スカイラインを水平線まで美しく視認できるよう far plane を 5500m へ拡張
-    this.camera = new THREE.PerspectiveCamera(initialFov, safeAspect, 0.1, 5500);
+    // 10倍大拡張大東京および相模湾・江の島（2.27km 沖合〜水平線・遠方山並み）がクリップされないよう far plane を 12000m へ拡張
+    this.camera = new THREE.PerspectiveCamera(initialFov, safeAspect, 0.1, 12000);
   }
 
   /**
@@ -100,6 +100,17 @@ export class CameraController {
   }
 
   public computeResponsiveFov(aspect = this.currentAspect): number {
+    const isWalkMode = this.mode === "walk";
+    if (isWalkMode) {
+      const walkBase = CameraController.WALK_FOV_DEG;
+      const isLandscapeOrSquare = !(aspect < 1.0);
+      if (isLandscapeOrSquare) {
+        return walkBase;
+      }
+      const clampedAspect = THREE.MathUtils.clamp(aspect, 0.38, 1.0);
+      const portraitBoost = Math.pow(1.0 / clampedAspect, 0.34);
+      return THREE.MathUtils.clamp(walkBase * portraitBoost, walkBase, 92);
+    }
     return CameraController.computeResponsiveFov(aspect, this.fovDefault);
   }
 
@@ -111,6 +122,12 @@ export class CameraController {
     this.mode = mode;
     this.targetGazeYawRad = this.clampYawForMode(this.targetGazeYawRad);
     this.currentGazeYawRad = this.clampYawForMode(this.currentGazeYawRad);
+    const targetFov = this.computeResponsiveFov(this.currentAspect);
+    const isFovChanged = Math.abs(this.camera.fov - targetFov) > 1e-4;
+    if (isFovChanged) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private clampYawForMode(yawRad: number): number {
@@ -294,6 +311,12 @@ export class CameraController {
     if (isFovChanged) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
+    }
+
+    const isWalkMode = this.mode === "walk";
+    if (isWalkMode) {
+      // 一人称ボディカム歩行モードでは位置・姿勢更新を FirstPersonWalkController へ委譲する
+      return;
     }
 
     const isCockpitMode = this.mode === "cockpit";

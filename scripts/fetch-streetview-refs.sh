@@ -66,6 +66,8 @@ fetch_streetview_point() {
     local lon="$4"
     local heading="$5"
     local api_key="$6"
+    local pitch="${7:-0}"
+    local fov="${8:-75}"
     local out_path="${out_dir}/${name}.jpg"
     local meta_path="${out_dir}/${name}.meta.json"
 
@@ -82,8 +84,8 @@ fetch_streetview_point() {
         --data-urlencode "size=1280x720" \
         --data-urlencode "location=${lat},${lon}" \
         --data-urlencode "heading=${heading}" \
-        --data-urlencode "pitch=0" \
-        --data-urlencode "fov=75" \
+        --data-urlencode "pitch=${pitch}" \
+        --data-urlencode "fov=${fov}" \
         --data-urlencode "source=outdoor" \
         --data-urlencode "key=${api_key}" \
         "https://maps.googleapis.com/maps/api/streetview" \
@@ -92,12 +94,46 @@ fetch_streetview_point() {
     echo "保存完了: ${out_path}"
 }
 
+fetch_enoshima_refs() {
+    local out_dir="${1:-.cache/streetview/enoshima}"
+    mkdir -p "$out_dir"
+
+    local api_key
+    api_key="$(load_api_key_from_keychain)"
+
+    # 1. 日坂上部（クラシックな踏切・海・江ノ島構図）
+    fetch_streetview_point "$out_dir" "01_nissaka_upper_classic" "35.30692" "139.50212" "195" "$api_key" "-4" "75"
+    # 2. 日坂中腹（踏切アプローチ）
+    fetch_streetview_point "$out_dir" "02_nissaka_mid_slope" "35.30678" "139.50210" "185" "$api_key" "-3" "75"
+    # 3. 鎌倉高校前1号踏切至近（南向き・相模湾）
+    fetch_streetview_point "$out_dir" "03_crossing_closeup_south" "35.30665" "139.50208" "180" "$api_key" "0" "75"
+    # 4. 踏切西向き（江ノ島方向）
+    fetch_streetview_point "$out_dir" "04_crossing_wsw_enoshima" "35.30662" "139.50206" "245" "$api_key" "0" "75"
+    # 5. 踏切東向き（七里ヶ浜方向）
+    fetch_streetview_point "$out_dir" "05_crossing_east_shichirigahama" "35.30661" "139.50212" "95" "$api_key" "0" "75"
+    # 6. 国道134号から江ノ島方向
+    fetch_streetview_point "$out_dir" "06_r134_enoshima_view" "35.30648" "139.50208" "250" "$api_key" "0" "75"
+    # 7. 国道134号から踏切・日坂見返し
+    fetch_streetview_point "$out_dir" "07_r134_lookback_crossing" "35.30646" "139.50200" "15" "$api_key" "3" "75"
+    # 8. 鎌倉高校前駅ホーム側から海・江ノ島
+    fetch_streetview_point "$out_dir" "08_station_platform_sea" "35.30672" "139.50055" "225" "$api_key" "0" "75"
+    # 9. 江ノ島弁天橋北詰から江ノ島
+    fetch_streetview_point "$out_dir" "09_enoshima_benten_bridge" "35.30650" "139.48320" "195" "$api_key" "2" "75"
+
+    echo "全 9 地点の江ノ島・鎌倉高校前 Street View 画像取得が完了しました: ${out_dir}"
+}
+
 main() {
     local command="${1:-fetch}"
     shift || true
 
     if [[ "$command" == "save-key" ]]; then
         save_api_key_to_keychain "${1:-}" "${2:-}" "${3:-}"
+        return 0
+    fi
+
+    if [[ "$command" == "fetch-enoshima" ]]; then
+        fetch_enoshima_refs "${1:-.cache/streetview/enoshima}"
         return 0
     fi
 

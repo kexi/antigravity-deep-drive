@@ -61,6 +61,7 @@ export interface UiTranslationDictionary {
   quickBarAria: string;
   quickCameraCockpit: string;
   quickCameraChase: string;
+  quickCameraWalk: string;
   quickGazeForward: string;
   quickGazeForwardTitle: string;
   quickMirrorLeft: string;
@@ -77,6 +78,7 @@ export interface UiTranslationDictionary {
   quickAreaOdaiba: string;
   quickAreaSkytree: string;
   quickAreaSangenjaya: string;
+  quickAreaEnoshima: string;
   quickGraphicsTitle: string;
   quickResetBtn: string;
   quickLangTitle: string;
@@ -88,9 +90,17 @@ export interface UiTranslationDictionary {
   gisHeaderOdaiba: string;
   gisHeaderSkytree: string;
   gisHeaderSangenjaya: string;
+  gisHeaderEnoshima: string;
   gisCoordLabel: string;
   gisRoadLabel: string;
   gisBldgLabel: string;
+  gisPlateauUrbanLabel: string;
+  gisPlateauPoiLabel: string;
+  plateauDataPanelLabel: string;
+  plateauModePanelLabel: string;
+  plateauThemePanelLabel: string;
+  plateauLayersPanelLabel: string;
+  plateauVectorPanelLabel: string;
   drawerTitle: string;
   drawerCloseBtn: string;
   drawerCloseAria: string;
@@ -102,12 +112,22 @@ export interface UiTranslationDictionary {
   areaOdaibaBtn: string;
   areaSkytreeBtn: string;
   areaSangenjayaBtn: string;
+  areaEnoshimaBtn: string;
   panelTimePrefix: string;
   panelWeatherLabel: string;
   panelSurfaceLabel: string;
   panelCameraLabel: string;
   cameraCockpitBtn: string;
   cameraChaseBtn: string;
+  cameraWalkBtn: string;
+  enoshimaViewpointBarAria: string;
+  enoshimaViewpointSlopeClassic: string;
+  enoshimaViewpointCrossingCloseup: string;
+  enoshimaViewpointR134Enoshima: string;
+  enoshimaViewpointBeachLookback: string;
+  enoshimaViewpointStationPlatform: string;
+  enoshimaWalkHint: string;
+  plateauRoadMvtBtn: string;
   panelGazePrefix: string;
   gazeForwardBtn: string;
   gazeForwardTitle: string;
@@ -277,6 +297,9 @@ export interface UiTranslationDictionary {
   panelAutopilotPrefix: string;
   autopilotOnBtn: string;
   autopilotOffBtn: string;
+  autopilotStyleEcoBtn: string;
+  autopilotStyleNormalBtn: string;
+  autopilotStyleSportBtn: string;
 }
 
 /**
@@ -591,14 +614,17 @@ const CAMERA_MODE_LABELS: Readonly<Record<SupportedLocale, Readonly<Record<Camer
     ja: {
       cockpit: "運転席",
       chase: "追従",
+      walk: "歩行 (Bodycam)",
     },
     en: {
       cockpit: "Cockpit",
       chase: "Chase",
+      walk: "Walk (Bodycam)",
     },
     zh: {
       cockpit: "驾驶席",
       chase: "跟随",
+      walk: "步行 (Bodycam)",
     },
   };
 
@@ -1136,12 +1162,13 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
   ja: {
     documentTitle: "Antigravity Deep Drive - 東京駅・渋谷 3Dドライブシミュレーター",
     headerSubtitle:
-      "東京都 PLATEAU (千代田区 13101・渋谷区 13113) × 国土地理院 (GSI DEM5A / 道路中心線) 3Dシミュレーター",
+      "東京都 PLATEAU 2025（全23区）＋ 鎌倉・藤沢（江ノ島）× 国土地理院 (GSI DEM1A/5A・空中写真) 3Dシミュレーター",
     gisToggleBtn: "GIS情報",
     gisToggleAria: "GISテレメトリ表示切替",
     quickBarAria: "クイック操作バー",
     quickCameraCockpit: "視点: 運転席",
     quickCameraChase: "視点: 追従",
+    quickCameraWalk: "視点: 歩行",
     quickGazeForward: "正面",
     quickGazeForwardTitle: "正面を向く (ダブルタップでもリセット)",
     quickMirrorLeft: "左ミラー",
@@ -1158,6 +1185,7 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     quickAreaOdaiba: "エリア: お台場",
     quickAreaSkytree: "エリア: スカイツリー",
     quickAreaSangenjaya: "エリア: 三軒茶屋",
+    quickAreaEnoshima: "エリア: 江ノ島",
     quickGraphicsTitle: "グラフィック品質切替 (高 / 中 / 低)",
     quickResetBtn: "位置リセット",
     quickLangTitle: "表示言語切替 (日本語 / English / 中文)",
@@ -1169,9 +1197,17 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     gisHeaderOdaiba: "東京都 PLATEAU 13103 / 13108 (臨海部) × 国土地理院 GIS",
     gisHeaderSkytree: "東京都 PLATEAU 13107 (墨田区) × 国土地理院 GIS",
     gisHeaderSangenjaya: "東京都 PLATEAU 13112 (世田谷区) × 国土地理院 GIS",
+    gisHeaderEnoshima: "神奈川県 PLATEAU 14204 / 14205 (鎌倉市・藤沢市・江ノ島) × 国土地理院 GIS",
     gisCoordLabel: "座標 / 標高:",
     gisRoadLabel: "GSI 道路網:",
     gisBldgLabel: "PLATEAU 建築:",
+    gisPlateauUrbanLabel: "都市計画 / 防災:",
+    gisPlateauPoiLabel: "周辺施設 (PLATEAU):",
+    plateauDataPanelLabel: "PLATEAU 2025 全データ活用 (東京23区・鎌倉・藤沢)",
+    plateauModePanelLabel: "3D表示モード・道路MVT",
+    plateauThemePanelLabel: "建物テーマ着色",
+    plateauLayersPanelLabel: "3D空間レイヤー",
+    plateauVectorPanelLabel: "防災・都市GISオーバーレイ",
     drawerTitle: "環境・視点・シミュレーター設定",
     drawerCloseBtn: "閉じる",
     drawerCloseAria: "設定パネルを閉じる",
@@ -1183,12 +1219,22 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     areaOdaibaBtn: "お台場・虹橋",
     areaSkytreeBtn: "スカイツリー",
     areaSangenjayaBtn: "三軒茶屋",
+    areaEnoshimaBtn: "江ノ島・鎌倉高校前",
     panelTimePrefix: "時間 (Time) [T] — ",
     panelWeatherLabel: "天候 (Weather)",
     panelSurfaceLabel: "路面状態 (Surface) [G]",
     panelCameraLabel: "カメラ視点 [C]",
     cameraCockpitBtn: "ドライバー視点",
     cameraChaseBtn: "追従視点",
+    cameraWalkBtn: "🚶 歩行 (Bodycam)",
+    enoshimaViewpointBarAria: "江ノ島・鎌倉高校前 視点ショートカット",
+    enoshimaViewpointSlopeClassic: "1: 坂道定番",
+    enoshimaViewpointCrossingCloseup: "2: 踏切至近",
+    enoshimaViewpointR134Enoshima: "3: R134・江の島",
+    enoshimaViewpointBeachLookback: "4: 七里ヶ浜海岸",
+    enoshimaViewpointStationPlatform: "5: 駅ホーム",
+    enoshimaWalkHint: "WASD 歩行 · Shift 走る · ドラッグ視線 · 1-5 視点",
+    plateauRoadMvtBtn: "全道路MVT (23区・鎌倉・藤沢)",
     panelGazePrefix: "視線 (Gaze) [マウス移動 / L·Rスティック / V] — ",
     gazeForwardBtn: "正面 [V]",
     gazeForwardTitle: "正面リセット [V / ダブルクリック]",
@@ -1285,7 +1331,7 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
       "まだカスタム標識は配置されていません。「自車の前方に配置」ボタンでシーンへ追加できます。",
     signDeleteBtnTitle: "この標識を3Dシーンから削除",
     titleScreenBadge: "PLATEAU 3D CITY × GSI ROAD GIS DRIVING SIMULATOR",
-    titleScreenSubtitle: "渋谷・東京駅丸の内 3Dオープンデータ走行シミュレーター",
+    titleScreenSubtitle: "渋谷・東京駅丸の内 ＆ 江ノ島・鎌倉高校前 3Dオープンデータシミュレーター",
     titleSelectAreaLabel: "走行エリア選択 (デフォルト: 渋谷)",
     titleSelectQualityLabel: "グラフィック品質",
     titleSelectBoostLabel: "シェーダープレビルド (/boost)",
@@ -1364,16 +1410,20 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     panelAutopilotPrefix: "自車オートパイロット (Autopilot) [2] — ",
     autopilotOnBtn: "ON (AI自動運転)",
     autopilotOffBtn: "OFF (手動運転)",
+    autopilotStyleEcoBtn: "エコ",
+    autopilotStyleNormalBtn: "標準",
+    autopilotStyleSportBtn: "キビキビ",
   },
   en: {
     documentTitle: "Antigravity Deep Drive - Tokyo 3D Driving Simulator",
     headerSubtitle:
-      "Tokyo PLATEAU (Chiyoda 13101 & Shibuya 13113) × GSI DEM5A / Road Centerline 3D Simulator",
+      "Tokyo PLATEAU 2025 (23 Wards) + Kamakura & Fujisawa (Enoshima) × GSI DEM1A/5A & Aerial 3D Simulator",
     gisToggleBtn: "GIS Info",
     gisToggleAria: "Toggle GIS Telemetry",
     quickBarAria: "Quick Action Bar",
     quickCameraCockpit: "Cam: Cockpit",
     quickCameraChase: "Cam: Chase",
+    quickCameraWalk: "Cam: Walk",
     quickGazeForward: "Front",
     quickGazeForwardTitle: "Look Forward (or double-tap screen)",
     quickMirrorLeft: "L Mirror",
@@ -1390,6 +1440,7 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     quickAreaOdaiba: "Area: Odaiba",
     quickAreaSkytree: "Area: Skytree",
     quickAreaSangenjaya: "Area: Sangenjaya",
+    quickAreaEnoshima: "Area: Enoshima",
     quickGraphicsTitle: "Switch Graphics Quality (High / Med / Low)",
     quickResetBtn: "Reset Pos",
     quickLangTitle: "Switch Language (日本語 / English / 中文)",
@@ -1401,9 +1452,17 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     gisHeaderOdaiba: "TOKYO PLATEAU 13103 / 13108 (Odaiba) × GSI Japan GIS",
     gisHeaderSkytree: "TOKYO PLATEAU 13107 (Sumida) × GSI Japan GIS",
     gisHeaderSangenjaya: "TOKYO PLATEAU 13112 (Setagaya) × GSI Japan GIS",
+    gisHeaderEnoshima: "KANAGAWA PLATEAU 14204 / 14205 (Kamakura · Fujisawa / Enoshima) × GSI GIS",
     gisCoordLabel: "Coord / Elev:",
     gisRoadLabel: "GSI Road:",
     gisBldgLabel: "PLATEAU Bldg:",
+    gisPlateauUrbanLabel: "Zoning / Hazard:",
+    gisPlateauPoiLabel: "PLATEAU POIs:",
+    plateauDataPanelLabel: "PLATEAU 2025 All Data (23 Wards · Kamakura · Fujisawa)",
+    plateauModePanelLabel: "3D Display Mode & Road MVT",
+    plateauThemePanelLabel: "Building Thematic View",
+    plateauLayersPanelLabel: "3D Spatial Layers",
+    plateauVectorPanelLabel: "Disaster & GIS Overlays",
     drawerTitle: "Environment, Camera & Simulator Settings",
     drawerCloseBtn: "Close",
     drawerCloseAria: "Close settings drawer",
@@ -1415,12 +1474,22 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     areaOdaibaBtn: "Odaiba · Rainbow Br.",
     areaSkytreeBtn: "Tokyo Skytree",
     areaSangenjayaBtn: "Sangenjaya",
+    areaEnoshimaBtn: "Enoshima · Kamakura",
     panelTimePrefix: "Time of Day [T] — ",
     panelWeatherLabel: "Weather",
     panelSurfaceLabel: "Road Surface [G]",
     panelCameraLabel: "Camera View [C]",
     cameraCockpitBtn: "Cockpit View",
     cameraChaseBtn: "Chase View",
+    cameraWalkBtn: "🚶 Walk (Bodycam)",
+    enoshimaViewpointBarAria: "Enoshima & Kamakura-koko-mae Viewpoint Shortcuts",
+    enoshimaViewpointSlopeClassic: "1: Classic Slope",
+    enoshimaViewpointCrossingCloseup: "2: Crossing",
+    enoshimaViewpointR134Enoshima: "3: R134 · Enoshima",
+    enoshimaViewpointBeachLookback: "4: Beach Lookback",
+    enoshimaViewpointStationPlatform: "5: Platform",
+    enoshimaWalkHint: "WASD Walk · Shift Sprint · Drag Look · 1-5 Views",
+    plateauRoadMvtBtn: "All Roads MVT (23W · Kamakura · Fujisawa)",
     panelGazePrefix: "Driver Gaze [Mouse / L·R-Stick / V] — ",
     gazeForwardBtn: "Front [V]",
     gazeForwardTitle: "Reset Look Forward [V / Double-click]",
@@ -1517,7 +1586,7 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
       "No custom signs placed yet. Click 'Place Ahead on Left Sidewalk' to add one to the 3D scene.",
     signDeleteBtnTitle: "Remove this sign from 3D scene",
     titleScreenBadge: "PLATEAU 3D CITY × GSI ROAD GIS DRIVING SIMULATOR",
-    titleScreenSubtitle: "Shibuya & Tokyo Marunouchi 3D Open-Data Driving Simulator",
+    titleScreenSubtitle: "Shibuya, Tokyo Marunouchi & Enoshima 3D Open-Data Simulator",
     titleSelectAreaLabel: "Select Driving Area (Default: Shibuya)",
     titleSelectQualityLabel: "Graphics Quality",
     titleSelectBoostLabel: "Shader Prebuild (/boost)",
@@ -1596,16 +1665,20 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     panelAutopilotPrefix: "Player Autopilot [2] — ",
     autopilotOnBtn: "ON (Autopilot)",
     autopilotOffBtn: "OFF (Manual)",
+    autopilotStyleEcoBtn: "Eco",
+    autopilotStyleNormalBtn: "Normal",
+    autopilotStyleSportBtn: "Sport",
   },
   zh: {
     documentTitle: "Antigravity Deep Drive - 东京站・涩谷 3D驾驶模拟器",
     headerSubtitle:
-      "东京都 PLATEAU (千代田区 13101・涩谷区 13113) × 国土地理院 (GSI DEM5A / 道路中心线) 3D模拟器",
+      "东京都 PLATEAU 2025（全23区）＋ 镰仓・藤泽（江之岛）× 国土地理院 (GSI DEM1A/5A・航拍) 3D模拟器",
     gisToggleBtn: "GIS信息",
     gisToggleAria: "切换GIS遥测信息显示",
     quickBarAria: "快捷操作栏",
     quickCameraCockpit: "视角: 驾驶席",
     quickCameraChase: "视角: 跟随",
+    quickCameraWalk: "视角: 步行",
     quickGazeForward: "正前",
     quickGazeForwardTitle: "看向正前方 (也可双击屏幕重置)",
     quickMirrorLeft: "左后视镜",
@@ -1622,6 +1695,7 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     quickAreaOdaiba: "区域: 台场",
     quickAreaSkytree: "区域: 晴空塔",
     quickAreaSangenjaya: "区域: 三轩茶屋",
+    quickAreaEnoshima: "区域: 江之岛",
     quickGraphicsTitle: "切换图形画质 (高 / 中 / 低)",
     quickResetBtn: "重置位置",
     quickLangTitle: "切换显示语言 (日本語 / English / 中文)",
@@ -1633,9 +1707,17 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     gisHeaderOdaiba: "东京都 PLATEAU 13103 / 13108 (临海副都心) × 国土地理院 GIS",
     gisHeaderSkytree: "东京都 PLATEAU 13107 (墨田区) × 国土地理院 GIS",
     gisHeaderSangenjaya: "东京都 PLATEAU 13112 (世田谷区) × 国土地理院 GIS",
+    gisHeaderEnoshima: "神奈川县 PLATEAU 14204 / 14205 (镰仓市・藤泽市・江之岛) × 国土地理院 GIS",
     gisCoordLabel: "坐标 / 海拔:",
     gisRoadLabel: "GSI 道路网:",
     gisBldgLabel: "PLATEAU 建筑:",
+    gisPlateauUrbanLabel: "城市规划 / 防灾:",
+    gisPlateauPoiLabel: "周边设施 (PLATEAU):",
+    plateauDataPanelLabel: "PLATEAU 2025 全数据利用 (东京23区・镰仓・藤泽)",
+    plateauModePanelLabel: "3D显示模式・道路MVT",
+    plateauThemePanelLabel: "建筑主题着色",
+    plateauLayersPanelLabel: "3D空间图层",
+    plateauVectorPanelLabel: "防灾・都市GIS叠加层",
     drawerTitle: "环境・视角・模拟器设置",
     drawerCloseBtn: "关闭",
     drawerCloseAria: "关闭设置面板",
@@ -1647,12 +1729,22 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     areaOdaibaBtn: "台场・彩虹桥",
     areaSkytreeBtn: "东京晴空塔",
     areaSangenjayaBtn: "三轩茶屋",
+    areaEnoshimaBtn: "江之岛・镰仓高校前",
     panelTimePrefix: "时间段 (Time) [T] — ",
     panelWeatherLabel: "天气 (Weather)",
     panelSurfaceLabel: "路面状态 (Surface) [G]",
     panelCameraLabel: "摄像机视角 [C]",
     cameraCockpitBtn: "驾驶席视角",
     cameraChaseBtn: "跟随视角",
+    cameraWalkBtn: "🚶 步行 (Bodycam)",
+    enoshimaViewpointBarAria: "江之岛・镰仓高校前 视角快捷键",
+    enoshimaViewpointSlopeClassic: "1: 坡道经典",
+    enoshimaViewpointCrossingCloseup: "2: 道口近景",
+    enoshimaViewpointR134Enoshima: "3: R134・江之岛",
+    enoshimaViewpointBeachLookback: "4: 七里滨海岸",
+    enoshimaViewpointStationPlatform: "5: 车站站台",
+    enoshimaWalkHint: "WASD 步行 · Shift 奔跑 · 拖拽视线 · 1-5 视角",
+    plateauRoadMvtBtn: "全道路MVT (23区・镰仓・藤泽)",
     panelGazePrefix: "视线 (Gaze) [鼠标移动 / 左右摇杆 / V] — ",
     gazeForwardBtn: "正前 [V]",
     gazeForwardTitle: "重置正前视线 [V / 双击]",
@@ -1748,7 +1840,7 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     signEmptyListMessage: "尚未放置自定义标志。点击“放置在车辆前方”按钮即可添加到3D场景中。",
     signDeleteBtnTitle: "从3D场景中移除此标志",
     titleScreenBadge: "PLATEAU 3D CITY × GSI ROAD GIS DRIVING SIMULATOR",
-    titleScreenSubtitle: "涩谷・东京站丸之内 3D开放数据驾驶模拟器",
+    titleScreenSubtitle: "涩谷・东京站丸之内 ＆ 江之岛・镰仓高校前 3D开放数据模拟器",
     titleSelectAreaLabel: "选择驾驶区域 (默认: 涩谷)",
     titleSelectQualityLabel: "图形画质",
     titleSelectBoostLabel: "着色器预编译 (/boost)",
@@ -1827,6 +1919,9 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     panelAutopilotPrefix: "自车自动驾驶 (Autopilot) [2] — ",
     autopilotOnBtn: "开启 (AI自动驾驶)",
     autopilotOffBtn: "关闭 (手动驾驶)",
+    autopilotStyleEcoBtn: "节能",
+    autopilotStyleNormalBtn: "标准",
+    autopilotStyleSportBtn: "敏捷",
   },
 };
 
@@ -1972,6 +2067,7 @@ const GIS_AREA_HEADER_KEYS: Readonly<Record<DriveAreaId, keyof UiTranslationDict
   odaiba: "gisHeaderOdaiba",
   skytree: "gisHeaderSkytree",
   sangenjaya: "gisHeaderSangenjaya",
+  enoshima: "gisHeaderEnoshima",
 };
 
 export function getGisAreaHeaderKey(area: DriveAreaId): keyof UiTranslationDictionary {
@@ -2379,7 +2475,14 @@ export function applyDocumentTranslations(
   setText("#gis-coord-label", dict.gisCoordLabel);
   setText("#gis-road-label", dict.gisRoadLabel);
   setText("#gis-bldg-label", dict.gisBldgLabel);
+  setText("#gis-plateau-urban-label", dict.gisPlateauUrbanLabel);
+  setText("#gis-plateau-poi-label", dict.gisPlateauPoiLabel);
   setText("#gis-streaming-label", dict.gisStreamingLabel);
+  setText("#plateau-data-panel-label", dict.plateauDataPanelLabel);
+  setText("#plateau-mode-panel-label", dict.plateauModePanelLabel);
+  setText("#plateau-theme-panel-label", dict.plateauThemePanelLabel);
+  setText("#plateau-layers-panel-label", dict.plateauLayersPanelLabel);
+  setText("#plateau-vector-panel-label", dict.plateauVectorPanelLabel);
 
   // オープンワールド・ストリーミング再試行ボタン
   setText("#loading-retry-btn", dict.loadingRetryBtn);
@@ -2399,6 +2502,7 @@ export function applyDocumentTranslations(
   setText('#area-buttons .hud-btn[data-area="odaiba"]', dict.areaOdaibaBtn);
   setText('#area-buttons .hud-btn[data-area="skytree"]', dict.areaSkytreeBtn);
   setText('#area-buttons .hud-btn[data-area="sangenjaya"]', dict.areaSangenjayaBtn);
+  setText('#area-buttons .hud-btn[data-area="enoshima"]', dict.areaEnoshimaBtn);
 
   // タイトル画面・ローディング画面
   setText("#title-screen-badge", dict.titleScreenBadge);
@@ -2415,6 +2519,7 @@ export function applyDocumentTranslations(
   setText('#title-area-buttons .hud-btn[data-area="odaiba"]', dict.areaOdaibaBtn);
   setText('#title-area-buttons .hud-btn[data-area="skytree"]', dict.areaSkytreeBtn);
   setText('#title-area-buttons .hud-btn[data-area="sangenjaya"]', dict.areaSangenjayaBtn);
+  setText('#title-area-buttons .hud-btn[data-area="enoshima"]', dict.areaEnoshimaBtn);
   setText('#title-graphics-buttons .hud-btn[data-graphics="high"]', dict.graphicsHighBtn);
   setText('#title-graphics-buttons .hud-btn[data-graphics="medium"]', dict.graphicsMediumBtn);
   setText('#title-graphics-buttons .hud-btn[data-graphics="low"]', dict.graphicsLowBtn);
@@ -2467,6 +2572,30 @@ export function applyDocumentTranslations(
   setText("#camera-panel-label", dict.panelCameraLabel);
   setText('#camera-buttons .hud-btn[data-camera="cockpit"]', dict.cameraCockpitBtn);
   setText('#camera-buttons .hud-btn[data-camera="chase"]', dict.cameraChaseBtn);
+  setText('#camera-buttons .hud-btn[data-camera="walk"]', dict.cameraWalkBtn);
+  setAttr("#enoshima-viewpoint-bar", "aria-label", dict.enoshimaViewpointBarAria);
+  setText(
+    '#enoshima-viewpoint-buttons [data-enoshima-viewpoint="slope_classic"]',
+    dict.enoshimaViewpointSlopeClassic,
+  );
+  setText(
+    '#enoshima-viewpoint-buttons [data-enoshima-viewpoint="crossing_closeup"]',
+    dict.enoshimaViewpointCrossingCloseup,
+  );
+  setText(
+    '#enoshima-viewpoint-buttons [data-enoshima-viewpoint="r134_enoshima"]',
+    dict.enoshimaViewpointR134Enoshima,
+  );
+  setText(
+    '#enoshima-viewpoint-buttons [data-enoshima-viewpoint="beach_lookback"]',
+    dict.enoshimaViewpointBeachLookback,
+  );
+  setText(
+    '#enoshima-viewpoint-buttons [data-enoshima-viewpoint="station_platform"]',
+    dict.enoshimaViewpointStationPlatform,
+  );
+  setText("#enoshima-walk-hint", dict.enoshimaWalkHint);
+  setText('#plateau-mode-buttons button[data-plateau-road-mvt="toggle"]', dict.plateauRoadMvtBtn);
 
   setText("#gaze-panel-prefix", dict.panelGazePrefix);
   setText('#gaze-buttons .hud-btn[data-gaze="forward"]', dict.gazeForwardBtn);
@@ -2541,6 +2670,9 @@ export function applyDocumentTranslations(
   setText("#autopilot-panel-prefix", dict.panelAutopilotPrefix);
   setText("#autopilot-on-btn", dict.autopilotOnBtn);
   setText("#autopilot-off-btn", dict.autopilotOffBtn);
+  setText("#autopilot-style-eco-btn", dict.autopilotStyleEcoBtn);
+  setText("#autopilot-style-normal-btn", dict.autopilotStyleNormalBtn);
+  setText("#autopilot-style-sport-btn", dict.autopilotStyleSportBtn);
   setText("#gamepad-panel-label", dict.panelGamepadLabel);
 
   // 言語ボタンの active 状態同期

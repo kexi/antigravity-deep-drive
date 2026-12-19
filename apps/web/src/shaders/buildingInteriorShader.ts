@@ -45,15 +45,16 @@ vec3 evaluateBuildingInteriorParallax(
 
   vec2 roomId = vec2(floor(wallU / bayWidthM), floor(wallV / floorHeightM));
   vec2 cellUv = vec2(fract(wallU / bayWidthM), fract(wallV / floorHeightM));
-  float roomSeed = interiorHash21(roomId + vec2(dot(floor(worldPos.xz * 0.05), vec2(7.0, 13.0)), 1.0));
 
-  // 窓枠の内側マージン（サッシ枠上は室内を出さない）
+  // 窓枠の内側マージン（サッシ枠上は室内を出さず、ハッシュ計算より先に早期リターン）
   float insideWindow =
     smoothstep(0.06, 0.14, cellUv.x) * (1.0 - smoothstep(0.86, 0.94, cellUv.x)) *
     smoothstep(0.10, 0.20, cellUv.y) * (1.0 - smoothstep(0.84, 0.94, cellUv.y));
   if (insideWindow <= 0.01) {
     return vec3(0.0);
   }
+
+  float roomSeed = interiorHash21(roomId + vec2(dot(floor(worldPos.xz * 0.05), vec2(7.0, 13.0)), 1.0));
 
   // 部屋の奥行き（3.6m 相当を正規化 depth = 1.15）へのレイ交差距離 t を解析計算
   float roomDepth = 1.15;
@@ -134,19 +135,21 @@ export const BUILDING_INTERIOR_COLOR_FRAGMENT_SNIPPET = /* glsl */ `
         ) {
           float interiorFade = 1.0 - smoothstep(75.0, 115.0, archViewDist);
           float lumaTex = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          // 窓ガラス領域（暗色ガラス〜中輝度）に視差室内を重ね、白壁・コンクリート柱は保護する
+          // 窓ガラス領域（暗色ガラス〜中輝度）のみに視差室内を重ね、白壁・コンクリート柱ではレイキャストをスキップ
           float glassLikelihood = 1.0 - smoothstep(0.32, 0.68, lumaTex);
-          float floorH = (uArchSurfaceMode == 9) ? 4.2 : 3.5;
-          float bayW = (uArchSurfaceMode == 4) ? 2.8 : 3.2;
-          vec3 interiorCol = evaluateBuildingInteriorParallax(
-            vArchWorldPos,
-            vArchNormal,
-            cameraPosition,
-            uNightModeFactor,
-            floorH,
-            bayW
-          );
-          float blendW = interiorFade * glassLikelihood * mix(0.34, 0.62, uNightModeFactor);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + interiorCol, clamp(blendW, 0.0, 0.72));
+          if (glassLikelihood > 0.02) {
+            float floorH = (uArchSurfaceMode == 9) ? 4.2 : 3.5;
+            float bayW = (uArchSurfaceMode == 4) ? 2.8 : 3.2;
+            vec3 interiorCol = evaluateBuildingInteriorParallax(
+              vArchWorldPos,
+              vArchNormal,
+              cameraPosition,
+              uNightModeFactor,
+              floorH,
+              bayW
+            );
+            float blendW = interiorFade * glassLikelihood * mix(0.34, 0.62, uNightModeFactor);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + interiorCol, clamp(blendW, 0.0, 0.72));
+          }
         }
 `;

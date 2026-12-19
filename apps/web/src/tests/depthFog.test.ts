@@ -88,5 +88,21 @@ describe("DepthFogPass - Atmospheric Height and Depth Fog", () => {
     );
     expect(hasHenyeyGreenstein).toBe(true);
     expect(hasInscatteringMix).toBe(true);
+
+    // 4. 単一逆ビュー射影行列 uInvViewProjectionMatrix・CPU事前計算 uFogExpCam・高速 sqrt HG 位相
+    expect(fragmentGlsl).toContain("uInvViewProjectionMatrix * clipPos");
+    expect(fragmentGlsl).toContain("float expCam = uFogExpCam;");
+    expect(fragmentGlsl).toContain("denomBase * sqrt(denomBase)");
+
+    const mockRenderer = {
+      setRenderTarget: () => {},
+      render: () => {},
+    } as unknown as THREE.WebGLRenderer;
+    camera.position.set(0, 10, 50);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    fogPass.setFogParams({ heightFalloff: 0.05 });
+    fogPass.render(mockRenderer, new THREE.Texture(), null);
+    expect(fogPass.material.uniforms.uFogExpCam.value).toBeCloseTo(Math.exp(-0.5), 5);
   });
 });

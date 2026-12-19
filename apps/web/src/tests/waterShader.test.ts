@@ -76,7 +76,12 @@ describe("WaterSurfaceMaterial - Gerstner Waves Water Surface Shader", () => {
       "mix(uDeepColor, uShallowColor, waveHeightFactor)",
     );
     const hasWaterRipples = mockShader.fragmentShader.includes("waterRainRipples");
+    const volumeFetchCount = (
+      mockShader.fragmentShader.match(/texture\(\s*uWaterVolumeTex,/g) ?? []
+    ).length;
     expect(hasWaterAbsorption).toBe(true);
     expect(hasWaterRipples).toBe(true);
+    expect(volumeFetchCount).toBeLessThanOrEqual(2);
+    expect(mockShader.vertexShader).toContain("float sinF = sin(f);");
   });
 });

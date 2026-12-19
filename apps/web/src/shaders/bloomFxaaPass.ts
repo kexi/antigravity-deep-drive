@@ -9,9 +9,24 @@ export interface BloomFxaaOptions {
   bloomThreshold?: number;
   bloomKnee?: number;
   bloomIntensity?: number;
+  bloomBlurPasses?: number;
   fxaaEnabled?: boolean;
   vignetteIntensity?: number;
+  autoExposureEnabled?: boolean;
+  autoExposureMin?: number;
+  autoExposureMax?: number;
+  autoExposureKey?: number;
+  barrelDistortion?: number;
+  chromaticAberration?: number;
+  filmGrainIntensity?: number;
   renderer?: THREE.WebGLRenderer;
+}
+
+export interface BodycamOpticalParams {
+  barrelDistortion?: number;
+  chromaticAberration?: number;
+  filmGrainIntensity?: number;
+  time?: number;
 }
 
 const FULLSCREEN_VERTEX_SHADER = /* glsl */ `
@@ -60,33 +75,136 @@ const GAUSSIAN_BLUR_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
+const LUM_EXTRACT_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D tInput;
+  varying vec2 vUv;
+
+  void main() {
+    // 16x16 の各セル内で 2x2 サンプルし、対数輝度平均(R)とハイライト制限付き線形輝度(G)と重み(B)を 8bit エンコードする
+    vec2 cellHalf = vec2(1.0 / 64.0);
+    float sumWeightedLog = 0.0;
+    float sumWeightedLin = 0.0;
+    float sumWeight = 0.0;
+
+    for (int iy = -1; iy <= 1; iy += 2) {
+      for (int ix = -1; ix <= 1; ix += 2) {
+        vec2 sampleUv = clamp(vUv + vec2(float(ix), float(iy)) * cellHalf, vec2(0.001), vec2(0.999));
+        vec3 rgb = max(texture2D(tInput, sampleUv).rgb, vec3(0.0));
+        float luma = clamp(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.004, 16.0);
+        // GLSL ES 1.00 互換のため log2(x) の代わりに log(x) / log(2) を使用
+        float logNorm = clamp((log(luma) * 1.44269504 + 8.0) / 12.0, 0.0, 1.0);
+        float linNorm = clamp(luma / 2.5, 0.0, 1.0);
+        vec2 c = sampleUv - vec2(0.5);
+        float centerWeight = 1.0 - smoothstep(0.22, 0.78, length(c)) * 0.45;
+        // 強い夕焼け空も測光に十分反映させ、空や海面反射の白飛びを抑える
+        float skyWeight = mix(0.84, 1.0, smoothstep(0.96, 0.55, sampleUv.y));
+        float w = centerWeight * skyWeight;
+        sumWeightedLog += logNorm * w;
+        sumWeightedLin += linNorm * w;
+        sumWeight += w;
+      }
+    }
+
+    gl_FragColor = vec4(sumWeightedLog * 0.25, sumWeightedLin * 0.25, sumWeight * 0.25, 1.0);
+  }
+`;
+
+const LUM_DOWNSAMPLE_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D tInput;
+  uniform vec2 uTexelStep;
+  varying vec2 vUv;
+
+  void main() {
+    vec3 accum = vec3(0.0);
+    for (int iy = 0; iy < 4; iy++) {
+      for (int ix = 0; ix < 4; ix++) {
+        vec2 offset = (vec2(float(ix), float(iy)) - 1.5) * uTexelStep;
+        accum += texture2D(tInput, clamp(vUv + offset, vec2(0.001), vec2(0.999))).rgb;
+      }
+    }
+    gl_FragColor = vec4(accum / 16.0, 1.0);
+  }
+`;
+
 const COMPOSITE_TONEMAP_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D tColor;
   uniform sampler2D tBloom;
   uniform float uBloomEnabled;
   uniform float uBloomIntensity;
   uniform float uVignetteIntensity;
+  uniform float uPackLumaInAlpha;
+  uniform float uBarrelDistortion;
+  uniform float uChromaticAberration;
+  uniform float uFilmGrainIntensity;
+  uniform float uTime;
   ${POST_PROCESS_SCREEN_OUTPUT_GLSL}
 
   varying vec2 vUv;
 
+  vec2 applyBodycamBarrel(vec2 uv, float k) {
+    vec2 centered = (uv - 0.5) * 2.0;
+    float r2 = dot(centered, centered);
+    // 画面四隅 (r^2 = 2.0) でもサンプリングが [0, 1] 外にはみ出さないよう 2.05 係数で安全にフィットさせ、下端スメアを根絶する
+    float zoomFit = 1.0 / (1.0 + max(k, 0.0) * 2.05);
+    vec2 warped = centered * (1.0 + k * r2) * zoomFit;
+    return clamp(warped * 0.5 + 0.5, vec2(0.001), vec2(0.999));
+  }
+
+  float filmGrainHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
   void main() {
-    vec4 baseSample = texture2D(tColor, vUv);
-    vec3 hdrColor = max(baseSample.rgb, vec3(0.0));
+    bool hasBarrel = abs(uBarrelDistortion) > 0.0001;
+    bool hasChromatic = abs(uChromaticAberration) > 0.00001;
+    vec2 sampleUv = hasBarrel ? applyBodycamBarrel(vUv, uBarrelDistortion) : vUv;
+    vec2 centered = sampleUv - vec2(0.5);
+    float distSq = dot(centered, centered);
+
+    vec4 baseSample;
+    vec3 hdrColor;
+    if (hasChromatic) {
+      vec2 caOffset = centered * (distSq * 4.0) * uChromaticAberration;
+      vec4 gSample = texture2D(tColor, sampleUv);
+      float rVal = texture2D(tColor, clamp(sampleUv + caOffset, vec2(0.001), vec2(0.999))).r;
+      float bVal = texture2D(tColor, clamp(sampleUv - caOffset, vec2(0.001), vec2(0.999))).b;
+      baseSample = gSample;
+      hdrColor = max(vec3(rVal, gSample.g, bVal), vec3(0.0));
+    } else {
+      baseSample = texture2D(tColor, sampleUv);
+      hdrColor = max(baseSample.rgb, vec3(0.0));
+    }
 
     if (uBloomEnabled > 0.5 && uBloomIntensity > 0.001) {
-      vec3 bloom = max(texture2D(tBloom, vUv).rgb, vec3(0.0));
+      vec3 bloom = max(texture2D(tBloom, sampleUv).rgb, vec3(0.0));
       hdrColor += bloom * uBloomIntensity;
     }
 
     // 画面端の自然な光学ビネット（過度な黒ずみを避けつつ奥行きを強調）
-    vec2 centered = vUv - vec2(0.5);
-    float distSq = dot(centered, centered);
     float vignette = 1.0 - smoothstep(0.18, 0.72, distSq) * uVignetteIntensity;
     hdrColor *= clamp(vignette, 0.72, 1.0);
 
     vec3 outRgb = applyScreenOutput(hdrColor);
-    gl_FragColor = vec4(outRgb, clamp(baseSample.a, 0.0, 1.0));
+
+    // 暗部寄りの有機的ボディカム・センサーノイズ（sRGB 知覚空間で加算し明るい空や UI へのノイズ混入を抑制）
+    if (uFilmGrainIntensity > 0.0001 && uOutputToScreen > 0.5) {
+      float outLuma = dot(outRgb, vec3(0.2126, 0.7152, 0.0722));
+      float shadowWeight = mix(1.0, 0.22, smoothstep(0.08, 0.85, outLuma));
+      float framePhase = fract(uTime * 17.31);
+      float grain = filmGrainHash(gl_FragCoord.xy + vec2(framePhase * 913.7, framePhase * 431.3)) - 0.5;
+      float grainB = filmGrainHash(gl_FragCoord.xy * 1.37 + vec2(framePhase * 271.9, framePhase * 617.1)) - 0.5;
+      vec3 sensorNoise = vec3(grain * 0.92 + grainB * 0.08, grain, grain * 0.88 - grainB * 0.12);
+      outRgb = clamp(outRgb + sensorNoise * (uFilmGrainIntensity * shadowWeight), vec3(0.0), vec3(1.0));
+    }
+
+    // Why luma を alpha チャンネルへパックするか:
+    // FXAA パスでの 5 回分の輝度ドット積（RGB→Luma）を省略し、.a 読み取りのみで高速エッジ検出するため。
+    float outAlpha = uPackLumaInAlpha > 0.5
+      ? dot(outRgb, vec3(0.299, 0.587, 0.114))
+      : clamp(baseSample.a, 0.0, 1.0);
+    gl_FragColor = vec4(outRgb, outAlpha);
   }
 `;
 
@@ -104,22 +222,17 @@ const FXAA_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     vec4 centerSample = texture2D(tInput, vUv);
     if (uFxaaEnabled < 0.5) {
-      gl_FragColor = centerSample;
+      gl_FragColor = vec4(centerSample.rgb, 1.0);
       return;
     }
 
     vec2 px = uInverseResolution;
-    vec3 rgbNW = texture2D(tInput, vUv + vec2(-px.x, -px.y)).rgb;
-    vec3 rgbNE = texture2D(tInput, vUv + vec2(px.x, -px.y)).rgb;
-    vec3 rgbSW = texture2D(tInput, vUv + vec2(-px.x, px.y)).rgb;
-    vec3 rgbSE = texture2D(tInput, vUv + vec2(px.x, px.y)).rgb;
-    vec3 rgbM = centerSample.rgb;
-
-    float lumaNW = sampleLuma(rgbNW);
-    float lumaNE = sampleLuma(rgbNE);
-    float lumaSW = sampleLuma(rgbSW);
-    float lumaSE = sampleLuma(rgbSE);
-    float lumaM = sampleLuma(rgbM);
+    // compositeTarget の .a にはトーンマップ済み輝度が格納済みのため RGB 読み込み＋ドット積を回避する
+    float lumaNW = texture2D(tInput, vUv + vec2(-px.x, -px.y)).a;
+    float lumaNE = texture2D(tInput, vUv + vec2(px.x, -px.y)).a;
+    float lumaSW = texture2D(tInput, vUv + vec2(-px.x, px.y)).a;
+    float lumaSE = texture2D(tInput, vUv + vec2(px.x, px.y)).a;
+    float lumaM = centerSample.a;
 
     float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
     float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
@@ -127,7 +240,7 @@ const FXAA_FRAGMENT_SHADER = /* glsl */ `
 
     // 標識文字や看板の細い高コントラスト線を潰さないよう、閾値と最大スパンを締めてエッジのみ滑らかにする
     if (lumaRange < max(0.0625, lumaMax * 0.125)) {
-      gl_FragColor = centerSample;
+      gl_FragColor = vec4(centerSample.rgb, 1.0);
       return;
     }
 
@@ -150,7 +263,7 @@ const FXAA_FRAGMENT_SHADER = /* glsl */ `
 
     float lumaB = sampleLuma(rgbB);
     vec3 finalRgb = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
-    gl_FragColor = vec4(finalRgb, centerSample.a);
+    gl_FragColor = vec4(finalRgb, 1.0);
   }
 `;
 
@@ -172,16 +285,30 @@ export class BloomFxaaPass {
   private readonly blurTargetA: THREE.WebGLRenderTarget;
   private readonly blurTargetB: THREE.WebGLRenderTarget;
   private readonly compositeTarget: THREE.WebGLRenderTarget;
+  private readonly lumTarget16: THREE.WebGLRenderTarget;
+  private readonly lumTarget4: THREE.WebGLRenderTarget;
+  private readonly lumTarget1: THREE.WebGLRenderTarget;
 
   private readonly brightMaterial: THREE.ShaderMaterial;
   private readonly blurMaterial: THREE.ShaderMaterial;
+  private readonly lumExtractMaterial: THREE.ShaderMaterial;
+  private readonly lumDownsampleMaterial: THREE.ShaderMaterial;
 
   private readonly quadScene: THREE.Scene;
   private readonly quadCamera: THREE.OrthographicCamera;
   private readonly quadMesh: THREE.Mesh;
 
   private bloomEnabled: boolean;
+  private bloomBlurPasses: number;
   private fxaaEnabled: boolean;
+  private autoExposureEnabled: boolean;
+  private autoExposureMin: number;
+  private autoExposureMax: number;
+  private autoExposureKey: number;
+  private currentAdaptedExposure = 0.96;
+  private lastMeasuredLuminance = 0.22;
+  private autoExposureFrameCounter = 0;
+  private readonly lumPixelBuffer = new Uint8Array(4);
 
   constructor(width: number, height: number, options: BloomFxaaOptions = {}) {
     const safeWidth = Math.max(1, Math.floor(width));
@@ -228,8 +355,27 @@ export class BloomFxaaPass {
       type: THREE.UnsignedByteType,
     });
 
+    // Why 輝度ダウンサンプル RT を UnsignedByteType にするか:
+    // 対数輝度 ([-8, +4] EV -> [0, 1]) を 8bit エンコードすることで、
+    // HalfFloat readPixels 非対応ブラウザや WebGL1 でもストール・例外なく 1x1 測光値を読めるため。
+    const lumRtOpts: THREE.RenderTargetOptions = {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: false,
+    };
+    this.lumTarget16 = new THREE.WebGLRenderTarget(16, 16, lumRtOpts);
+    this.lumTarget4 = new THREE.WebGLRenderTarget(4, 4, lumRtOpts);
+    this.lumTarget1 = new THREE.WebGLRenderTarget(1, 1, lumRtOpts);
+
     this.bloomEnabled = options.bloomEnabled ?? true;
+    this.bloomBlurPasses = Math.max(1, Math.min(2, Math.round(options.bloomBlurPasses ?? 2)));
     this.fxaaEnabled = options.fxaaEnabled ?? true;
+    this.autoExposureEnabled = options.autoExposureEnabled ?? false;
+    this.autoExposureMin = options.autoExposureMin ?? 0.55;
+    this.autoExposureMax = options.autoExposureMax ?? 1.32;
+    this.autoExposureKey = options.autoExposureKey ?? 0.21;
 
     this.brightMaterial = new THREE.ShaderMaterial({
       uniforms: {
@@ -255,6 +401,27 @@ export class BloomFxaaPass {
       depthWrite: false,
     });
 
+    this.lumExtractMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        tInput: { value: null as THREE.Texture | null },
+      },
+      vertexShader: FULLSCREEN_VERTEX_SHADER,
+      fragmentShader: LUM_EXTRACT_FRAGMENT_SHADER,
+      depthTest: false,
+      depthWrite: false,
+    });
+
+    this.lumDownsampleMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        tInput: { value: null as THREE.Texture | null },
+        uTexelStep: { value: new THREE.Vector2(1 / 16, 1 / 16) },
+      },
+      vertexShader: FULLSCREEN_VERTEX_SHADER,
+      fragmentShader: LUM_DOWNSAMPLE_FRAGMENT_SHADER,
+      depthTest: false,
+      depthWrite: false,
+    });
+
     this.compositeMaterial = new THREE.ShaderMaterial({
       uniforms: {
         tColor: { value: null as THREE.Texture | null },
@@ -262,6 +429,11 @@ export class BloomFxaaPass {
         uBloomEnabled: { value: this.bloomEnabled ? 1.0 : 0.0 },
         uBloomIntensity: { value: options.bloomIntensity ?? 0.32 },
         uVignetteIntensity: { value: options.vignetteIntensity ?? 0.14 },
+        uPackLumaInAlpha: { value: 0.0 },
+        uBarrelDistortion: { value: options.barrelDistortion ?? 0.0 },
+        uChromaticAberration: { value: options.chromaticAberration ?? 0.0 },
+        uFilmGrainIntensity: { value: options.filmGrainIntensity ?? 0.0 },
+        uTime: { value: 0.0 },
         uOutputToScreen: { value: 1.0 },
         uToneMappingExposure: { value: 1.1 },
       },
@@ -290,33 +462,123 @@ export class BloomFxaaPass {
     this.quadScene.add(this.quadMesh);
   }
 
+  public getPrebuildTargets(): Array<{ name: string; material: THREE.ShaderMaterial }> {
+    return [
+      { name: "BloomBright", material: this.brightMaterial },
+      { name: "BloomBlur", material: this.blurMaterial },
+      { name: "BloomComposite", material: this.compositeMaterial },
+      { name: "Fxaa", material: this.fxaaMaterial },
+    ];
+  }
+
+  public getAutoExposurePrebuildTargets(): Array<{ name: string; material: THREE.ShaderMaterial }> {
+    return [
+      { name: "AutoExposureExtract", material: this.lumExtractMaterial },
+      { name: "AutoExposureDownsample", material: this.lumDownsampleMaterial },
+    ];
+  }
+
+  public setAutoExposureEnabled(
+    enabled: boolean,
+    options?: { minExposure?: number; maxExposure?: number; targetKey?: number },
+  ): void {
+    const isEnabling = !this.autoExposureEnabled && enabled;
+    this.autoExposureEnabled = enabled;
+    if (options?.minExposure !== undefined) {
+      this.autoExposureMin = Math.max(0.2, options.minExposure);
+    }
+    if (options?.maxExposure !== undefined) {
+      this.autoExposureMax = Math.max(this.autoExposureMin, options.maxExposure);
+    }
+    if (options?.targetKey !== undefined) {
+      this.autoExposureKey = Math.max(0.05, options.targetKey);
+    }
+    if (isEnabling) {
+      this.autoExposureFrameCounter = 0;
+    }
+  }
+
+  public isAutoExposureEnabled(): boolean {
+    return this.autoExposureEnabled;
+  }
+
+  public getCurrentExposure(): number {
+    return this.compositeMaterial.uniforms.uToneMappingExposure.value as number;
+  }
+
+  public getMeasuredLuminance(): number {
+    return this.lastMeasuredLuminance;
+  }
+
+  public setBodycamParams(params: BodycamOpticalParams): void {
+    const hasBarrel = params.barrelDistortion !== undefined;
+    if (hasBarrel) {
+      this.compositeMaterial.uniforms.uBarrelDistortion.value = THREE.MathUtils.clamp(
+        params.barrelDistortion!,
+        0.0,
+        0.12,
+      );
+    }
+    const hasChromatic = params.chromaticAberration !== undefined;
+    if (hasChromatic) {
+      this.compositeMaterial.uniforms.uChromaticAberration.value = THREE.MathUtils.clamp(
+        params.chromaticAberration!,
+        0.0,
+        0.008,
+      );
+    }
+    const hasGrain = params.filmGrainIntensity !== undefined;
+    if (hasGrain) {
+      this.compositeMaterial.uniforms.uFilmGrainIntensity.value = THREE.MathUtils.clamp(
+        params.filmGrainIntensity!,
+        0.0,
+        0.12,
+      );
+    }
+    const hasTime = params.time !== undefined && Number.isFinite(params.time);
+    if (hasTime) {
+      this.compositeMaterial.uniforms.uTime.value = params.time!;
+    }
+  }
+
   public setParams(params: {
     bloomEnabled?: boolean;
     bloomThreshold?: number;
     bloomKnee?: number;
     bloomIntensity?: number;
+    bloomBlurPasses?: number;
     fxaaEnabled?: boolean;
     vignetteIntensity?: number;
   }): void {
-    if (params.bloomEnabled !== undefined) {
-      this.bloomEnabled = params.bloomEnabled;
+    const hasBloomEnabled = params.bloomEnabled !== undefined;
+    if (hasBloomEnabled) {
+      this.bloomEnabled = params.bloomEnabled!;
       this.compositeMaterial.uniforms.uBloomEnabled.value = params.bloomEnabled ? 1.0 : 0.0;
     }
-    if (params.bloomThreshold !== undefined) {
-      this.brightMaterial.uniforms.uThreshold.value = params.bloomThreshold;
+    const hasThreshold = params.bloomThreshold !== undefined;
+    if (hasThreshold) {
+      this.brightMaterial.uniforms.uThreshold.value = params.bloomThreshold!;
     }
-    if (params.bloomKnee !== undefined) {
-      this.brightMaterial.uniforms.uKnee.value = params.bloomKnee;
+    const hasKnee = params.bloomKnee !== undefined;
+    if (hasKnee) {
+      this.brightMaterial.uniforms.uKnee.value = params.bloomKnee!;
     }
-    if (params.bloomIntensity !== undefined) {
-      this.compositeMaterial.uniforms.uBloomIntensity.value = params.bloomIntensity;
+    const hasIntensity = params.bloomIntensity !== undefined;
+    if (hasIntensity) {
+      this.compositeMaterial.uniforms.uBloomIntensity.value = params.bloomIntensity!;
     }
-    if (params.fxaaEnabled !== undefined) {
-      this.fxaaEnabled = params.fxaaEnabled;
+    const hasBlurPasses = params.bloomBlurPasses !== undefined;
+    if (hasBlurPasses) {
+      this.bloomBlurPasses = Math.max(1, Math.min(2, Math.round(params.bloomBlurPasses!)));
+    }
+    const hasFxaaEnabled = params.fxaaEnabled !== undefined;
+    if (hasFxaaEnabled) {
+      this.fxaaEnabled = params.fxaaEnabled!;
       this.fxaaMaterial.uniforms.uFxaaEnabled.value = params.fxaaEnabled ? 1.0 : 0.0;
     }
-    if (params.vignetteIntensity !== undefined) {
-      this.compositeMaterial.uniforms.uVignetteIntensity.value = params.vignetteIntensity;
+    const hasVignette = params.vignetteIntensity !== undefined;
+    if (hasVignette) {
+      this.compositeMaterial.uniforms.uVignetteIntensity.value = params.vignetteIntensity!;
     }
   }
 
@@ -324,8 +586,88 @@ export class BloomFxaaPass {
     this.compositeMaterial.uniforms.uOutputToScreen.value = enabled ? 1.0 : 0.0;
     const hasExposure = exposure !== undefined && Number.isFinite(exposure);
     if (hasExposure) {
-      this.compositeMaterial.uniforms.uToneMappingExposure.value = exposure!;
+      const nextExposure = this.autoExposureEnabled ? this.currentAdaptedExposure : exposure!;
+      this.compositeMaterial.uniforms.uToneMappingExposure.value = nextExposure;
+      if (!this.autoExposureEnabled) {
+        this.currentAdaptedExposure = exposure!;
+      }
     }
+  }
+
+  /**
+   * 16x16 -> 4x4 -> 1x1 の対数平均輝度ダウンサンプルを実行し、
+   * 6 フレームおきに 1x1 UnsignedByte 測光値を読んで露出を滑らかに追従させる。
+   */
+  public updateAutoExposure(
+    renderer: THREE.WebGLRenderer,
+    inputTexture: THREE.Texture,
+    dt = 1 / 60,
+  ): void {
+    if (!this.autoExposureEnabled) {
+      return;
+    }
+
+    const canReadPixels = typeof renderer.readRenderTargetPixels === "function";
+    if (!canReadPixels) {
+      return;
+    }
+
+    const shouldMeasureNow = this.autoExposureFrameCounter % 6 === 0;
+    this.autoExposureFrameCounter += 1;
+
+    if (shouldMeasureNow) {
+      this.lumExtractMaterial.uniforms.tInput.value = inputTexture;
+      this.quadMesh.material = this.lumExtractMaterial;
+      renderer.setRenderTarget(this.lumTarget16);
+      renderer.render(this.quadScene, this.quadCamera);
+
+      this.lumDownsampleMaterial.uniforms.tInput.value = this.lumTarget16.texture;
+      this.lumDownsampleMaterial.uniforms.uTexelStep.value.set(1 / 16, 1 / 16);
+      this.quadMesh.material = this.lumDownsampleMaterial;
+      renderer.setRenderTarget(this.lumTarget4);
+      renderer.render(this.quadScene, this.quadCamera);
+
+      this.lumDownsampleMaterial.uniforms.tInput.value = this.lumTarget4.texture;
+      this.lumDownsampleMaterial.uniforms.uTexelStep.value.set(1 / 4, 1 / 4);
+      renderer.setRenderTarget(this.lumTarget1);
+      renderer.render(this.quadScene, this.quadCamera);
+
+      try {
+        renderer.readRenderTargetPixels(this.lumTarget1, 0, 0, 1, 1, this.lumPixelBuffer);
+        const wNorm = this.lumPixelBuffer[2] / 255;
+        const rNorm = this.lumPixelBuffer[0] / 255;
+        const gNorm = this.lumPixelBuffer[1] / 255;
+        const hasValidWeight = wNorm > 0.01;
+        if (hasValidWeight) {
+          const avgLogNorm = THREE.MathUtils.clamp(rNorm / wNorm, 0.0, 1.0);
+          const avgLinNorm = THREE.MathUtils.clamp(gNorm / wNorm, 0.0, 1.0);
+          const logLuma = Math.pow(2.0, avgLogNorm * 12.0 - 8.0);
+          const linLuma = avgLinNorm * 2.5;
+          // 対数平均とハイライト制限付き線形平均を組み合わせ、夕陽の白飛びと暗部の持ち上げを両立する
+          const blendedLuma = logLuma * 0.55 + linLuma * 0.45;
+          if (Number.isFinite(blendedLuma) && blendedLuma > 0.001) {
+            this.lastMeasuredLuminance = blendedLuma;
+          }
+        }
+      } catch {
+        // ヘッドレス環境等で readRenderTargetPixels が非対応の場合は直前の露出を保持して継続
+      }
+    }
+
+    const safeDt = THREE.MathUtils.clamp(Number.isFinite(dt) ? dt : 1 / 60, 0.0, 0.25);
+    const targetExposure = THREE.MathUtils.clamp(
+      this.autoExposureKey / Math.max(this.lastMeasuredLuminance, 0.035),
+      this.autoExposureMin,
+      this.autoExposureMax,
+    );
+    const adaptSpeed = targetExposure < this.currentAdaptedExposure ? 3.2 : 1.5;
+    const adaptAlpha = 1.0 - Math.exp(-safeDt * adaptSpeed);
+    this.currentAdaptedExposure = THREE.MathUtils.lerp(
+      this.currentAdaptedExposure,
+      targetExposure,
+      adaptAlpha,
+    );
+    this.compositeMaterial.uniforms.uToneMappingExposure.value = this.currentAdaptedExposure;
   }
 
   public setSize(width: number, height: number): void {
@@ -350,7 +692,13 @@ export class BloomFxaaPass {
     renderer: THREE.WebGLRenderer,
     inputTexture: THREE.Texture,
     outputTarget: THREE.WebGLRenderTarget | null,
+    dt = 1 / 60,
   ): void {
+    const shouldRunAutoExposure = this.autoExposureEnabled;
+    if (shouldRunAutoExposure) {
+      this.updateAutoExposure(renderer, inputTexture, dt);
+    }
+
     const shouldRunBloom =
       this.bloomEnabled &&
       (this.compositeMaterial.uniforms.uBloomIntensity.value as number) > 0.001;
@@ -374,21 +722,25 @@ export class BloomFxaaPass {
       renderer.setRenderTarget(this.blurTargetB);
       renderer.render(this.quadScene, this.quadCamera);
 
-      // 2回目の広域ブラーで柔らかい光学グレアを作る
-      this.blurMaterial.uniforms.tInput.value = this.blurTargetB.texture;
-      this.blurMaterial.uniforms.uDirection.value.set(1.8, 0.0);
-      renderer.setRenderTarget(this.blurTargetA);
-      renderer.render(this.quadScene, this.quadCamera);
+      // 2回目の広域ブラーで柔らかい光学グレアを作る（medium 等は 1 反復で帯域削減）
+      const shouldRunSecondBlur = this.bloomBlurPasses >= 2;
+      if (shouldRunSecondBlur) {
+        this.blurMaterial.uniforms.tInput.value = this.blurTargetB.texture;
+        this.blurMaterial.uniforms.uDirection.value.set(1.8, 0.0);
+        renderer.setRenderTarget(this.blurTargetA);
+        renderer.render(this.quadScene, this.quadCamera);
 
-      this.blurMaterial.uniforms.tInput.value = this.blurTargetA.texture;
-      this.blurMaterial.uniforms.uDirection.value.set(0.0, 1.8);
-      renderer.setRenderTarget(this.blurTargetB);
-      renderer.render(this.quadScene, this.quadCamera);
+        this.blurMaterial.uniforms.tInput.value = this.blurTargetA.texture;
+        this.blurMaterial.uniforms.uDirection.value.set(0.0, 1.8);
+        renderer.setRenderTarget(this.blurTargetB);
+        renderer.render(this.quadScene, this.quadCamera);
+      }
     }
 
     // 3. HDR ブルーム加算 + ACESFilmic + Linear→sRGB 変換
     this.compositeMaterial.uniforms.tColor.value = inputTexture;
     this.compositeMaterial.uniforms.tBloom.value = this.blurTargetB.texture;
+    this.compositeMaterial.uniforms.uPackLumaInAlpha.value = this.fxaaEnabled ? 1.0 : 0.0;
     this.quadMesh.material = this.compositeMaterial;
 
     if (!this.fxaaEnabled) {
@@ -413,8 +765,13 @@ export class BloomFxaaPass {
     this.blurTargetA.dispose();
     this.blurTargetB.dispose();
     this.compositeTarget.dispose();
+    this.lumTarget16.dispose();
+    this.lumTarget4.dispose();
+    this.lumTarget1.dispose();
     this.brightMaterial.dispose();
     this.blurMaterial.dispose();
+    this.lumExtractMaterial.dispose();
+    this.lumDownsampleMaterial.dispose();
     this.compositeMaterial.dispose();
     this.fxaaMaterial.dispose();
     this.quadMesh.geometry.dispose();

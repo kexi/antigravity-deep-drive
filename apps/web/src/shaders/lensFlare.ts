@@ -213,9 +213,10 @@ export class LensFlarePass {
         float dist = length(delta);
 
         if (isRing > 0.5) {
-          // リング形状ゴースト
+          // リング形状ゴースト（pow(negative, 2.0) の未定義動作回避と高速化）
           float ringThickness = 0.015;
-          float ring = exp(-pow((dist - radius) / ringThickness, 2.0));
+          float ringDelta = (dist - radius) / ringThickness;
+          float ring = exp(-(ringDelta * ringDelta));
           return color * ring;
         } else {
           // ソフト円形ゴースト
@@ -249,44 +250,54 @@ export class LensFlarePass {
         // 1. 太陽コア & 放射スターバースト (Diffraction Spikes)
         float core = 0.02 / (distToSun + 0.015);
         float angle = atan(toSun.y, toSun.x);
-        float spikes = sin(angle * 6.0) * sin(angle * 12.0) * 0.5 + 0.5;
-        spikes = pow(spikes, 8.0) * (0.02 / (distToSun + 0.02));
+        float spikesBase = sin(angle * 6.0) * sin(angle * 12.0) * 0.5 + 0.5;
+        float spikes2 = spikesBase * spikesBase;
+        float spikes4 = spikes2 * spikes2;
+        float spikes = (spikes4 * spikes4) * (0.02 / (distToSun + 0.02));
         vec3 sunBurst = (uSunColor * core + uFlareColor * spikes * 1.5);
 
         // 2. アナモルフィック・シネマティックストリーク (Anamorphic Streak)
-        float dy = abs(vUv.y - sunUv.y);
-        float dx = abs(vUv.x - sunUv.x) * 0.25;
-        float streakBase = exp(-dy * 160.0) * exp(-dx * 2.5);
-        // 色収差（青〜シアンの外側へのシフト）
-        vec3 streakColor = vec3(
-          streakBase * 0.7,
-          streakBase * 0.9,
-          exp(-dy * 130.0) * exp(-dx * 2.2) * 1.2
-        ) * uStreakIntensity;
+        vec3 streakColor = vec3(0.0);
+        if (uStreakIntensity > 0.001) {
+          float dy = abs(vUv.y - sunUv.y);
+          float dx = abs(vUv.x - sunUv.x) * 0.25;
+          float streakBase = exp(-dy * 160.0) * exp(-dx * 2.5);
+          // 色収差（青〜シアンの外側へのシフト）
+          streakColor = vec3(
+            streakBase * 0.7,
+            streakBase * 0.9,
+            exp(-dy * 130.0) * exp(-dx * 2.2) * 1.2
+          ) * uStreakIntensity;
+        }
 
         // 3. 光学軸マルチエレメント・ゴースト (Lens Ghosts)
-        vec2 opticalAxis = vec2(0.5) - sunUv;
         vec3 ghosts = vec3(0.0);
+        if (uGhostIntensity > 0.001) {
+          vec2 opticalAxis = vec2(0.5) - sunUv;
 
-        // ゴースト1: 中型グリーンサークル
-        ghosts += renderGhost(vUv, sunUv + opticalAxis * 0.4, 0.09, vec3(0.2, 0.8, 0.4), 0.0) * 0.6;
-        // ゴースト2: シャープなバイオレットリング
-        ghosts += renderGhost(vUv, sunUv + opticalAxis * 0.7, 0.05, vec3(0.8, 0.3, 0.9), 1.0) * 0.8;
-        // ゴースト3: 大型薄型アンバーサークル
-        ghosts += renderGhost(vUv, sunUv + opticalAxis * 1.2, 0.16, vec3(0.9, 0.6, 0.2), 0.0) * 0.35;
-        // ゴースト4: 小型シアンリング
-        ghosts += renderGhost(vUv, sunUv + opticalAxis * 1.5, 0.03, vec3(0.2, 0.9, 0.9), 1.0) * 0.9;
-        // ゴースト5: 画面中心付近の微小スター
-        ghosts += renderGhost(vUv, sunUv + opticalAxis * 0.9, 0.02, vec3(1.0, 0.9, 0.6), 0.0) * 1.1;
+          // ゴースト1: 中型グリーンサークル
+          ghosts += renderGhost(vUv, sunUv + opticalAxis * 0.4, 0.09, vec3(0.2, 0.8, 0.4), 0.0) * 0.6;
+          // ゴースト2: シャープなバイオレットリング
+          ghosts += renderGhost(vUv, sunUv + opticalAxis * 0.7, 0.05, vec3(0.8, 0.3, 0.9), 1.0) * 0.8;
+          // ゴースト3: 大型薄型アンバーサークル
+          ghosts += renderGhost(vUv, sunUv + opticalAxis * 1.2, 0.16, vec3(0.9, 0.6, 0.2), 0.0) * 0.35;
+          // ゴースト4: 小型シアンリング
+          ghosts += renderGhost(vUv, sunUv + opticalAxis * 1.5, 0.03, vec3(0.2, 0.9, 0.9), 1.0) * 0.9;
+          // ゴースト5: 画面中心付近の微小スター
+          ghosts += renderGhost(vUv, sunUv + opticalAxis * 0.9, 0.02, vec3(1.0, 0.9, 0.6), 0.0) * 1.1;
 
-        ghosts *= uGhostIntensity;
+          ghosts *= uGhostIntensity;
+        }
 
         // 4. レンズハローリング (Halo Ring)
-        float haloRadius = 0.42;
-        float haloThickness = 0.03;
-        float haloDist = abs(distToSun - haloRadius);
-        float halo = exp(-pow(haloDist / haloThickness, 2.0)) * uHaloIntensity;
-        vec3 haloColor = vec3(halo * 0.8, halo * 0.6, halo * 1.0) * uFlareColor;
+        vec3 haloColor = vec3(0.0);
+        if (uHaloIntensity > 0.001) {
+          float haloRadius = 0.42;
+          float haloThickness = 0.03;
+          float haloNorm = abs(distToSun - haloRadius) / haloThickness;
+          float halo = exp(-(haloNorm * haloNorm)) * uHaloIntensity;
+          haloColor = vec3(halo * 0.8, halo * 0.6, halo * 1.0) * uFlareColor;
+        }
 
         // 全フレアエレメントの合成（過度な白飛びを防ぐため上限クランプ）
         vec3 totalFlare = clamp((sunBurst + streakColor + ghosts + haloColor) * occlusion * uIntensity, vec3(0.0), vec3(1.5));
@@ -328,6 +339,27 @@ export class LensFlarePass {
     this.renderTarget.dispose();
     this.material.dispose();
     this.quadMesh.geometry.dispose();
+  }
+
+  /**
+   * 現在のフレームでレンズフレアが実際に可視寄与を持つかどうかを返す。
+   * Why: 頂点シェーダーの calculateVertexOcclusion は無効・強度ゼロ・太陽が画面外/背後のとき常に 0.0 を返し、
+   * フラグメントシェーダーも入力テクスチャのコピーにしかならないため、CPU 側でパス自体をスキップして帯域を削減する。
+   */
+  public isEffectivelyActive(): boolean {
+    const isEnabled = (this.material.uniforms.uEnabled.value as number) >= 0.5;
+    const hasIntensity = (this.material.uniforms.uIntensity.value as number) > 0.001;
+    if (!isEnabled || !hasIntensity) {
+      return false;
+    }
+
+    const isInFront = this.sunScreenPos.z > 0.0;
+    const isInsideViewport =
+      this.sunScreenPos.x > 0.0 &&
+      this.sunScreenPos.x < 1.0 &&
+      this.sunScreenPos.y > 0.0 &&
+      this.sunScreenPos.y < 1.0;
+    return isInFront && isInsideViewport;
   }
 
   public setSunWorldPosition(pos: THREE.Vector3): void {

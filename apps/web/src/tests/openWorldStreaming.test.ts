@@ -12,7 +12,13 @@ import {
   WORLD_CHUNK_DEFINITIONS,
   type WorldChunkId,
 } from "../city/openWorldStreaming";
-import { PLATEAU_DISTRICT_SPECS, TokyoStationMap, type DriveAreaId } from "../city/tokyoStationMap";
+import {
+  PLATEAU_DISTRICT_SPECS,
+  TOKYO_STATION_MAP_BUILD_STAGES,
+  TokyoStationMap,
+  type DriveAreaId,
+  type TokyoStationMapBuildStageId,
+} from "../city/tokyoStationMap";
 import {
   buildGreaterTokyoExpansion,
   GREATER_TOKYO_ARTERIAL_ROADS,
@@ -29,10 +35,12 @@ import { RoadProps } from "../roads/roadProps";
 
 describe("OpenWorldStreamingSystem & Spatial Chunk Management", () => {
   useSilentTestLogger();
-  it("全48の空間チャンクが10倍大拡張大東京マップ（86.0km²: 西新宿・三軒茶屋・駒沢・下北沢・渋谷・東京駅・お台場・豊洲・上野・浅草・東京スカイツリー）を隙間なく網羅し、現在座標から適切なチャンクIDを解決できることを保証する", () => {
-    expect(WORLD_CHUNK_DEFINITIONS.length).toBe(48);
+  it("全50の空間チャンク（大東京48 + 江ノ島・鎌倉2）を網羅し、現在座標から適切なチャンクIDを解決できることを保証する", () => {
+    expect(WORLD_CHUNK_DEFINITIONS.length).toBe(50);
     expect(OUTER_GREATER_TOKYO_CHUNK_IDS.size).toBe(28);
     expect(GREATER_TOKYO_WORLD_BOUNDS.areaSqKm).toBeGreaterThanOrEqual(80);
+    expect(resolveChunkIdAtPosition(-19088.55, 39426.27)).toBe("enoshima-kamakura-core");
+    expect(resolveChunkIdAtPosition(-21234.47, 40179.7)).toBe("enoshima-island-west");
 
     // 渋谷ストリーム周辺
     expect(resolveChunkIdAtPosition(-750, 480)).toBe("shibuya-core");
@@ -433,6 +441,123 @@ describe("OpenWorldStreamingSystem & Spatial Chunk Management", () => {
     // 30フレームの間で同じチャンクが何度もロード・アンロードを繰り返していないこと（最大でも2チャンク以下）
     expect(deltaActivations).toBeLessThanOrEqual(2);
     expect(deltaEvictions).toBeLessThanOrEqual(2);
+  });
+
+  it("loadPriorityAreaAround が優先チャンクを並列実行し、並行 activateChunkWithRetry の重複ロードと Evict 後のゴースト完了を防止することを保証する", async () => {
+    let activeNow = 0;
+    let maxConcurrent = 0;
+    const callCounts = new Map<WorldChunkId, number>();
+    const evictedIds: WorldChunkId[] = [];
+    const deferredResolvers = new Map<WorldChunkId, () => void>();
+
+    const system = new OpenWorldStreamingSystem({
+      quality: "high",
+      isMobileChrome: false,
+      callbacks: {
+        onActivateChunk: async (chunkId) => {
+          callCounts.set(chunkId, (callCounts.get(chunkId) ?? 0) + 1);
+          activeNow += 1;
+          maxConcurrent = Math.max(maxConcurrent, activeNow);
+          await new Promise<void>((resolve) => {
+            if (chunkId === "ebisu-daikanyama") {
+              deferredResolvers.set(chunkId, resolve);
+              return;
+            }
+            setTimeout(resolve, 15);
+          });
+          activeNow -= 1;
+        },
+        onEvictChunk: (chunkId) => {
+          evictedIds.push(chunkId);
+        },
+      },
+    });
+
+    await system.loadPriorityAreaAround(-750, 480, {
+      isWarp: false,
+      forwardX: 0,
+      forwardZ: -1,
+    });
+    expect(maxConcurrent).toBeGreaterThanOrEqual(2);
+
+    // 同一チャンクへの並行呼び出しが重複実行されないこと
+    const countBefore = callCounts.get("ebisu-daikanyama") ?? 0;
+    const p1 = system.activateChunkWithRetry("ebisu-daikanyama");
+    const p2 = system.activateChunkWithRetry("ebisu-daikanyama");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(callCounts.get("ebisu-daikanyama")).toBe(countBefore + 1);
+
+    // ロード中に Evict された場合、遅延完了後に active へ復帰しないこと（epoch guard）
+    expect(system.forceEvictChunk("ebisu-daikanyama")).toBe(true);
+    deferredResolvers.get("ebisu-daikanyama")?.();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toBe(false);
+    expect(r2).toBe(false);
+    expect(system.getChunkState("ebisu-daikanyama")?.state).toBe("unloaded");
+    expect(evictedIds.filter((id) => id === "ebisu-daikanyama").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("forwardX/forwardZ 明示指定時は停止中でも正しい進行方向(+sin,+cos)を優先し、高速走行時は先読み範囲を拡大しつつ unloadRadiusM 未満に収めることを保証する", () => {
+    const budget = resolveStreamingBudgetProfile("high", false);
+    expect(budget.unloadRadiusM).toBeGreaterThan(budget.prefetchRadiusM);
+
+    const aoyamaWest = WORLD_CHUNK_DEFINITIONS.find((c) => c.id === "aoyama-west")!;
+    const shibuyaWest = WORLD_CHUNK_DEFINITIONS.find((c) => c.id === "shibuya-west")!;
+    const eastYaw = Math.PI / 2; // Three.js (+sin, +cos) = (+1, 0) 東向き
+
+    const stationaryEastScore = computeChunkPriorityScore({
+      chunk: aoyamaWest,
+      vehicleX: -720,
+      vehicleZ: 100,
+      velocityX: 0,
+      velocityZ: 0,
+      headingAngleRad: eastYaw,
+      forwardX: Math.sin(eastYaw),
+      forwardZ: Math.cos(eastYaw),
+      speedKmh: 0,
+      budget,
+    });
+    const stationaryWestScore = computeChunkPriorityScore({
+      chunk: shibuyaWest,
+      vehicleX: -720,
+      vehicleZ: 100,
+      velocityX: 0,
+      velocityZ: 0,
+      headingAngleRad: eastYaw,
+      forwardX: Math.sin(eastYaw),
+      forwardZ: Math.cos(eastYaw),
+      speedKmh: 0,
+      budget,
+    });
+    expect(stationaryEastScore.priorityScore).toBeGreaterThan(stationaryWestScore.priorityScore);
+
+    // 140 km/h 走行時の前方先読み距離拡大を検証
+    const slowLead = computeChunkPriorityScore({
+      chunk: WORLD_CHUNK_DEFINITIONS.find((c) => c.id === "otemachi-west")!,
+      vehicleX: -620,
+      vehicleZ: 0,
+      velocityX: 5,
+      velocityZ: 0,
+      headingAngleRad: eastYaw,
+      forwardX: 1,
+      forwardZ: 0,
+      speedKmh: 18,
+      budget,
+    });
+    const fastLead = computeChunkPriorityScore({
+      chunk: WORLD_CHUNK_DEFINITIONS.find((c) => c.id === "otemachi-west")!,
+      vehicleX: -620,
+      vehicleZ: 0,
+      velocityX: 39,
+      velocityZ: 0,
+      headingAngleRad: eastYaw,
+      forwardX: 1,
+      forwardZ: 0,
+      speedKmh: 140,
+      budget,
+    });
+    expect(fastLead.distanceFromPredictedM).toBeLessThan(slowLead.distanceFromPredictedM);
+    expect(fastLead.priorityScore).toBeGreaterThan(slowLead.priorityScore);
   });
 });
 
@@ -1421,4 +1546,50 @@ describe("遠方3Dモデルの距離ベース多段階LOD（Level of Detail）�
     expansion.setPlateauCoverageSuppression("shinjuku", null);
     expect(activatedColliders.every((col) => col.isEnabled())).toBe(true);
   });
+
+  it("TokyoStationMap.createProgressive が全10ステージを単調増加進捗で非ブロッキング構築し、同期コンストラクタと同等のチャンク・車線グラフを生成することを保証する", async () => {
+    const syncCtx = createMockPhysicsContext();
+    const syncScene = new THREE.Scene();
+    const syncMap = new TokyoStationMap(syncScene, syncCtx.mockWorld, syncCtx.mockRapier, {
+      deferGlbLoads: true,
+    });
+
+    const progCtx = createMockPhysicsContext();
+    const progScene = new THREE.Scene();
+    const reportedStages: TokyoStationMapBuildStageId[] = [];
+    const reportedProgress: number[] = [];
+    const progMap = await TokyoStationMap.createProgressive(
+      progScene,
+      progCtx.mockWorld,
+      progCtx.mockRapier,
+      {
+        deferGlbLoads: true,
+        onBuildProgress: (progress01, stageId) => {
+          reportedProgress.push(progress01);
+          reportedStages.push(stageId);
+        },
+      },
+    );
+
+    expect(reportedStages).toEqual([...TOKYO_STATION_MAP_BUILD_STAGES]);
+    expect(reportedProgress.length).toBe(TOKYO_STATION_MAP_BUILD_STAGES.length);
+    for (let i = 1; i < reportedProgress.length; i += 1) {
+      expect(reportedProgress[i]).toBeGreaterThan(reportedProgress[i - 1]);
+    }
+    expect(reportedProgress[reportedProgress.length - 1]).toBe(1);
+
+    const syncTotalObjects = Object.values(syncMap.getChunkObjectCounts()).reduce(
+      (sum, count) => sum + count,
+      0,
+    );
+    const progTotalObjects = Object.values(progMap.getChunkObjectCounts()).reduce(
+      (sum, count) => sum + count,
+      0,
+    );
+    expect(progTotalObjects).toBe(syncTotalObjects);
+    expect(progMap.getLaneGraph().edges.length).toBe(syncMap.getLaneGraph().edges.length);
+
+    syncMap.dispose();
+    progMap.dispose();
+  }, 60_000);
 });

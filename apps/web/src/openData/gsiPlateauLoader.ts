@@ -13,6 +13,7 @@ import {
   type Wgs84Coordinate,
 } from "./geoCoords";
 import { GREATER_TOKYO_PLATEAU_BUILDINGS } from "./greaterTokyoPlateauCatalog";
+import { isInsideEnoshimaRegion, sampleEnoshimaTerrainY } from "./enoshimaTerrain";
 
 export type { LocalCoordinate, Wgs84Coordinate };
 
@@ -305,12 +306,42 @@ export function sampleShibuyaTerrainY(x: number, z: number): number {
 }
 
 /**
+ * ワールド任意の (x, z) 座標における物理・描画共通の基準地表標高 Y (m) を返す（SSOT）。
+ * How: 渋谷盆地外 (`x ∉ (-1920, -395)` または `z ∉ (-660, 1340)`) では `sampleShibuyaTerrainY` が `0` を返すため、
+ * 呼び出し側で個別に範囲判定を重複させない。
+ * Why not `shibuyaDem5a` 原グリッド境界 (`[-1680, -380] × [-240, 920]`) で分岐しないか:
+ * 北側（`z ∈ [-660, -240)`）・南側・西側のコサインテーパー帯では実地形と Trimesh コライダーが `y > 0` に
+ * 存在するため、原グリッド境界で `0` を返すと車両や街並みアセットが地面の下へ埋没・奈落落下する。
+ */
+export function sampleWorldGroundY(x: number, z: number): number {
+  const isEnoshima = isInsideEnoshimaRegion(x, z);
+  if (isEnoshima) {
+    return sampleEnoshimaTerrainY(x, z);
+  }
+  return sampleShibuyaTerrainY(x, z);
+}
+
+/**
+ * 車両スポーン／テレポート時の安全シャシー中心高さ Y (m) を返す。
+ * 静的平衡時の `0.622m` に対して `+0.10m` の余裕 (`0.72m`) を持たせ、急勾配の 8m 凹状 Trimesh
+ * 弦上でもタイヤ・シャシーが路面裏へ食い込んで落下するのを防止する。
+ */
+export function resolveVehicleSpawnY(x: number, z: number, suspensionClearanceM = 0.72): number {
+  return sampleWorldGroundY(x, z) + suspensionClearanceM;
+}
+
+/**
  * 国土地理院 地理院タイル DEM5A (5mメッシュ航空レーザ測量標高) から指定ローカル座標の標高 (TP +m) をバイリニア補間する。
  * How:
  * - 渋谷ゾーン (`x < -345`) では `activeOpenData.shibuyaDem5a` (渋谷全域タイル群 `15/29099..29100/12905..12906`) をバイリニア補間する。
  * - 丸の内・皇居ゾーン (`x >= -345`) では `activeOpenData.dem5a` (タイル `15/29105/12903`) をバイリニア補間する。
  */
 export function sampleGsiDemElevation(x: number, z: number): number {
+  const isEnoshimaZone = isInsideEnoshimaRegion(x, z);
+  if (isEnoshimaZone) {
+    return Number(sampleEnoshimaTerrainY(x, z).toFixed(2));
+  }
+
   const isShibuyaZone = x < -345;
   if (isShibuyaZone) {
     const shibuyaDem = (

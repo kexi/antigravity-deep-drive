@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { computeScaledRenderDimensions, getGraphicsQualityPreset } from "../core/graphicsQuality";
 import type { GraphicsQuality, TimeOfDay, WeatherCondition } from "../types";
 import type { WeatherSystem } from "../weather/weatherSystem";
-import { BloomFxaaPass } from "./bloomFxaaPass";
+import { BloomFxaaPass, type BodycamOpticalParams } from "./bloomFxaaPass";
 import { DepthFogPass } from "./depthFog";
 import { LensFlarePass } from "./lensFlare";
 import { MotionBlurPass, type MotionBlurCameraMode } from "./motionBlur";
@@ -14,8 +14,12 @@ export interface RenderPipelineFrameParams {
   isTitleScreenDismissed: boolean;
   motionBlurEnabled: boolean;
   speedKmh: number;
-  cameraMode: MotionBlurCameraMode;
+  cameraMode: MotionBlurCameraMode | "walk";
   exposure?: number;
+  /** 自動露出適応・フィルムグレイン更新用のフレーム間隔 [s] */
+  dt?: number;
+  /** ボディカム粒子ノイズ等のアニメーション用経過秒 [s] */
+  elapsedSec?: number;
 }
 
 interface IblEnvironmentPalette {
@@ -72,6 +76,17 @@ const IBL_TIME_PALETTES: Record<TimeOfDay, IblEnvironmentPalette> = {
   },
 };
 
+const COASTAL_SUNSET_IBL_PALETTE: IblEnvironmentPalette = {
+  zenith: 0x3b5d8c,
+  horizon: 0xdca072,
+  ground: 0x1c1917,
+  sunColor: 0xffc98b,
+  sunIntensity: 8.8,
+  cityGlowColor: 0xdca072,
+  cityGlowIntensity: 0.14,
+  baseIntensity: 0.84,
+};
+
 const WEATHER_IBL_MULTIPLIER: Record<WeatherCondition, number> = {
   clear: 1.0,
   cloudy: 0.78,
@@ -97,6 +112,7 @@ const PROCEDURAL_IBL_FRAGMENT_SHADER = /* glsl */ `
   uniform float uCityGlowIntensity;
   uniform float uCloudCover;
   uniform float uIsNight;
+  uniform float uCoastalMode;
 
   varying vec3 vWorldDir;
 
@@ -106,17 +122,64 @@ const PROCEDURAL_IBL_FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     vec3 dir = normalize(vWorldDir);
+    vec3 sunDirN = normalize(uSunDir);
     float y = dir.y;
     float azimuth = atan(dir.z, dir.x);
 
     vec3 color;
+    if (uCoastalMode > 0.5) {
+      // 湘南・相模湾 沿岸プロシージャル HDR IBL（WSW 海面バウンス + 北側鎌倉山稜遮蔽 + 黄金ミー散乱）
+      float sunAzCos = max(dot(normalize(vec2(dir.x, dir.z) + vec2(1e-5)), normalize(vec2(sunDirN.x, sunDirN.z) + vec2(1e-5))), 0.0);
+      if (y >= 0.0) {
+        float skyGrad = pow(clamp(y, 0.0, 1.0), 0.5);
+        color = mix(uHorizonColor, uZenithColor, skyGrad);
+
+        // WSW 太陽側の豊かなアンバー・アプリコット Mie 地平線帯
+        float horizonMieBand = exp(-y * 5.8) * pow(sunAzCos, 2.2) * (1.0 - uCloudCover * 0.58) * (1.0 - uIsNight * 0.72);
+        color += uSunColor * horizonMieBand * 0.95;
+
+        // 柔らかい夕暮れ雲バンドのスペキュラ反射
+        float cb = (y - 0.22) / 0.12;
+        float cloudBand = exp(-(cb * cb));
+        float cloudWave = 0.55 + 0.45 * sin(azimuth * 2.5 + 0.6) * cos(azimuth * 4.5 - 0.3);
+        vec3 cloudTint = mix(uHorizonColor * 1.12, uSunColor * 1.0, 0.35);
+        color += cloudTint * cloudBand * cloudWave * (0.22 + uCloudCover * 0.18) * (1.0 - uIsNight * 0.8);
+
+        // 北側（-Z 側）は鎌倉の暗い丘陵シルエットで遮蔽し、南西（+Z, -X）は水平線まで海空を開放する
+        float northMask = smoothstep(0.15, -0.55, dir.z);
+        float hillHeight = (0.065 + 0.055 * (0.5 + 0.5 * sin(azimuth * 3.2 + 1.1))) * northMask;
+        if (y < hillHeight) {
+          vec3 hillColor = mix(vec3(0.025, 0.045, 0.045), uGroundColor * 0.8, 0.45);
+          color = mix(color, hillColor, 0.86);
+        }
+
+        // 高輝度 HDR 太陽ディスク（江ノ電塗装・レール・カーブミラーへの鋭いハイライト反射）
+        float sunCos = max(dot(dir, sunDirN), 0.0);
+        float sunHalo = pow(sunCos, 12.0) * (0.65 * (1.0 - uCloudCover * 0.65));
+        float sunCore = pow(sunCos, 260.0) * uSunIntensity * 1.05 * (1.0 - uCloudCover * 0.78);
+        color += uSunColor * (sunHalo + sunCore);
+      } else {
+        // 下半球: 相模湾の黄金照り返し（太陽方位を強く反射）と深い藍青の海影
+        float seaGrad = pow(clamp(-y, 0.0, 1.0), 0.48);
+        vec3 deepSeaShadow = mix(uGroundColor, vec3(0.02, 0.06, 0.12), 0.65);
+        vec3 seaHorizon = mix(deepSeaShadow, uHorizonColor * 0.56, 0.42);
+        color = mix(seaHorizon, deepSeaShadow * 0.55, seaGrad);
+
+        float oceanGlare = pow(sunAzCos, 4.5) * exp(-abs(y + 0.14) * 4.2) * (1.0 - uCloudCover * 0.6) * (1.0 - uIsNight * 0.75);
+        color += uSunColor * oceanGlare * 1.35;
+      }
+      gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
+      return;
+    }
+
     if (y >= 0.0) {
       // 上半球: 地平線から天頂への物理的グラデーション
       float skyGrad = pow(clamp(y, 0.0, 1.0), 0.55);
       color = mix(uHorizonColor, uZenithColor, skyGrad);
 
       // 柔らかい雲の反射帯（車体側面にスタジオ反射のような美しいハイライトラインを作る）
-      float cloudBand = exp(-pow((y - 0.24) / 0.14, 2.0));
+      float cb = (y - 0.24) / 0.14;
+      float cloudBand = exp(-(cb * cb));
       float cloudWave = 0.55 + 0.45 * sin(azimuth * 3.0 + 0.8) * cos(azimuth * 5.0 - 0.4);
       vec3 cloudTint = mix(vec3(1.0), uHorizonColor * 1.15, 0.35);
       color += cloudTint * cloudBand * cloudWave * (0.28 + uCloudCover * 0.22) * (1.0 - uIsNight * 0.8);
@@ -174,6 +237,7 @@ export class RenderPipeline {
   private pmremGenerator: THREE.PMREMGenerator | null = null;
   private iblCache = new Map<string, THREE.WebGLRenderTarget>();
   private currentIblKey: string | null = null;
+  private coastalIblMode = false;
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -190,6 +254,42 @@ export class RenderPipeline {
     this.lensFlarePass = new LensFlarePass(scaled.width, scaled.height, { renderer });
     this.motionBlurPass = new MotionBlurPass(scaled.width, scaled.height, renderer);
     this.bloomFxaaPass = new BloomFxaaPass(scaled.width, scaled.height, { renderer });
+  }
+
+  public getPostProcessCompileTargets(): Array<{ name: string; material: THREE.ShaderMaterial }> {
+    return [
+      { name: "DepthFog", material: this.depthFogPass.material },
+      { name: "LensFlare", material: this.lensFlarePass.material },
+      { name: "MotionBlur", material: this.motionBlurPass.material },
+      ...this.bloomFxaaPass.getPrebuildTargets(),
+    ];
+  }
+
+  public getAutoExposureCompileTargets(): Array<{ name: string; material: THREE.ShaderMaterial }> {
+    return this.bloomFxaaPass.getAutoExposurePrebuildTargets();
+  }
+
+  public setCoastalIblMode(enabled: boolean): void {
+    const isChanged = this.coastalIblMode !== enabled;
+    this.coastalIblMode = enabled;
+    if (isChanged) {
+      this.currentIblKey = null;
+    }
+  }
+
+  public isCoastalIblMode(): boolean {
+    return this.coastalIblMode;
+  }
+
+  public setAutoExposureEnabled(
+    enabled: boolean,
+    options?: { minExposure?: number; maxExposure?: number; targetKey?: number },
+  ): void {
+    this.bloomFxaaPass.setAutoExposureEnabled(enabled, options);
+  }
+
+  public setBodycamParams(params: BodycamOpticalParams): void {
+    this.bloomFxaaPass.setBodycamParams(params);
   }
 
   public setSize(viewportWidth: number, viewportHeight: number, quality: GraphicsQuality): void {
@@ -216,6 +316,7 @@ export class RenderPipeline {
     const isCloudy = weatherSystem.currentWeatherCondition === "cloudy";
     const isSunset = weatherSystem.currentTimeOfDay === "sunset";
     const isNight = weatherSystem.currentTimeOfDay === "night";
+    const isCoastal = this.coastalIblMode || weatherSystem.isCoastalPresetActive();
     const activePreset = getGraphicsQualityPreset(quality);
 
     this.lensFlarePass.setParams({
@@ -223,44 +324,87 @@ export class RenderPipeline {
       intensity: flareCfg.intensity,
       flareColor: flareCfg.color,
       sunColor: sunHex,
+      // 沿岸では強い横一直線アナモルフィック条や大ゴーストリングが江の島に被るのを抑える
+      streakIntensity: isCoastal ? 0.22 : 1.2,
+      ghostIntensity: isCoastal ? 0.16 : 0.8,
+      haloIntensity: isCoastal ? 0.14 : 0.5,
     });
     this.lensFlarePass.setSunWorldPosition(weatherSystem.getSunWorldPosition());
 
-    const baseInscatter = isNight ? 0.08 : isSunset ? 1.05 : 0.55;
+    const baseInscatter = isNight ? 0.08 : isSunset ? (isCoastal ? 1.15 : 1.05) : 0.55;
     const weatherInscatterMult = isRain ? 0.14 : isCloudy ? 0.35 : 1.0;
     // Why 昼晴天時のフォグ倍率を 0.72 に抑えるか:
     // 従来の 1.5 倍では日中の遠景・丸の内ビル群が白っぽく霞みすぎてコントラストが抜けていたため。
-    const fogDensityScale = isRain
-      ? 1.18
-      : isCloudy
-        ? 0.95
-        : isNight
-          ? 0.85
-          : isSunset
-            ? 0.95
-            : 0.72;
+    const fogDensityScale = isCoastal
+      ? 1.0
+      : isRain
+        ? 1.18
+        : isCloudy
+          ? 0.95
+          : isNight
+            ? 0.85
+            : isSunset
+              ? 0.95
+              : 0.72;
+
+    const coastalMistBoost = isCoastal
+      ? isRain
+        ? 0.82
+        : isCloudy
+          ? 0.65
+          : isNight
+            ? 0.25
+            : isSunset
+              ? 0.55
+              : 0.32
+      : 0.0;
 
     this.depthFogPass.setFogParams({
       fogColor: weatherSystem.fogColorHex,
       sunColor: sunHex,
       sunDirection,
       density: weatherSystem.fogDensity * fogDensityScale,
-      heightFalloff: isRain ? 0.075 : isCloudy ? 0.055 : isSunset ? 0.05 : 0.042,
+      heightFalloff: isCoastal
+        ? isRain
+          ? 0.042
+          : isCloudy
+            ? 0.032
+            : 0.024
+        : isRain
+          ? 0.075
+          : isCloudy
+            ? 0.055
+            : isSunset
+              ? 0.05
+              : 0.042,
       inscatteringIntensity: baseInscatter * weatherInscatterMult,
+      coastalMistBoost,
+      seaLevelY: 0.0,
+      mistHeightFalloff: isSunset ? 0.12 : 0.14,
+      mieG: isCoastal && isSunset && !isRain ? 0.76 : 0.65,
     });
 
     // 時間帯・天候に応じた HDR ブルーム＆ビネット強度
     // Why しきい値を全時間帯 >= 1.05 に保つか:
     // 旧しきい値（夜間 0.68 / 夕暮れ 0.92）では道路標識の白文字・車内メーター・看板まで Bloom 抽出されて
     // 文字輪郭が滲んでいたため、真に高輝度な灯火・HDR 反射のみに Bloom を限定する。
-    const bloomThreshold = isNight ? 1.05 : isSunset ? 1.12 : 1.2;
-    const bloomIntensity = isNight ? 0.42 : isSunset ? 0.22 : isRain ? 0.22 : 0.14;
+    const bloomThreshold = isNight ? 1.05 : isCoastal && isSunset ? 1.25 : isSunset ? 1.12 : 1.2;
+    const bloomIntensity = isNight
+      ? 0.42
+      : isCoastal && isSunset
+        ? 0.18
+        : isSunset
+          ? 0.22
+          : isRain
+            ? 0.22
+            : 0.14;
     const vignetteIntensity = isNight ? 0.2 : isSunset ? 0.14 : 0.08;
     this.bloomFxaaPass.setParams({
       bloomEnabled: quality !== "low",
       bloomThreshold,
       bloomKnee: isNight ? 0.24 : 0.2,
       bloomIntensity,
+      bloomBlurPasses: quality === "high" ? 2 : 1,
       fxaaEnabled: true,
       vignetteIntensity,
     });
@@ -282,10 +426,15 @@ export class RenderPipeline {
     weather: WeatherCondition,
     sunDirection?: THREE.Vector3,
   ): void {
-    const cacheKey = `${timeOfDay}:${weather}`;
-    const palette = IBL_TIME_PALETTES[timeOfDay];
+    const modeTag = this.coastalIblMode ? "coastal" : "urban";
+    const cacheKey = `${timeOfDay}:${weather}:${modeTag}`;
+    const palette =
+      this.coastalIblMode && timeOfDay === "sunset"
+        ? COASTAL_SUNSET_IBL_PALETTE
+        : IBL_TIME_PALETTES[timeOfDay];
     const weatherMult = WEATHER_IBL_MULTIPLIER[weather];
-    const targetIntensity = palette.baseIntensity * weatherMult;
+    const coastalNightBoost = this.coastalIblMode && timeOfDay === "night" ? 1.38 : 1.0;
+    const targetIntensity = palette.baseIntensity * weatherMult * coastalNightBoost;
 
     if (this.currentIblKey === cacheKey && this.iblCache.has(cacheKey)) {
       scene.environmentIntensity = targetIntensity;
@@ -349,6 +498,7 @@ export class RenderPipeline {
         uCityGlowIntensity: { value: palette.cityGlowIntensity },
         uCloudCover: { value: skyBlend },
         uIsNight: { value: timeOfDay === "night" ? 1.0 : 0.0 },
+        uCoastalMode: { value: this.coastalIblMode ? 1.0 : 0.0 },
       },
       vertexShader: PROCEDURAL_IBL_VERTEX_SHADER,
       fragmentShader: PROCEDURAL_IBL_FRAGMENT_SHADER,
@@ -380,10 +530,19 @@ export class RenderPipeline {
       cameraMode,
     } = params;
     const exposure = params.exposure ?? this.renderer.toneMappingExposure ?? 1.1;
+    const dt = params.dt ?? 1 / 60;
+    if (params.elapsedSec !== undefined) {
+      this.bloomFxaaPass.setBodycamParams({ time: params.elapsedSec });
+    }
+
+    // レンズフレア深度復元のためカメラの near/far を毎フレーム同期
+    this.lensFlarePass.material.uniforms.uCameraNear.value = camera.near;
+    this.lensFlarePass.material.uniforms.uCameraFar.value = camera.far;
 
     const activePreset = getGraphicsQualityPreset(quality);
     const shouldRunLensFlarePass = isTitleScreenDismissed && activePreset.postProcessLensFlare;
-    const shouldRunMotionBlurPass = isTitleScreenDismissed && motionBlurEnabled;
+    const isWalkMode = cameraMode === "walk";
+    const shouldRunMotionBlurPass = isTitleScreenDismissed && motionBlurEnabled && !isWalkMode;
     const canRenderDirectlyToScreen = !shouldRunLensFlarePass && !shouldRunMotionBlurPass;
 
     if (canRenderDirectlyToScreen) {
@@ -409,63 +568,51 @@ export class RenderPipeline {
     this.motionBlurPass.setOutputToScreen(false);
     this.bloomFxaaPass.setOutputToScreen(true, exposure);
 
+    // 実際に可視寄与があるパスだけを実行し、不要なフルスクリーン HDR コピーパスを完全にバイパスする
     if (shouldRunLensFlarePass) {
-      this.depthFogPass.render(
-        this.renderer,
-        this.depthFogPass.renderTarget.texture,
-        this.lensFlarePass.renderTarget,
-      );
-
       this.lensFlarePass.updateSunPosition(camera);
-      if (shouldRunMotionBlurPass) {
-        this.lensFlarePass.render(
-          this.renderer,
-          this.lensFlarePass.renderTarget.texture,
-          this.depthFogPass.renderTarget.depthTexture,
-          this.motionBlurPass.renderTarget,
-        );
+    }
+    const isLensFlareActive = shouldRunLensFlarePass && this.lensFlarePass.isEffectivelyActive();
 
-        this.motionBlurPass.update(speedKmh, true, {
-          cameraNear: camera.near,
-          cameraFar: camera.far,
-          cameraMode,
-        });
-        this.motionBlurPass.renderFromTexture(
-          this.renderer,
-          this.motionBlurPass.renderTarget.texture,
-          this.bloomFxaaPass.renderTarget,
-          this.depthFogPass.renderTarget.depthTexture,
-        );
-      } else {
-        this.lensFlarePass.render(
-          this.renderer,
-          this.lensFlarePass.renderTarget.texture,
-          this.depthFogPass.renderTarget.depthTexture,
-          this.bloomFxaaPass.renderTarget,
-        );
-      }
+    if (shouldRunMotionBlurPass && !isWalkMode) {
+      this.motionBlurPass.update(speedKmh, true, {
+        cameraNear: camera.near,
+        cameraFar: camera.far,
+        cameraMode,
+      });
+    }
+    const isMotionBlurActive = shouldRunMotionBlurPass && this.motionBlurPass.isEffectivelyActive();
 
-      this.bloomFxaaPass.render(this.renderer, this.bloomFxaaPass.renderTarget.texture, null);
-      return;
+    const depthFogTarget = isLensFlareActive
+      ? this.lensFlarePass.renderTarget
+      : isMotionBlurActive
+        ? this.motionBlurPass.renderTarget
+        : this.bloomFxaaPass.renderTarget;
+
+    this.depthFogPass.render(this.renderer, this.depthFogPass.renderTarget.texture, depthFogTarget);
+
+    if (isLensFlareActive) {
+      const flareTarget = isMotionBlurActive
+        ? this.motionBlurPass.renderTarget
+        : this.bloomFxaaPass.renderTarget;
+      this.lensFlarePass.render(
+        this.renderer,
+        this.lensFlarePass.renderTarget.texture,
+        this.depthFogPass.renderTarget.depthTexture,
+        flareTarget,
+      );
     }
 
-    this.depthFogPass.render(
-      this.renderer,
-      this.depthFogPass.renderTarget.texture,
-      this.motionBlurPass.renderTarget,
-    );
-    this.motionBlurPass.update(speedKmh, true, {
-      cameraNear: camera.near,
-      cameraFar: camera.far,
-      cameraMode,
-    });
-    this.motionBlurPass.renderFromTexture(
-      this.renderer,
-      this.motionBlurPass.renderTarget.texture,
-      this.bloomFxaaPass.renderTarget,
-      this.depthFogPass.renderTarget.depthTexture,
-    );
-    this.bloomFxaaPass.render(this.renderer, this.bloomFxaaPass.renderTarget.texture, null);
+    if (isMotionBlurActive) {
+      this.motionBlurPass.renderFromTexture(
+        this.renderer,
+        this.motionBlurPass.renderTarget.texture,
+        this.bloomFxaaPass.renderTarget,
+        this.depthFogPass.renderTarget.depthTexture,
+      );
+    }
+
+    this.bloomFxaaPass.render(this.renderer, this.bloomFxaaPass.renderTarget.texture, null, dt);
   }
 
   public dispose(): void {

@@ -1,3 +1,4 @@
+import type { DriveAreaId } from "../openData/geoCoords";
 import type { CameraMode, GazePreset, GraphicsQuality } from "../types";
 import {
   LOCALE_DISPLAY_LABELS,
@@ -31,7 +32,7 @@ export function parseHudVisibilityQuery(search: string): boolean {
 export interface MobileHudQuickBarState {
   cameraMode: CameraMode;
   gazePreset: GazePreset;
-  area: "tokyo" | "shibuya" | "shinjuku" | "odaiba" | "skytree" | "sangenjaya";
+  area: DriveAreaId;
   graphicsQuality?: GraphicsQuality;
   locale?: SupportedLocale;
 }
@@ -567,7 +568,12 @@ export class MobileHudController {
 
     if (this.quickCameraBtn !== null) {
       const isCockpit = state.cameraMode === "cockpit";
-      this.quickCameraBtn.textContent = isCockpit ? dict.quickCameraCockpit : dict.quickCameraChase;
+      const isWalk = state.cameraMode === "walk";
+      this.quickCameraBtn.textContent = isWalk
+        ? dict.quickCameraWalk
+        : isCockpit
+          ? dict.quickCameraCockpit
+          : dict.quickCameraChase;
       this.quickCameraBtn.classList.toggle("active", !isCockpit);
     }
 
@@ -579,6 +585,7 @@ export class MobileHudController {
         odaiba: dict.quickAreaOdaiba,
         skytree: dict.quickAreaSkytree,
         sangenjaya: dict.quickAreaSangenjaya,
+        enoshima: dict.quickAreaEnoshima,
       };
       this.quickAreaBtn.textContent = quickAreaLabelMap[state.area] ?? dict.quickAreaShibuya;
       this.quickAreaBtn.classList.toggle("active", state.area !== "tokyo");

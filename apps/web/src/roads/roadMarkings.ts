@@ -194,7 +194,7 @@ export class RoadMarkings {
 
     material.userData.uRoadPropVolumeTex = volumeTex;
     material.userData.roadMarkingVariant = variant;
-    material.customProgramCacheKey = () => `road-marking-3d-v3-${variant}`;
+    material.customProgramCacheKey = () => "road-marking-3d-unified-v4";
 
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uRoadPropVolumeTex = { value: volumeTex };
@@ -238,8 +238,7 @@ if (markCamDist < 65.0) {
   markVoxMacro = texture(uRoadPropVolumeTex, vMarkingWorldPos * 1.35 + vec3(0.31, 0.17, 0.59));
   glassBeadSignal = mix(markVoxFine.r, markVoxMacro.r, 0.25);
   paintFilmMask = mix(markVoxMacro.g, markVoxFine.g, 0.42);
-  vec3 viewDelta = cameraPosition - vMarkingWorldPos;
-  vec3 viewDirWorld = viewDelta / max(length(viewDelta), 0.001);
+  vec3 viewDirWorld = (cameraPosition - vMarkingWorldPos) / max(markCamDist, 0.001);
   float grazingFactor = pow(clamp(1.0 - abs(viewDirWorld.y), 0.0, 1.0), 1.6);
   beadSparkle = clamp(smoothstep(0.56, 0.94, glassBeadSignal) * (0.45 + 0.65 * grazingFactor), 0.0, 1.0);
 

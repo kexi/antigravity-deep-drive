@@ -640,6 +640,22 @@ button.hud-btn.active {
   user-select: text;
   -webkit-user-select: text;
 }
+.plateau-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.plateau-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.plateau-sub-label {
+  font-size: 0.62rem;
+  color: #94a3b8;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
 
 /* スピードメーター */
 .speedometer-box {
@@ -2232,4 +2248,98 @@ dialog::backdrop {
   letter-spacing: 0.08em;
   border: 1px solid rgba(110, 231, 183, 0.75);
   box-shadow: 0 0 12px rgba(16, 185, 129, 0.45);
+}
+
+/* 江ノ島・鎌倉高校前 視点ショートカットバー & Bodycam 歩行ヒント */
+.enoshima-viewpoint-bar {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  background: rgba(10, 16, 28, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 11px;
+  padding: 5px 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  max-width: min(500px, calc(100dvw - 24px));
+}
+.enoshima-viewpoint-bar.is-hidden,
+body.ui-off-mode #ui-overlay .enoshima-viewpoint-bar {
+  display: none !important;
+}
+.enoshima-viewpoint-buttons {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: center;
+  gap: 4px;
+}
+button.enoshima-vp-btn {
+  background: rgba(30, 41, 59, 0.88);
+  color: #fef3c7;
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.1s ease;
+}
+button.enoshima-vp-btn:hover {
+  background: rgba(217, 119, 6, 0.35);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #ffffff;
+}
+button.enoshima-vp-btn.active {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.92), rgba(234, 88, 12, 0.92));
+  border-color: #fde68a;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.42);
+}
+button.enoshima-vp-btn:active {
+  transform: scale(0.96);
+}
+.enoshima-walk-hint {
+  font-size: 0.61rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+@media (max-width: 1180px) {
+  .enoshima-viewpoint-bar {
+    top: auto;
+    bottom: max(124px, calc(env(safe-area-inset-bottom) + 114px));
+    max-width: calc(100dvw - 24px);
+  }
+  .enoshima-viewpoint-buttons {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 768px) {
+  .enoshima-viewpoint-bar {
+    padding: 5px 8px;
+    bottom: max(194px, calc(env(safe-area-inset-bottom) + 184px));
+  }
+  button.enoshima-vp-btn {
+    padding: 4px 8px;
+    font-size: 0.66rem;
+  }
+  .enoshima-walk-hint {
+    font-size: 0.6rem;
+    white-space: normal;
+    text-align: center;
+  }
 }

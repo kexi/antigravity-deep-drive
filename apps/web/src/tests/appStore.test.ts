@@ -7,7 +7,8 @@ describe("AppStore & parseAppUrlQuery - 型付き状態ストアおよび Zod UR
       "?area=skytree&lat=35.71006&lon=139.8107&heading=90&time=night&weather=rain&surface=puddle&graphics=medium&camera=chase&gaze=left_mirror&yaw=-15&pitch=5&blinker=hazard&lang=en&hud=0&autostart=1&debugLanes=true&boost=on&rules=0&autopilot=1",
     );
 
-    expect(DRIVE_AREA_IDS).toHaveLength(6);
+    expect(DRIVE_AREA_IDS).toHaveLength(7);
+    expect(DRIVE_AREA_IDS).toContain("enoshima");
     expect(parsed.area).toBe("skytree");
     expect(parsed.lat).toBeCloseTo(35.71006, 5);
     expect(parsed.lon).toBeCloseTo(139.8107, 5);
@@ -30,6 +31,14 @@ describe("AppStore & parseAppUrlQuery - 型付き状態ストアおよび Zod UR
     expect(parsed.autopilot).toBe(true);
     expect(parseAppUrlQuery("?drivingRules=on").drivingRules).toBe(true);
     expect(parseAppUrlQuery("?auto=off").autopilot).toBe(false);
+
+    const enoshimaQuery = parseAppUrlQuery(
+      "?area=enoshima&camera=walk&viewpoint=crossing_closeup&time=sunset&weather=clear&autostart=1",
+    );
+    expect(enoshimaQuery.area).toBe("enoshima");
+    expect(enoshimaQuery.camera).toBe("walk");
+    expect(enoshimaQuery.viewpoint).toBe("crossing_closeup");
+    expect(parseAppUrlQuery("?viewpoint=invalid_vp").viewpoint).toBeUndefined();
   });
 
   it("parseAppUrlQuery が不正な列挙値・範囲外緯度経度・NaN に対して例外を投げず安全に undefined へフォールバックすることを保証する", () => {

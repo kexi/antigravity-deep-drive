@@ -3,7 +3,7 @@ export type WeatherCondition = "clear" | "cloudy" | "rain";
 export type RoadSurfaceCondition = "dry" | "wet" | "puddle";
 // Why not: 既存のYAMLプリセットや単体テストとの後方互換性を保ちつつ、純粋な天候(WeatherCondition)と時間帯(TimeOfDay)を分離する
 export type WeatherType = WeatherCondition | "sunset" | "night";
-export type CameraMode = "cockpit" | "chase";
+export type CameraMode = "cockpit" | "chase" | "walk";
 export type WiperMode = "off" | "slow" | "fast";
 /**
  * ウインカー（方向指示器）・非常点滅表示灯（ハザード）の状態

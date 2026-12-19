@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.0.0",
-  "generatedAt": "2026-12-10T19:25:12Z",
+  "schemaVersion": "2.0.0",
+  "generatedAt": "2026-12-19T01:41:11Z",
   "attributions": [
     "国土交通省 Project PLATEAU (2025年度版, CC BY 4.0)",
     "国土地理院 地理院タイル (DEM1A / DEM5A / 全国最新写真 seamlessphoto)",
@@ -61,11 +61,87 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/72/e900e5-938c-4376-a9de-a124b270880c/13101_chiyoda-ku_pref_2025_citygml_1_op_bldg_3dtiles_13101_chiyoda-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/3f/e07412-5455-40c0-9f64-2ac43086a209/13101_chiyoda-ku_pref_2025_citygml_1_op_bldg_3dtiles_13101_chiyoda-ku_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/11/2c138e-e156-46f1-b3a1-abc47865366e/13101_chiyoda-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
       "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/1d/ce83e7-3781-4f35-9045-c781d4f72013/13101_chiyoda-ku_pref_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
       "vegTreeLod3Url": "https://assets.cms.plateau.reearth.io/assets/30/bfc035-aadf-458b-b713-9d8c7b7fee0b/13101_chiyoda-ku_pref_2025_citygml_1_op_veg_SolitaryVegetationObject_3dtiles_lod3/tileset.json",
+      "vegCoverLod3Url": "https://assets.cms.plateau.reearth.io/assets/a2/23b39e-ebf6-4b09-a957-3f9de7ec6dd8/13101_chiyoda-ku_pref_2025_citygml_1_op_veg_PlantCover_3dtiles_lod3/tileset.json",
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/02/6d1a2e-629e-4dd1-83c2-baf5b491ae15/13101_chiyoda-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/c6/9e8877-46d9-45a4-aebf-aa8d6105d698/13101_chiyoda-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/4e/ad220e-a70d-45f8-992d-08db81b30feb/13101_chiyoda-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/70/2b93ce-79cf-4a0d-8601-b94f9d02d893/13101_chiyoda-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": "https://assets.cms.plateau.reearth.io/assets/b3/b77e72-6a5f-409a-a2aa-d103d2132d53/13101_chiyoda-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod1/tileset.json",
+      "ubldLod4Url": "https://assets.cms.plateau.reearth.io/assets/a6/9bd820-9d7c-4d7e-ba79-369f9b245d09/13101_chiyoda-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod4/tileset.json",
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（千代田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/14/c6407e-a338-4e04-8184-a4229ad41c89/13101_chiyoda-ku_pref_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（千代田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/7c/80cf68-bce9-414a-818f-3f30c28df4b2/13101_chiyoda-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（千代田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/72/25b3e4-d705-4b38-9e8f-5325b19638e6/13101_chiyoda-ku_pref_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/5f/3aedc3-bf0b-41ce-a55e-86ed1dbc9dcf/13101_chiyoda-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/6b/c2e301-50ed-4a6a-8258-e2280b57eda8/13101_chiyoda-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ed/af4e05-3019-4163-a10e-f15120d57fa2/13101_chiyoda-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/e1/2f49fd-e609-498f-85eb-a7062c54afe2/13101_chiyoda-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c3/a68a3b-74d3-401a-987e-107d8b0d9648/13101_chiyoda-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": null,
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/e1/2f49fd-e609-498f-85eb-a7062c54afe2/13101_chiyoda-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/51/b62901-affb-4ade-830a-04d8a8051f57/13101_chiyoda-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/69/426bb3-eb61-42a5-8452-6e4ccca221c1/13101_chiyoda-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/1b/380f83-8463-47fa-8b25-ab4fc485dcca/13101_chiyoda-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/eb/5bf2e5-8454-493c-a3ac-2ac23a67fbe6/13101_chiyoda-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/d9/53697f-cf4e-4d56-8fd4-9cfbbe208dfe/13101_chiyoda-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/a5/20e624-4c30-48f1-bada-886721c8e78e/13101_chiyoda-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/31/f59196-a444-4505-8ead-5ecc2121fe64/13101_chiyoda-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [
+        {
+          "name": "樹木データを活用した温熱環境シミュレータの開発/シミュレーション結果（気温）（千代田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/a6/ee5bc3-f83e-49b7-ad1e-1f5f5cab7976/uc25-11_green-thermal-sim_3dtiles_trimmed_0v4/tileset.json"
+        },
+        {
+          "name": "地下街データを活用したナビゲーションシステム/JPタワー（千代田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/48/60ac4a-b05d-4d48-9805-b2a925fd10bf/jptower/tileset.json"
+        },
+        {
+          "name": "地下街データを活用したナビゲーションシステム/丸の内ビルディング（千代田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/36/0f7e1a-76a8-4777-95de-fe17cd1b4c3f/marunouchi/tileset.json"
+        }
+      ],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "ubld",
+        "urf",
+        "usecase",
+        "veg",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13102",
@@ -75,11 +151,91 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/92/43303e-6eb5-44ad-b65f-e21e63bdf98a/13102_chuo-ku_pref_2025_citygml_1_op_bldg_3dtiles_13102_chuo-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/cf/ccca91-acfc-4e01-b114-a56f63c2cd6b/13102_chuo-ku_pref_2025_citygml_1_op_bldg_3dtiles_13102_chuo-ku_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/2f/77dc90-7824-4349-924a-f5f862c430d4/13102_chuo-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": "https://assets.cms.plateau.reearth.io/assets/80/94dd42-7c26-4e4d-a6d9-df72dc3a15d6/13102_chuo-ku_pref_2025_citygml_1_op_brid_3dtiles_lod3/tileset.json",
       "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/ec/f1c5d7-6508-4809-8c6a-fb953933766d/13102_chuo-ku_pref_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
       "vegTreeLod3Url": "https://assets.cms.plateau.reearth.io/assets/4d/c1608e-c715-4418-a8e7-7f41259fa94b/13102_chuo-ku_pref_2025_citygml_1_op_veg_SolitaryVegetationObject_3dtiles_lod3/tileset.json",
+      "vegCoverLod3Url": "https://assets.cms.plateau.reearth.io/assets/f0/879ebe-f0ab-4f1e-87b1-fb8c2839d3ce/13102_chuo-ku_pref_2025_citygml_1_op_veg_PlantCover_3dtiles_lod3/tileset.json",
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/79/7e1401-cd53-411e-ab6a-bce9f8b3ef34/13102_chuo-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/fd/6d5973-8a48-4470-8665-592242f1a718/13102_chuo-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/5d/45b7d9-6c1b-48e4-ae23-2773856bc72e/13102_chuo-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/08/7afd12-0930-4e50-b82e-8153f0671fb3/13102_chuo-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": "https://assets.cms.plateau.reearth.io/assets/db/f4c703-dad6-4c78-a340-c8a629c0da77/13102_chuo-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod1/tileset.json",
+      "ubldLod4Url": "https://assets.cms.plateau.reearth.io/assets/4b/59935f-b488-4701-891d-adee4492ab2f/13102_chuo-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod4/tileset.json",
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（中央区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/42/217962-11d2-4c46-9bda-a73b585e3685/13102_chuo-ku_pref_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（中央区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/ce/e01f63-c387-4928-8ac8-4510bcdfdbdd/13102_chuo-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "江東内部河川流域（都道府県管理区間）（中央区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b2/c10380-3738-461b-8e1b-747dd0d182b7/13102_chuo-ku_pref_2025_citygml_1_op_fld_pref_koto-naibu_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（中央区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/9a/1b3954-b6c2-4990-97a5-962407e50b7a/13102_chuo-ku_pref_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/0b/9bf043-6bea-4bd6-bcdc-e37dc7956bfc/13102_chuo-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": null,
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c7/e895c6-cdfb-424d-91aa-0fbc054e83db/13102_chuo-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/58/a7ac4a-adb3-46b1-b955-f823ec041178/13102_chuo-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/6e/517b70-75e7-485b-8978-50a1fcacab29/13102_chuo-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": null,
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/58/a7ac4a-adb3-46b1-b955-f823ec041178/13102_chuo-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": "https://assets.cms.plateau.reearth.io/assets/05/5bd989-c00c-470f-8316-ea153b19942c/13102_chuo-ku_pref_2025_citygml_1_op_area_Zone_mvt/{z}/{x}/{y}.mvt",
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/41/cca9e6-e6e3-42fc-aa6f-ab201c6ab397/13102_chuo-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/e9/0e386a-03d3-44c1-b852-7295c3362edb/13102_chuo-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/10/6e9a6b-85e5-4063-bee5-61c5c314a13b/13102_chuo-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/4a/16ad9f-4b7d-4d3e-a588-495e6c21d2d7/13102_chuo-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/73/5c41fd-089d-4726-8bbf-38ee18ecf98d/13102_chuo-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/eb/5ac320-dd95-4af6-9495-066630963d3d/13102_chuo-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/91/9fbf69-6eb2-443a-9b23-e3f5237ca0f6/13102_chuo-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [
+        {
+          "name": "地下埋設物データを活用した都市開発のDX v2.0/地下埋設物モデル：通信ハンドホール（中央区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/e9/310182-2779-4dab-af6e-f2aedbc70dbb/uc24-16_%E6%97%A5%E6%9C%AC%E6%A9%8B_%E9%80%9A%E4%BF%A1%E3%83%8F%E3%83%B3%E3%83%89%E3%83%9B%E3%83%BC%E3%83%AB/tileset.json"
+        },
+        {
+          "name": "地下埋設物データを活用した都市開発のDX v2.0/地下埋設物モデル：ガス管路（中央区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/98/5b6cbe-30dc-4373-83c6-deec9e14e163/uc24-16_%E6%97%A5%E6%9C%AC%E6%A9%8B_%E3%82%AC%E3%82%B9%E7%AE%A1%E8%B7%AF/tileset.json"
+        },
+        {
+          "name": "地下埋設物データを活用した都市開発のDX v2.0/地下埋設物モデル：水道管路（中央区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/24/458d08-9f99-4998-8d6f-bd572e09b227/%E6%97%A5%E6%9C%AC%E6%A9%8B_%E6%B0%B4%E9%81%93%E7%AE%A1%E8%B7%AF/tileset.json"
+        }
+      ],
+      "datasetTypeCodes": [
+        "area",
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "htd",
+        "landmark",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "ubld",
+        "urf",
+        "usecase",
+        "veg",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13103",
@@ -89,25 +245,250 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/c7/1aabcb-eb54-4cfe-9b75-3a6458c9d29e/13103_minato-ku_pref_2025_citygml_1_op_bldg_3dtiles_13103_minato-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/71/15d8f0-c4e1-4866-8df4-e66cac71c248/13103_minato-ku_pref_2025_citygml_1_op_bldg_3dtiles_13103_minato-ku_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/4c/2e16d4-56fd-492f-a67b-bbb38e8ef0d0/13103_minato-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": "https://assets.cms.plateau.reearth.io/assets/db/52ad92-6212-4e11-bd00-7bf5c3766e3a/13103_minato-ku_pref_2025_citygml_1_op_brid_3dtiles_lod3/tileset.json",
       "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/d7/01868c-2598-405b-9449-19d1ffee7295/13103_minato-ku_pref_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
       "vegTreeLod3Url": "https://assets.cms.plateau.reearth.io/assets/8f/9d2891-8d53-44ef-8bf2-419cb3f09100/13103_minato-ku_pref_2025_citygml_1_op_veg_SolitaryVegetationObject_3dtiles_lod3/tileset.json",
+      "vegCoverLod3Url": "https://assets.cms.plateau.reearth.io/assets/34/06f5a2-d8d2-4b88-a421-10d71e2b57e1/13103_minato-ku_pref_2025_citygml_1_op_veg_PlantCover_3dtiles_lod3/tileset.json",
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/ce/e926df-b036-4a85-85e7-2ce959b34782/13103_minato-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/87/884fad-ac86-4b58-8672-9f3d7bdbd44c/13103_minato-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/28/378227-e3b8-4675-919a-45fd0ae14d83/13103_minato-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/ca/8a14d7-0136-4bba-a7c3-d8034631b70f/13103_minato-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "古川水系渋谷川・古川・目黒川水系目黒川・呑川水系呑川・立会川水系立会川・内川水系内川（都道府県管理区間）（港区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/dd/d3a434-4224-4a88-a8a8-134922e7afbc/13103_minato-ku_pref_2025_citygml_1_op_fld_pref_furukawa_shibuyagawa-furukawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "城南地区河川流域（都道府県管理区間）（港区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/af/1b9a76-182e-4ce9-a947-99a499edb868/13103_minato-ku_pref_2025_citygml_1_op_fld_pref_jonan-chiku_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "江東内部河川流域（都道府県管理区間）（港区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/a7/760ac9-2536-4b29-ad5b-699071887ab7/13103_minato-ku_pref_2025_citygml_1_op_fld_pref_koto-naibu_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（港区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/e6/cae0c6-57cc-4fb7-97a9-e3b71fc68183/13103_minato-ku_pref_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/a8/a39cfb-4bbb-49c0-aa61-050cd936c6bb/13103_minato-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/63/4a1cdf-b9d3-4a64-8083-37a21ecde48b/13103_minato-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/20/0f7c52-4bb4-4050-8d14-1515e9aee40d/13103_minato-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/2a/1a1412-f71b-4f12-971d-33e2be341f6f/13103_minato-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/3c/688c61-0afd-4be4-95a0-f7e09f867e20/13103_minato-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ba/a21cc5-5894-4ffd-a29a-e0e7d177cee7/13103_minato-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/2a/1a1412-f71b-4f12-971d-33e2be341f6f/13103_minato-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": "https://assets.cms.plateau.reearth.io/assets/01/3c4b49-1913-42b4-9bd1-0b683b40e201/13103_minato-ku_pref_2025_citygml_1_op_area_Zone_mvt/{z}/{x}/{y}.mvt",
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/4d/4cc478-c6b9-4478-8934-6068ac45e57d/13103_minato-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/32/5a3646-bfd2-481a-8631-9528f87a55ea/13103_minato-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/d0/528432-7c41-4425-b1be-9cb8d1c5a63e/13103_minato-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/54/9e33a2-b3c5-4fa7-bebf-114b94d48e19/13103_minato-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/4d/01796b-bde4-4031-a4b0-274e8ffc78e6/13103_minato-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/29/80fa93-b0f4-40ce-a7fd-9a22ac493fc1/13103_minato-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/8d/a510f0-bd3e-4dcd-9f11-b42074b70031/13103_minato-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [
+        {
+          "name": "災害リスク情報（2025年度）/災害リスク情報/東京都高潮浸水想定区域図(令和6年12月19日)モデル（水の深さ体験）（港区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/e8/c344bc-4e5f-4951-8b2e-92941a26d2c5/13103_minato-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json"
+        },
+        {
+          "name": "災害リスク情報（2025年度）/建築物/東京都港区 建築物モデル（災害リスク情報拡張）（2022年度構築）LOD1（港区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b0/ad5079-b3d9-4736-b21b-0e2aa77973e9/13103_minato-ku_pref_2025_citygml_2_op_bldg_3dtiles_13103_minato-ku_lod1/tileset.json"
+        },
+        {
+          "name": "災害リスク情報（2025年度）/建築物/東京都港区 建築物モデル（災害リスク情報拡張）（2022年度構築）LOD2（テクスチャなし）（港区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/65/8985d9-8266-4275-8599-225de823c50d/13103_minato-ku_pref_2025_citygml_1_op_bldg_3dtiles_13103_minato-ku_lod2_no_texture/tileset.json"
+        }
+      ],
+      "datasetTypeCodes": [
+        "area",
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "usecase",
+        "veg",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13104",
       "wardName": "新宿区",
       "year": 2025,
-      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/00/bed0bd-f882-4cde-b942-21d0f8d2ddc2/13104_shinjuku-ku_pref_2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod2/tileset.json",
-      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/2f/d4f9a7-13ad-43cb-b984-033803199eab/13104_shinjuku-ku_pref_2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod2_no_texture/tileset.json",
-      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/bd/858f21-55cb-46da-afcf-885d44eee90f/13104_shinjuku-ku_pref_2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod1/tileset.json",
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/bd/b65e04-6bec-44ac-9320-da09ce196d06/13104_shinjuku-ku_pref_2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/60/2ddca9-285f-422c-b8e6-70661dfc6d49/13104_shinjuku-ku_pref_2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/73/013ea2-9947-4aee-9a16-d324594b5d3b/13104_shinjuku-ku_pref_2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/b6/517a79-3af1-4c70-b7e1-01accf55e3f5/13104_shinjuku-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
       "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/73/b39ed2-77ae-43fd-a874-6d24f22d8cd2/13104_shinjuku-ku_pref_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
       "vegTreeLod3Url": "https://assets.cms.plateau.reearth.io/assets/14/eaba66-7161-4b43-96b5-7a140bce6cbf/13104_shinjuku-ku_pref_2025_citygml_1_op_veg_SolitaryVegetationObject_3dtiles_lod3/tileset.json",
+      "vegCoverLod3Url": "https://assets.cms.plateau.reearth.io/assets/fb/650c98-a675-4675-97fa-eb67bee76717/13104_shinjuku-ku_pref_2025_citygml_1_op_veg_PlantCover_3dtiles_lod3/tileset.json",
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/07/a49930-e18e-40d0-bb01-b19f019e8984/13104_shinjuku-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/5d/8e46a6-98de-4829-8e4f-656c7cc89348/13104_shinjuku-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/08/751798-019e-4e74-b127-fc6d9c7c6aa9/13104_shinjuku-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/8d/d50b37-dda9-410d-9200-542c48fe6c8e/13104_shinjuku-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": "https://assets.cms.plateau.reearth.io/assets/e0/cde421-8b25-40de-9924-4e7d944f58cf/13104_shinjuku-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod1/tileset.json",
+      "ubldLod4Url": "https://assets.cms.plateau.reearth.io/assets/7d/d6f2c5-80ca-4c58-ac34-a67de3786d04/13104_shinjuku-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod4/tileset.json",
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（新宿区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/c2/17ef14-6e06-4dd8-aa6d-aae121265f29/13104_shinjuku-ku_pref_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "城南地区河川流域（都道府県管理区間）（新宿区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/6e/26348a-0c2e-4f68-baf1-96d42eee061e/13104_shinjuku-ku_pref_2025_citygml_1_op_fld_pref_jonan-chiku_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（新宿区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/c4/e72998-48a6-437a-871f-f9dc5f5287cd/13104_shinjuku-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（新宿区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/4d/f0c598-f784-4d81-b888-95fec88d5376/13104_shinjuku-ku_pref_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/1e/dba9b3-efb7-4403-a488-7024d85f4eed/13104_shinjuku-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/13/69c897-42b8-4040-b550-9e81aa30a055/13104_shinjuku-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/01/6d54ce-00cb-4e95-98b9-831a364fc425/13104_shinjuku-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/14/afce7a-5c68-483d-9933-83466afe9af2/13104_shinjuku-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/8e/18a768-8f26-44e9-a890-cd56ff9d9731/13104_shinjuku-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/19/a4560a-96ca-491a-a4ae-1fcb9b631adf/13104_shinjuku-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/14/afce7a-5c68-483d-9933-83466afe9af2/13104_shinjuku-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/ba/9b52d4-5140-424e-846b-77a96eb0d42b/13104_shinjuku-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/77/ee7af7-7b0f-4305-95da-5bfe7dc03c4a/13104_shinjuku-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/44/12095c-bfb8-4fc0-b8cf-6b05c0fbef34/13104_shinjuku-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/6f/333acd-650d-45d6-9a0b-f448d77ec9f4/13104_shinjuku-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/40/cbcb3f-eaa2-4438-85d9-fcf1cb2e092b/13104_shinjuku-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/5c/14236d-19c7-4145-87b6-b5c4fdc91b87/13104_shinjuku-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/99/35fbea-53b2-41c1-93ac-e0bfbf33175e/13104_shinjuku-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [
+        {
+          "name": "3D都市モデル、BIMモデル、空間IDを統合した都市開発支援ツールの開発/作成した3D都市モデル/京王プラザホテル　建築物LOD4モデル（新宿区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/5d/4e3475-21fc-4ee1-9527-4450c7e7ca7b/dt23-05_bldg_lod4/tileset.json"
+        }
+      ],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "ubld",
+        "urf",
+        "usecase",
+        "veg",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13105",
+      "wardName": "文京区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/c6/c5c89a-859d-4dce-8e25-04e02a39b270/13105_bunkyo-ku_pref_2025_citygml_1_op_bldg_3dtiles_13105_bunkyo-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/ed/58552b-52fc-484b-99c0-b1313e2d717d/13105_bunkyo-ku_pref_2025_citygml_1_op_bldg_3dtiles_13105_bunkyo-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/2a/2e5263-b983-44aa-838d-ad12a80e438a/13105_bunkyo-ku_pref_2025_citygml_1_op_bldg_3dtiles_13105_bunkyo-ku_lod1/tileset.json",
+      "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/4f/15af09-95bb-4ff0-b38f-1301b8228f78/13105_bunkyo-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/ec/c25ea2-3d88-474c-8569-0852343a4edb/13105_bunkyo-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/b5/f0bb98-0772-4f13-b108-2f2b52f8aeb9/13105_bunkyo-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/f9/3ae3c6-ecc9-4c4d-bd5c-e75037b3f794/13105_bunkyo-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/3d/63a07d-af76-4780-8a64-f32edef6379d/13105_bunkyo-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（文京区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b2/71bd8d-4532-4d0a-8b9f-9aaf537619a6/13105_bunkyo-ku_pref_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（文京区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/1b/90117d-d1b0-4ee8-a6e1-89d9d48235e3/13105_bunkyo-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（文京区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/26/20a023-d462-490e-b489-f7ba1c6e7d87/13105_bunkyo-ku_pref_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/e9/3a5bac-b6ff-4854-8f58-f9f508e18019/13105_bunkyo-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/9a/88388e-4da3-40f5-a628-b60257b7edd8/13105_bunkyo-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/df/910c7a-508d-41b8-84f6-31411c4ba0c1/13105_bunkyo-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/56/f842fe-de17-43b4-9878-520d7d4268de/13105_bunkyo-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/dc/b1f0a8-7592-4a70-81f2-6fb9624b869f/13105_bunkyo-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/10/f3c4d5-063d-48ea-84e0-ca53f42ef660/13105_bunkyo-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/07/bf5510-586e-4507-b865-13293820c65f/13105_bunkyo-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/cb/ac0b68-2fc3-4e31-8e29-65ec8393342f/13105_bunkyo-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/41/dddf1c-0671-4186-a9ed-127b428e498a/13105_bunkyo-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/1c/4021f8-85e4-4d74-a4e1-b1d733616e99/13105_bunkyo-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/09/a01b71-a04d-4ef3-be8f-51962bc2b572/13105_bunkyo-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/ad/3f7310-98c4-40f0-8b2b-426919869852/13105_bunkyo-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/5b/0bb29c-e8a1-413c-93e1-a77f0808a92a/13105_bunkyo-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13106",
@@ -117,11 +498,88 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/89/471b74-c5ca-4673-afaa-c194d18b5c8c/13106_taito-ku_city_2025_citygml_1_op_bldg_3dtiles_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/98/c5ff8d-d6b4-40fb-8ef9-fcca1407f9c0/13106_taito-ku_city_2025_citygml_1_op_bldg_3dtiles_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/ae/6dcdeb-fe04-4853-ba66-02993dacc87c/13106_taito-ku_city_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
       "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/27/ead7d6-3da8-4545-b901-e6edf358d28a/13106_taito-ku_city_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
-      "vegTreeLod3Url": null,
+      "vegTreeLod3Url": "https://assets.cms.plateau.reearth.io/assets/94/afe6d9-ce97-4735-a0eb-ee9a512fe97f/13106_taito-ku_city_2025_citygml_1_op_veg_SolitaryVegetationObject_3dtiles_lod1/tileset.json",
+      "vegCoverLod3Url": "https://assets.cms.plateau.reearth.io/assets/99/982ef0-616d-416b-8827-c43c19356ad8/13106_taito-ku_city_2025_citygml_1_op_veg_PlantCover_3dtiles_lod1/tileset.json",
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/28/06e621-2f9c-4fdc-9b65-2ebce70065e3/13106_taito-ku_city_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/fc/5c3d9a-c7df-4a91-9102-f0ef936d8df9/13106_taito-ku_city_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
-      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/5f/308d1b-bfd5-4452-a07b-90f7c3ba2c57/13106_taito-ku_city_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/40/e215c9-99d3-4b38-a7f8-46d37e395214/13106_taito-ku_city_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/94/31fdf5-35b4-492e-9eaa-20ba31b72b35/13106_taito-ku_city_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/ea/1c5b31-884f-4b3e-b04f-b2637a9857df/13106_taito-ku_city_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": "https://assets.cms.plateau.reearth.io/assets/df/5cfa60-8941-4824-a8fa-280c9d8c6055/13106_taito-ku_city_2025_citygml_1_op_trk_3dtiles_lod3/tileset.json",
+      "ubldLod1Url": "https://assets.cms.plateau.reearth.io/assets/e4/d33e66-911d-42e5-9507-8791bada2bd1/13106_taito-ku_city_2025_citygml_1_op_ubld_3dtiles_lod1/tileset.json",
+      "ubldLod4Url": "https://assets.cms.plateau.reearth.io/assets/8d/91afeb-528e-46d5-8796-d0dcb9d850d0/13106_taito-ku_city_2025_citygml_1_op_ubld_3dtiles_lod4/tileset.json",
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（台東区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/9e/a8cccc-7cd0-42d3-ad9e-3fc9582b5253/13106_taito-ku_city_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（台東区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/ad/a7adb0-efd1-45ae-9ba5-e6e1f5cc3172/13106_taito-ku_city_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（台東区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/1d/0537af-08ae-438a-9874-cad695600379/13106_taito-ku_city_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/cd/6a7463-1b18-4f46-8c6d-133690761fa3/13106_taito-ku_city_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/be/659548-bf8f-4d98-9f91-125e22c3aae9/13106_taito-ku_city_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/4f/cba052-2458-4669-bcf5-5f69a6570dba/13106_taito-ku_city_2025_citygml_1_op_urf_SpecialUseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/e1/4cec8b-c934-4216-b38b-6ce731aa04b8/13106_taito-ku_city_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/18/80179c-572e-4773-8a26-350a75e41048/13106_taito-ku_city_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ac/9e6e7d-d15c-4214-a1f8-94ed512d23ce/13106_taito-ku_city_2025_citygml_1_op_urf_ScenicDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/40/e215c9-99d3-4b38-a7f8-46d37e395214/13106_taito-ku_city_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/30/0b571f-2306-4278-a398-32e6e10e7244/13106_taito-ku_city_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/a9/e3e01d-e27d-4948-aac9-9bfe60316707/13106_taito-ku_city_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/8a/929123-88ea-426b-9604-77f85ab74894/13106_taito-ku_city_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/33/a3e185-8a9d-45fc-a4e0-ff6958dd6d67/13106_taito-ku_city_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/82/f95dfb-fbfb-4c71-8a71-680e3acec499/13106_taito-ku_city_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/53/24d053-518d-42ec-8935-8f7cef1a3413/13106_tokyo23ku-taito-ku_city_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/a7/c106ce-0bd7-4043-b44d-2c6da16cb2e2/13106_taito-ku_city_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [
+        {
+          "name": "3D都市モデル等を活用した避難シミュレーション（台東区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/71/b7504a-d3f0-4d69-8bf5-354e0ea5e1b5/uc25-16_13106_taito-ku_city_2025_3Dtiles_1_ueno_3Dtiles/tileset.json"
+        },
+        {
+          "name": "3D都市モデル等を活用した避難シミュレーション（台東区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/8e/064777-640c-422c-a03e-6951446f06c0/uc25-16_13106_taito-ku_city_2025_3Dtiles_1_asakusa_3Dtiles/tileset.json"
+        },
+        {
+          "name": "タンジブルインターフェースを活用した住民参加型まちづくり等 v2.0/浅草六区ブロードウェイ路面モデル（台東区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/ba/8b2cbe-7ca4-43dc-8038-5bf6ca2853f8/131067-Taito-ku-2024-Asakusa-6ku-Broadway-StreetModel-AddHight_03/tileset.json"
+        }
+      ],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "trk",
+        "ubld",
+        "urf",
+        "usecase",
+        "veg",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13107",
@@ -131,11 +589,67 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/8a/cb11d1-af42-4a84-a63c-6c6461896e2b/13107_sumida-ku_pref_2025_citygml_1_op_bldg_3dtiles_13107_sumida-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/23/84525d-1d36-42f8-8e5d-39a0af203f51/13107_sumida-ku_pref_2025_citygml_1_op_bldg_3dtiles_13107_sumida-ku_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/08/0097e5-dc1f-4264-bf92-c84343e81c8f/13107_sumida-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
       "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/ae/be03ed-f5b7-4530-8b02-8b171bbcd0e3/13107_sumida-ku_pref_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
       "vegTreeLod3Url": "https://assets.cms.plateau.reearth.io/assets/0f/0dc4bd-0513-466c-aa9c-cb8eab3ed31b/13107_sumida-ku_city_2025_citygml_1_op_veg_SolitaryVegetationObject_3dtiles_lod3/tileset.json",
+      "vegCoverLod3Url": "https://assets.cms.plateau.reearth.io/assets/b2/e3365d-ba5f-4138-9d9d-9c84276b2650/13107_sumida-ku_city_2025_citygml_1_op_veg_PlantCover_3dtiles_lod3/tileset.json",
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/59/787e9f-fde2-4ceb-b626-70fc69a7b93c/13107_sumida-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/bc/fc92ed-4f9d-44a4-8613-16176f88b169/13107_sumida-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/4e/6da0e3-f608-45a3-8ce6-38a44a8301ff/13107_sumida-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/55/644202-0dbc-4072-ae61-869865d7e460/13107_sumida-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "江東内部河川流域（都道府県管理区間）（墨田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/4a/89bf59-06f6-48d3-bafb-781d90f99a94/13107_sumida-ku_pref_2025_citygml_1_op_fld_pref_koto-naibu_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（墨田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/e5/bf1af6-17c7-4d5e-b45b-4a85df3de0b0/13107_sumida-ku_pref_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/19/3d26a4-1e39-45ff-b71a-cae921cea5f5/13107_sumida-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": null,
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/d1/d056fc-b2db-4d00-b371-b25cc766329a/13107_sumida-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/cb/8b6db5-a266-491e-bc01-fc9fc851aa79/13107_sumida-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/9e/a866fb-a7e4-4b0d-84fa-712af0c4df3b/13107_sumida-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/b9/8c3b17-7c0e-4f20-8ee5-8d1b9c620744/13107_sumida-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/cb/8b6db5-a266-491e-bc01-fc9fc851aa79/13107_sumida-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/08/a12313-b5a2-488f-aa71-ee2f596c02a5/13107_sumida-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/f0/477d4c-2565-43f5-a75d-2d65418549a4/13107_sumida-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/91/050ef7-2b9e-49ed-80ae-668636e931b9/13107_sumida-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/6d/7e071d-818b-413d-b915-683acdf84c88/13107_sumida-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/1b/525b0c-96bc-4ea1-b4d6-92937e1bc97a/13107_sumida-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/e3/a12dd5-d6ef-4623-9e77-d218ea13711c/13107_sumida-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/ff/320ffa-92f6-40f5-960d-8e9ccd16312a/13107_sumida-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "htd",
+        "landmark",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "veg",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13108",
@@ -145,11 +659,68 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/69/e06917-ca70-4b93-810b-765fb29ce233/13108_koto-ku_pref_2025_citygml_1_op_bldg_3dtiles_13108_koto-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/4d/ba6c87-3dd2-496e-8091-a1aa32bb83cc/13108_koto-ku_pref_2025_citygml_1_op_bldg_3dtiles_13108_koto-ku_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/e5/a12f70-6426-49c1-94d3-0f8299e0d53f/13108_koto-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
       "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/9d/59d264-4cd6-4d3c-808a-7df372799cfe/13108_koto-ku_pref_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
-      "vegTreeLod3Url": null,
+      "vegTreeLod3Url": "https://assets.cms.plateau.reearth.io/assets/f6/9657e6-e4f2-4622-942c-f74234f98717/13108_koto-ku_pref_2025_citygml_1_op_veg_SolitaryVegetationObject_3dtiles_lod1/tileset.json",
+      "vegCoverLod3Url": "https://assets.cms.plateau.reearth.io/assets/d6/ea125f-d94a-4b5d-8c6e-d46d7a31f8a2/13108_koto-ku_pref_2025_citygml_1_op_veg_PlantCover_3dtiles_lod1/tileset.json",
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/36/bd9bac-ebbe-4311-b285-d396944cf4eb/13108_koto-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/4b/b3c5a4-ebd6-453e-8dda-5cd858547de9/13108_koto-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/5c/8eccf9-dd31-4c23-a81f-0c6f4c16c3b2/13108_koto-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/33/cd84fc-f2db-49f3-84f4-32b8977bff3b/13108_koto-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "江東内部河川流域（都道府県管理区間）（江東区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/57/a7bedd-ff3d-4a85-b15a-aa2972d82def/13108_koto-ku_pref_2025_citygml_1_op_fld_pref_koto-naibu_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（江東区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b6/4133b6-93ac-472a-bd45-3fa3ad9df60a/13108_koto-ku_pref_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/a6/6d9511-3f66-4d73-bf9e-896c56654070/13108_koto-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": null,
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/8a/b57144-2bd1-4682-a778-03363d9cc58b/13108_koto-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/d7/7fbb26-c799-491b-b711-479b1159ac9e/13108_koto-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/a0/bfef99-750e-43de-9cfa-bae45bdb0a06/13108_koto-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/5e/fe3749-d5c8-4856-8772-ac72677fa716/13108_koto-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/d7/7fbb26-c799-491b-b711-479b1159ac9e/13108_koto-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": "https://assets.cms.plateau.reearth.io/assets/0d/a40f89-2716-4831-adbf-1996b4ceaba5/13108_koto-ku_pref_2025_citygml_1_op_area_Zone_mvt/{z}/{x}/{y}.mvt",
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/1b/8577f7-f58a-416f-ad13-02158e01b5f9/13108_koto-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/f7/21c6e9-8231-4536-b746-653979185e64/13108_koto-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/f4/da2dca-da27-48d2-b2e9-4b2e7ada85a5/13108_koto-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/8a/fa6dea-30b3-4099-b7c9-3aeb29f97290/13108_koto-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/df/7d1204-ffb3-4b2d-9610-2afe2402ba1d/13108_koto-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/5c/ee5258-1aaa-4dab-97d5-ae00a5a0f34a/13108_koto-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/2e/9c8e3a-9e7f-4ef8-9991-dc7ba6e7c543/13108_koto-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "area",
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "htd",
+        "landmark",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "veg",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13109",
@@ -159,11 +730,90 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/be/403449-37a8-4dbb-a756-c3d4e6639f5d/13109_shinagawa-ku_pref_2025_citygml_1_op_bldg_3dtiles_13109_shinagawa-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/27/58e4c5-4b15-4b44-a819-a97fe8842c2d/13109_shinagawa-ku_pref_2025_citygml_1_op_bldg_3dtiles_13109_shinagawa-ku_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/46/3c7ed9-452b-4210-980f-5cdb3bc9b3c3/13109_shinagawa-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
       "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/d5/37a3b4-4287-4fee-94e8-476528d51e5c/13109_shinagawa-ku_pref_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
       "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/d3/47fe65-fce4-4fa5-bc5f-2e84a2e5335f/13109_shinagawa-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/e6/a33e41-e9e8-46b6-8c39-6e433df8ed32/13109_shinagawa-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/59/ae373b-1639-4d45-b236-387445423032/13109_shinagawa-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/c5/454d00-96db-4835-a886-abe47f8fb7f4/13109_shinagawa-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "多摩川水系多摩川・浅川・大栗川（国管理区間）（品川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/91/d554df-5242-48db-94ef-667ba31b9bf1/13109_shinagawa-ku_pref_2025_citygml_1_op_fld_natl_tamagawa_tamagawa-asakawa-etc_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "古川水系渋谷川・古川・目黒川水系目黒川・呑川水系呑川・立会川水系立会川・内川水系内川（都道府県管理区間）（品川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/25/7f3277-242b-45f5-82bf-c2fd8a0aeb90/13109_shinagawa-ku_pref_2025_citygml_1_op_fld_pref_furukawa_shibuyagawa-furukawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "城南地区河川流域（都道府県管理区間）（品川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/0d/02dac4-1213-4a7d-8528-6d7c86dd66f3/13109_shinagawa-ku_pref_2025_citygml_1_op_fld_pref_jonan-chiku_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "江東内部河川流域（都道府県管理区間）（品川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/20/238b51-c35c-432d-86bc-7cd8bfd7bde1/13109_shinagawa-ku_pref_2025_citygml_1_op_fld_pref_koto-naibu_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/e2/dfe2ed-5fbb-4494-8c1e-472a72b642c1/13109_shinagawa-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/25/71c90e-d4a7-402e-bc2a-d17052d8c147/13109_shinagawa-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c1/0e7925-20dc-41cf-96cc-c678758c054d/13109_shinagawa-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/5f/036a65-4746-42d4-87f8-151d7b95926f/13109_shinagawa-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/a8/5bdf09-5a2a-42fc-8609-76a008b68887/13109_shinagawa-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/2c/4428fa-5c93-4401-8d89-90f54aceb5db/13109_shinagawa-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/5f/036a65-4746-42d4-87f8-151d7b95926f/13109_shinagawa-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": "https://assets.cms.plateau.reearth.io/assets/3f/f66475-7751-415b-8167-6d55d7266a75/13109_shinagawa-ku_pref_2025_citygml_1_op_area_Zone_mvt/{z}/{x}/{y}.mvt",
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/47/503a6a-a10c-4bc0-af94-f225a9a01205/13109_shinagawa-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/f9/13e964-47c2-4e85-b750-09a3ee507fc8/13109_shinagawa-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/ee/f5d38b-27f3-4bae-8e89-d720722824f4/13109_shinagawa-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/e0/aaf702-06e1-40b1-ace3-094497604010/13109_shinagawa-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/63/454cef-0995-470b-8b68-67328abe9c13/13109_shinagawa-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/6b/5ddab8-8e41-4c47-bf4d-69151cf2e3d7/13109_shinagawa-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/ae/0014d6-e1e6-4781-9e54-d107d808c917/13109_shinagawa-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [
+        {
+          "name": "防災エリアマネジメントDX v2.0/住宅ホテルタワー（品川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b9/3b45f7-c268-4ac1-815f-aa04c0406e75/13109_shinagawa-ku_bldg-mlit_2024_citygml_1_op2JH/tileset.json"
+        },
+        {
+          "name": "防災エリアマネジメントDX v2.0/オフィスタワー（品川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/7d/2e3f81-19e2-43e3-97cb-c7e4e014820e/13109_shinagawa-ku_bldg-mlit_2024_citygml_1_op3OF/tileset.json"
+        },
+        {
+          "name": "防災エリアマネジメントDX v2.0/広場棟（品川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/d5/d22202-e7b7-48e7-a914-8f5ab083828b/13109_shinagawa-ku_bldg-mlit_2024_citygml_1_op4SQ/tileset.json"
+        }
+      ],
+      "datasetTypeCodes": [
+        "area",
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "usecase",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13110",
@@ -173,11 +823,143 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/84/6f6772-5536-45b6-a7bd-fae36735a79a/13110_meguro-ku_pref_2025_citygml_1_op_bldg_3dtiles_13110_meguro-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/59/ce8691-c4dc-4c91-bd9f-633b26e2f09c/13110_meguro-ku_pref_2025_citygml_1_op_bldg_3dtiles_13110_meguro-ku_lod1/tileset.json",
       "bridLod2Url": null,
+      "bridLod3Url": null,
       "frnLod3Url": null,
       "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/00/daae25-a004-4f9e-8ddf-27f3b8a37158/13110_meguro-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/4e/efd6d8-9086-4560-9668-e29e57f1ac0d/13110_meguro-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/d0/aec455-116e-4dec-be17-de510a406e53/13110_meguro-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/eb/00113a-ed50-4ce0-860c-42b3f7965ec3/13110_meguro-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "古川水系渋谷川・古川・目黒川水系目黒川・呑川水系呑川・立会川水系立会川・内川水系内川（都道府県管理区間）（目黒区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b2/4c47f1-a7fc-4131-96b9-17afeb3d3c8c/13110_meguro-ku_pref_2025_citygml_1_op_fld_pref_furukawa_shibuyagawa-furukawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "城南地区河川流域（都道府県管理区間）（目黒区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/10/2c917d-724c-4e3f-bf2e-4084aca0cee8/13110_meguro-ku_pref_2025_citygml_1_op_fld_pref_jonan-chiku_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/3e/dd3530-e190-4e3a-baa9-fa04e781bff1/13110_meguro-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/7b/8539a5-42da-4d7c-a3b9-be81e053bdec/13110_meguro-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/af/d95c3b-03ba-47e4-a8bc-d7d9932e95ce/13110_meguro-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/fd/3c044c-505a-4efe-89ab-ebc797a382b3/13110_meguro-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c0/492ce6-5aa7-409d-8098-4174d98fa1d6/13110_meguro-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/b2/a46d0f-3ecb-461c-8161-fa3ca6493095/13110_meguro-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/fd/3c044c-505a-4efe-89ab-ebc797a382b3/13110_meguro-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/b9/5b3e03-3559-4b4e-a026-9d810d4646a2/13110_meguro-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/ea/335f6e-bb36-41bc-980a-a0c9ea89fc9a/13110_meguro-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/0b/07bbd9-5dcb-411a-9755-fa65f975bd8d/13110_meguro-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/d2/408c74-35a8-4f70-91e0-97ea8c45b1e3/13110_meguro-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/3f/421064-6cf0-4186-b4ac-4c30c46c54f2/13110_meguro-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/70/e9da06-f5ca-4ba3-b800-3abe38eb026a/13110_meguro-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/ec/360afb-ebe1-472c-859e-deba8316b577/13110_meguro-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "emergency_route",
+        "fld",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13111",
+      "wardName": "大田区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/a9/ea2016-3ecc-4dc4-84f8-488b13f2816b/13111_ota-ku_pref_2025_citygml_1_op_bldg_3dtiles_13111_ota-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/1b/e7ae85-9dbb-4b17-af10-86da7641d370/13111_ota-ku_pref_2025_citygml_1_op_bldg_3dtiles_13111_ota-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/d6/7a1d59-04c2-462f-8bc4-0aacdb0a3cab/13111_ota-ku_pref_2025_citygml_1_op_bldg_3dtiles_13111_ota-ku_lod1/tileset.json",
+      "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/b1/7b541e-8776-43ec-99ab-832332d7977e/13111_ota-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/89/29e020-8412-44ed-b362-1fee7f4135f5/13111_ota-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/5a/52915f-2535-4e6b-8889-95c28dd1a4dd/13111_ota-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/75/42d6a4-b5cb-4cec-9fc2-a13d66608bd3/13111_ota-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/d5/9f3755-3271-44d4-85d0-2da9398df70c/13111_ota-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "多摩川水系多摩川・浅川・大栗川（国管理区間）（大田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/6d/4ea24a-c84f-4d6e-ae51-576f18631bf6/13111_ota-ku_pref_2025_citygml_1_op_fld_natl_tamagawa_tamagawa-asakawa-etc_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "古川水系渋谷川・古川・目黒川水系目黒川・呑川水系呑川・立会川水系立会川・内川水系内川（都道府県管理区間）（大田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/1f/28f993-eee0-444a-8d6f-3f8b557324ef/13111_ota-ku_pref_2025_citygml_1_op_fld_pref_furukawa_shibuyagawa-furukawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "城南地区河川流域（都道府県管理区間）（大田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/ad/5c03f3-e900-47db-b583-ba9eac6f4ef0/13111_ota-ku_pref_2025_citygml_1_op_fld_pref_jonan-chiku_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "野川・仙川・入間川・谷沢川・丸子川流域（都道府県管理区間）（大田区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/4e/4ff7cd-8f54-400e-a59e-cf6ef4c9f412/13111_ota-ku_pref_2025_citygml_1_op_fld_pref_nogawa-sengawa-etc-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/13/fc7ba0-69a1-4382-a2f9-09c574e5ab29/13111_ota-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/cc/399e9d-3710-418d-8501-40214550e8c9/13111_ota-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/5a/5aae00-160f-4621-bb32-ece7ef7f2f6a/13111_ota-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/8f/fa503b-56b8-4023-9f54-5ac7439d4015/13111_ota-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/7c/c20458-322a-4a26-ba88-71028c471879/13111_ota-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/af/2c463c-93c5-4aba-b993-39b9a6f35363/13111_ota-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": "https://assets.cms.plateau.reearth.io/assets/7f/b7dce6-8a71-4fae-80da-c1d3a2ad3715/13111_ota-ku_pref_2025_citygml_1_op_area_Zone_mvt_lod1/{z}/{x}/{y}.mvt",
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/21/2df24e-bcb0-487c-8a2c-7992d6fec8d2/13111_ota-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/d5/af77e5-3701-4ee1-a8ca-c5d0b0f3c3c2/13111_ota-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/cc/dcbf32-a243-49f6-8de9-defdf7b1763a/13111_ota-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/69/5009a4-eff4-4b76-9b70-bb3a9b40a6cd/13111_ota-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/eb/ec1fb0-b02a-49bb-b4e8-2b780f87504d/13111_ota-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/b5/5e1119-c45e-49b2-86ed-07ae640c497e/13111_tokyo23ku-ota-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/da/49bfad-c3cd-46a2-b1ae-b7e015429822/13111_ota-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "area",
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13112",
@@ -187,11 +969,73 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/1a/57c9bb-cbed-47c0-be15-bbe662eabce4/13112_setagaya-ku_pref_2025_citygml_1_op_bldg_3dtiles_13112_setagaya-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/36/586abf-16c7-4a6e-a802-5a85fdc34554/13112_setagaya-ku_pref_2025_citygml_1_op_bldg_3dtiles_13112_setagaya-ku_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/44/d23f4a-3cfe-4e4d-9b43-3338a8dfa85e/13112_setagaya-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
       "frnLod3Url": null,
       "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/5e/405213-2750-4c18-8ceb-12083ffc4b90/13112_setagaya-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": null,
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/b0/a0080a-ff1f-4900-99ba-891711574fdf/13112_setagaya-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/db/f7ed59-bbbd-43e5-9f6f-e185e1ebe68b/13112_setagaya-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "多摩川水系多摩川・浅川・大栗川（国管理区間）（世田谷区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/e9/e70863-7f23-40ec-88bb-4fdc800a6d60/13112_setagaya-ku_pref_2025_citygml_1_op_fld_natl_tamagawa_tamagawa-asakawa-etc_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "古川水系渋谷川・古川・目黒川水系目黒川・呑川水系呑川・立会川水系立会川・内川水系内川（都道府県管理区間）（世田谷区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/71/655b95-a5ac-4723-883d-924f01fa477c/13112_setagaya-ku_pref_2025_citygml_1_op_fld_pref_furukawa_shibuyagawa-furukawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "城南地区河川流域（都道府県管理区間）（世田谷区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/97/022b73-b537-453c-a803-68f838db5f4e/13112_setagaya-ku_pref_2025_citygml_1_op_fld_pref_jonan-chiku_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（世田谷区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/5c/a13bae-950a-45e0-823a-fa86df49f8e2/13112_setagaya-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": null,
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/e0/6116df-7a8f-4288-a32e-dff0bcb6b129/13112_setagaya-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/56/9a6fbd-950a-4a2e-8bcd-00a01c6d3b5b/13112_setagaya-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/d3/ef2649-aa1e-4062-aec9-0cd5fb1dcdce/13112_setagaya-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/4b/33fbfe-7d4b-454c-b0a6-94bb49abdea3/13112_setagaya-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/12/7f7ba7-cc83-4786-9152-2e5bb8fa74dc/13112_setagaya-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/d3/ef2649-aa1e-4062-aec9-0cd5fb1dcdce/13112_setagaya-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/e2/b8dd59-4424-412f-958d-4c3955c9546c/13112_setagaya-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/d3/b63fc3-f156-426f-87be-484309688b96/13112_setagaya-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/3c/2587f8-ed9d-42ee-b569-387546a9b0cd/13112_setagaya-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/5f/5121de-4f1b-471a-920b-0e05471313b8/13112_setagaya-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/4d/726d41-cfe3-4d30-9482-3d913f1f34df/13112_setagaya-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/9a/62da57-64f7-428e-9786-4326cdbc1721/13112_tokyo23ku-setagaya-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/58/cb1752-b16c-4e38-821e-743b4ffbb60e/13112_setagaya-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13113",
@@ -201,11 +1045,82 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/4c/92c509-8082-47cb-9c0c-cab712d49dbd/13113_shibuya-ku_pref_2025_citygml_1_op_bldg_3dtiles_13113_shibuya-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/cf/26763c-faae-41b3-b110-2a4dd602f250/13113_shibuya-ku_pref_2025_citygml_1_op_bldg_3dtiles_13113_shibuya-ku_lod1/tileset.json",
       "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/37/acee1e-84d2-457d-a6a6-486d52cdb1a1/13113_shibuya-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
       "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/ec/00bf52-fdbf-4c0c-8ed8-3a9e1f5ea146/13113_shibuya-ku_pref_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
       "vegTreeLod3Url": "https://assets.cms.plateau.reearth.io/assets/9f/a51d8e-3d44-447d-82f4-9a59ad51dfb9/13113_shibuya-ku_pref_2025_citygml_1_op_veg_SolitaryVegetationObject_3dtiles_lod3/tileset.json",
+      "vegCoverLod3Url": "https://assets.cms.plateau.reearth.io/assets/fc/69b3bb-6a85-47f3-b4f0-abdb1da381ef/13113_shibuya-ku_pref_2025_citygml_1_op_veg_PlantCover_3dtiles_lod3/tileset.json",
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/a4/f9963b-dd13-482f-96ab-82a108348272/13113_shibuya-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/ba/3b3ca7-270b-4fd9-b355-27b1ea7d7df5/13113_shibuya-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/a9/127c8d-6901-4ddb-9ee0-29866ac80669/13113_shibuya-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/5d/acf25e-5ef2-454c-8b44-aaab5faeb3f9/13113_shibuya-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": "https://assets.cms.plateau.reearth.io/assets/68/ba54f0-1109-4777-8882-2114b159905b/13113_shibuya-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod1/tileset.json",
+      "ubldLod4Url": "https://assets.cms.plateau.reearth.io/assets/ea/284655-a1e2-46c1-bdb5-ee4a66af67a3/13113_shibuya-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod4/tileset.json",
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（渋谷区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/0d/061657-b279-457b-a995-62d3c5b2b1a5/13113_shibuya-ku_pref_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "古川水系渋谷川・古川・目黒川水系目黒川・呑川水系呑川・立会川水系立会川・内川水系内川（都道府県管理区間）（渋谷区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/4c/c966fa-c3a2-4220-b4ec-83b38d7da311/13113_shibuya-ku_pref_2025_citygml_1_op_fld_pref_furukawa_shibuyagawa-furukawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "城南地区河川流域（都道府県管理区間）（渋谷区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/30/59d288-1349-4203-91fb-c2f7a3922a36/13113_shibuya-ku_pref_2025_citygml_1_op_fld_pref_jonan-chiku_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（渋谷区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/58/f5365c-0362-4e76-baba-30b328b9b555/13113_shibuya-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": null,
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/8a/6c3f79-9aab-454e-acd8-6ead34300e66/13113_shibuya-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/8c/e32d25-4532-43b4-9523-029812474e78/13113_shibuya-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/e2/2632af-298d-4159-b58d-205ed1df1d8d/13113_shibuya-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ad/db55da-807b-459e-8c56-0e7f77c9d75f/13113_shibuya-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ef/bcd331-ca09-4d22-9ade-6dbe383e1e5c/13113_shibuya-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/e2/2632af-298d-4159-b58d-205ed1df1d8d/13113_shibuya-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/e2/9bbcd7-c038-4875-b73b-fb892d9a702d/13113_shibuya-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/e8/b33faa-3afe-4e07-b4e0-76cbb083d983/13113_shibuya-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/bc/792f7c-4a70-4ca3-a211-c7f5b68f9120/13113_shibuya-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/2e/09e176-b952-4a40-bb80-c8c35283806f/13113_shibuya-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/43/3b7569-4856-42d6-8bab-8b6659c0036a/13113_shibuya-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/3c/1ae4c6-1ef2-4752-887c-f5ea4f535c62/13113_shibuya-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/3c/7f9cce-0e84-4a54-b8d9-6523c89ca5d6/13113_shibuya-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [
+        {
+          "name": "地下街データを活用したナビゲーションシステムv2.0/渋谷駅西口地下歩道（渋谷区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/ae/508f8a-0e19-4be2-bdcc-a21483d44575/uc24-13_shibuyaku_chikagai/tileset.json"
+        }
+      ],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "ubld",
+        "urf",
+        "usecase",
+        "veg",
+        "wtr"
+      ]
     },
     {
       "wardCode": "13114",
@@ -215,34 +1130,961 @@
       "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/b7/d791c7-3f75-4050-b8bd-73bdc13b7b06/13114_nakano-ku_pref_2025_citygml_1_op_bldg_3dtiles_13114_nakano-ku_lod2_no_texture/tileset.json",
       "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/00/0bafbd-0652-4f11-ab1f-ca88d81a98a7/13114_nakano-ku_pref_2025_citygml_1_op_bldg_3dtiles_13114_nakano-ku_lod1/tileset.json",
       "bridLod2Url": null,
+      "bridLod3Url": null,
       "frnLod3Url": null,
       "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/98/907332-c134-4908-b890-a984769c70f1/13114_nakano-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
       "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/53/bac53a-130c-42cb-b02b-063825ee2ede/13114_nakano-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/2b/60f4fb-ef8a-4431-a023-c3152da2348c/13114_nakano-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/12/829a50-f2b0-4fcc-9bf7-4c4be8758ff4/13114_nakano-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（中野区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/60/f43d45-f6e1-4e9f-9578-135c630c9bce/13114_nakano-ku_pref_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（中野区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/90/585930-f5a4-4e06-8c93-22148c0d512c/13114_nakano-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": null,
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/8a/ffb843-8429-4a16-90da-3d2d9cdc2295/13114_nakano-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
       "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/70/76a8aa-a308-4050-b7ae-6a62af2a88c1/13114_nakano-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
-      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c4/756b22-d2cb-443c-917d-d429b7908bfb/13114_nakano-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/1e/0deb86-38bf-40cc-b15b-42b73827c80c/13114_nakano-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/d9/40e036-37b1-4201-b43c-9b9bed6d91fb/13114_nakano-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c4/756b22-d2cb-443c-917d-d429b7908bfb/13114_nakano-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/90/f41863-3d63-416f-add1-16b3d071b572/13114_nakano-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/7f/39c4a1-61c5-4a3f-9662-d5df7fa39ac8/13114_nakano-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/2d/2e2201-e750-45a0-8e48-bc54b5a45098/13114_nakano-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/6d/7b02fa-5b8b-45af-8153-b6dcce0e1d5f/13114_nakano-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/1c/2901a1-6d75-4e52-aaf7-be9938f1013e/13114_nakano-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/8e/a173ac-72d2-4e52-b202-277c5b4b54c5/13114_nakano-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/ed/ed7433-5294-4e20-9926-eec4aa10f430/13114_nakano-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "emergency_route",
+        "fld",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13115",
+      "wardName": "杉並区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/df/8baea0-cf08-472e-a3fe-ae42aa939560/13115_suginami-ku_city_2025_citygml_1_op_bldg_3dtiles_13115_suginami-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/e2/1fef96-52b5-4de3-9431-51e020f5c02c/13115_suginami-ku_city_2025_citygml_1_op_bldg_3dtiles_13115_suginami-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/fe/edc7a4-9189-4579-ad90-3648f112f275/13115_suginami-ku_city_2025_citygml_1_op_bldg_3dtiles_13115_suginami-ku_lod1/tileset.json",
+      "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/b0/08a60c-a65a-44d8-bf1b-410513157cb9/13115_suginami-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": "https://assets.cms.plateau.reearth.io/assets/2b/47a2bb-ea7f-40ac-8c6a-dba215c471e5/13115_suginami-ku_pref_2025_citygml_1_op_brid_3dtiles_lod3/tileset.json",
+      "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/f5/5c6aad-103b-4d40-99bc-b80fa18b07d0/13115_suginami-ku_city_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/4a/5202a6-7fed-4a1b-a5d0-504b877f8d33/13115_suginami-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/2d/ea5d52-e3ba-4cd4-a599-6a8f52ebe68b/13115_suginami-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/cf/45fb5b-580f-41af-84bf-527b39d2c8e5/13115_suginami-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/e4/191a01-f3de-41d1-b4d1-718d52ff3722/13115_suginami-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（杉並区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/11/0f345b-f134-4d83-9bd6-08e1227efd38/13115_suginami-ku_pref_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "城南地区河川流域（都道府県管理区間）（杉並区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/f2/191fc1-72c6-4462-ade3-11b3e1864832/13115_suginami-ku_pref_2025_citygml_1_op_fld_pref_jonan-chiku_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（杉並区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/00/8e22cc-15ae-4451-b58c-183daee52fee/13115_suginami-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": null,
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ac/c1f117-bdd5-4446-b78b-175bb8553ac0/13115_suginami-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/13/b63dc4-60f6-4dce-8e86-2b886ba2c2db/13115_suginami-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c5/3812c7-11c9-409c-936d-4177f9fd5167/13115_suginami-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/5a/4b2591-ff1c-43e3-866b-862bf104571c/13115_suginami-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/9c/d137e8-d91d-4dd5-8714-1a7b2f696dd7/13115_suginami-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/63/985791-6426-4aac-b818-44176d73b25c/13115_suginami-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/f5/915766-f202-4cbd-94af-17b35ba7941f/13115_suginami-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/bb/fe1501-a4ad-448d-a1fe-14c25d391750/13115_suginami-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/69/95cbf6-93fa-47a7-adfc-1ebf557631d3/13115_suginami-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/85/43bb60-9f98-4d77-be43-1a6c56efb07a/13115_suginami-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/23/7b1ca9-bf46-4f09-b8b5-7495bd02f8bd/13115_suginami-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/de/846c23-e374-4c3e-8cbc-dde2ea360be9/13115_suginami-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [
+        {
+          "name": "阿佐ヶ谷駅北東地区の主要生活道路及び無電柱化等基盤整備/建物データ（杉並区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/81/555b76-598c-4a56-a63f-9b3c27df1193/13115_suginami-ku_city-milt_2024_citygml_1_op_bldg_3dtiles_13115_suginami-ku_lod3/tileset.json"
+        },
+        {
+          "name": "阿佐ヶ谷駅北東地区の主要生活道路及び無電柱化等基盤整備/現況道路データ（杉並区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/15/7cbc08-c4d0-433f-9c88-06654b501fc8/13115_suginami-ku_city-milt_2024_citygml_1_op_tran_3dtiles_13115_suginami-ku_lod3/tileset.json"
+        },
+        {
+          "name": "阿佐ヶ谷駅北東地区の主要生活道路及び無電柱化等基盤整備/計画道路データ（杉並区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/cc/63454c-bd1a-4707-a0da-a1d66b19b5c5/13115_suginami-ku_city-milt_2024_citygml_1_op_tran_plan_3dtiles_13115_suginami-ku_lod3/tileset.json"
+        }
+      ],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "usecase",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13116",
+      "wardName": "豊島区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/a6/85dfbe-994a-4da4-90fc-ec7f4661d469/13116_toshima-ku_pref_2025_citygml_1_op_bldg_3dtiles_13116_toshima-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/00/c773a5-1b08-48bc-9f65-958952afd4db/13116_toshima-ku_pref_2025_citygml_1_op_bldg_3dtiles_13116_toshima-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/0a/f58fff-4c1a-429e-a626-efb32d7423ed/13116_toshima-ku_pref_2025_citygml_1_op_bldg_3dtiles_13116_toshima-ku_lod1/tileset.json",
+      "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/5b/cc050f-ae8e-42ac-94a4-76a82582f2d4/13116_toshima-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
+      "frnLod3Url": "https://assets.cms.plateau.reearth.io/assets/c0/c75580-f382-4dc6-8c50-97900c3cbfcb/13116_toshima-ku_pref_2025_citygml_1_op_frn_3dtiles_lod3/tileset.json",
+      "vegTreeLod3Url": "https://assets.cms.plateau.reearth.io/assets/9d/5736f3-ce9d-4498-981a-606b4e33f9b2/13116_toshima-ku_pref_2025_citygml_1_op_veg_SolitaryVegetationObject_3dtiles_lod3/tileset.json",
+      "vegCoverLod3Url": "https://assets.cms.plateau.reearth.io/assets/dd/765a11-e234-4c93-b305-c61fd0f9bbe9/13116_toshima-ku_pref_2025_citygml_1_op_veg_PlantCover_3dtiles_lod3/tileset.json",
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/37/5e7970-f888-4fb0-8d26-d1c9a5dbb9b6/13116_toshima-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/38/08ee01-30ae-44a2-a31e-b56b47527b02/13116_toshima-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/b8/0a885e-ba5c-4201-9b31-0983869268e1/13116_toshima-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/8c/25b272-188f-4743-bed6-54ef2fe0713f/13116_toshima-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": "https://assets.cms.plateau.reearth.io/assets/b6/e160ff-c6a8-414b-9cc7-d0c9c19765e9/13116_toshima-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod1/tileset.json",
+      "ubldLod4Url": "https://assets.cms.plateau.reearth.io/assets/d0/b74723-d536-4f18-89fd-1770b143041f/13116_toshima-ku_pref_2025_citygml_1_op_ubld_3dtiles_lod4/tileset.json",
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（豊島区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/e1/18aac6-e3b8-4778-9037-3902a296352e/13116_toshima-ku_pref_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（豊島区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/2b/97fd3c-58c3-48b5-a1b8-2095d0a7af46/13116_toshima-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "石神井川・白子川流域（都道府県管理区間）（豊島区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/59/448de9-4ee9-4648-b97b-64e72d6c74cd/13116_toshima-ku_pref_2025_citygml_1_op_fld_pref_shakujiigawa-shirakogawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（豊島区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/3b/df89dc-2127-4a78-983a-ef9ba086a12a/13116_toshima-ku_pref_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": null,
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/40/6f52b0-fd38-4795-b4cb-382939553ed3/13116_toshima-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/7e/bee93e-5c1a-4cac-af51-a34948e872ce/13116_toshima-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/9f/d90694-a559-4462-9ed3-68258d2b3ae2/13116_toshima-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/bf/fd627e-166a-4add-bee2-1bf90a1824b7/13116_toshima-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/74/acfe4a-5a5b-4ed3-937e-b4ff3f4a3780/13116_toshima-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/87/dae9cf-8ac1-4206-b74b-52af48ebde24/13116_toshima-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/9a/661ed4-189a-4ba8-8e2e-cf4e8dfdd2a4/13116_toshima-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/7e/b1db5b-fdb2-414d-bb81-d15ffbbf6cbc/13116_toshima-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/e8/fd417e-b232-4b35-aefe-0bf486fece7c/13116_toshima-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/cf/2145b2-23b8-4035-9923-7937a7709d15/13116_toshima-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/a7/1cc8df-b33b-4564-9aee-93fd29833da3/13116_toshima-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/27/6e8a80-f841-4929-b16a-cacb604a72dc/13116_toshima-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "frn",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "ubld",
+        "urf",
+        "veg",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13117",
+      "wardName": "北区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/fc/e0156d-7dbe-45a0-a379-0d62ae2348d8/13117_kita-ku_pref_2025_citygml_1_op_bldg_3dtiles_13117_kita-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/31/7809c7-4856-4b02-9667-43769ada845b/13117_kita-ku_pref_2025_citygml_1_op_bldg_3dtiles_13117_kita-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/ee/037a59-2e97-441b-b5bc-5744fac3b327/13117_kita-ku_pref_2025_citygml_1_op_bldg_3dtiles_13117_kita-ku_lod1/tileset.json",
+      "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/1e/ce2c79-2a2e-45bb-8a2f-066dfcc45e0f/13117_kita-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/52/2243c9-c9e8-4a38-a4c8-00a206805a17/13117_kita-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/e8/fe4f69-1724-4cbb-9894-08b849e88906/13117_kita-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/32/252853-2c3d-4cac-99e2-19a6c49fb17f/13117_kita-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/23/82a52b-8ef8-4872-8a2c-d259e136fe29/13117_kita-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "荒川水系入間川（国管理区間）（北区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b6/fb080e-6437-4a8b-adb9-87bc566396e4/13117_kita-ku_pref_2025_citygml_1_op_fld_natl_arakawa_irumagawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "荒川水系石神井川・白子川（都道府県管理区間）（北区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/19/cb84ff-9c6f-4abb-9d42-c836d9232009/13117_kita-ku_pref_2025_citygml_1_op_fld_pref_arakawa_shakujiigawa-shirakogawa-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "荒川水系隅田川・新河岸川（都道府県管理区間）（北区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/fc/fab18a-cb82-460e-a5f8-964afd5e778b/13117_kita-ku_pref_2025_citygml_1_op_fld_pref_arakawa_sumidagawa-shingashigawa-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（北区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/03/c04116-2e39-4c72-9905-1e997585f186/13117_kita-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/9a/0c476a-3825-4b8a-b399-b12d18851c7f/13117_kita-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/d4/f37404-cabc-4bc5-abf5-6c3f96471c21/13117_kita-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/1a/6047b5-4996-4d74-ad74-4d90b248700d/13117_kita-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/94/3e0ccd-fd26-4696-bd82-155c4bd2622e/13117_kita-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/69/007fb7-7f1b-4f75-9680-6e280bebb9a9/13117_kita-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/18/e5fb1f-bcbb-4467-acf9-bc9f44860afa/13117_kita-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/14/ae0a80-8518-4d93-adf1-ff38cd83053f/13117_kita-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/9b/6a6a83-2808-49b4-b4b6-465463269362/13117_kita-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/60/ef78f9-ff48-4957-b065-eb45a6b937cc/13117_kita-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/b9/c694a3-ae5f-48e3-9069-6964a8bd9070/13117_kita-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/de/662d5b-af0a-4d15-b835-ddd7d9673116/13117_kita-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/58/95fe20-9f3f-481a-b284-9a0842a10cf8/13117_kita-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/44/e5cf9e-d482-4d90-8091-f53282def5e3/13117_kita-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "usecase",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13118",
+      "wardName": "荒川区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/0f/762e7a-da56-427d-827b-2c9dfc29edab/13118_arakawa-ku_pref_2025_citygml_1_op_bldg_3dtiles_13118_arakawa-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/14/3bfbb7-a021-4fc4-95e7-7a4f6d8c4e2a/13118_arakawa-ku_pref_2025_citygml_1_op_bldg_3dtiles_13118_arakawa-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/78/8d45f8-5c53-4150-88ec-4ea19d2bf34b/13118_arakawa-ku_pref_2025_citygml_1_op_bldg_3dtiles_13118_arakawa-ku_lod1/tileset.json",
+      "bridLod2Url": null,
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/02/997f98-b54a-4a22-a470-7c0d4a47d550/13118_arakawa-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": null,
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/fb/eceb54-ac93-45b4-bf5d-3bf6bc3ed58e/13118_arakawa-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/86/65d09f-b98e-47bf-87e9-5fac70e1869e/13118_arakawa-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "荒川水系石神井川・白子川（都道府県管理区間）（荒川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/ba/c88c59-a986-4f89-9acf-ce4baa57f9b4/13118_arakawa-ku_pref_2025_citygml_1_op_fld_pref_arakawa_shakujiigawa-shirakogawa-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（荒川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/14/ff1fda-d6d5-48a7-9712-30e330540991/13118_arakawa-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "石神井川・白子川流域（都道府県管理区間）（荒川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/73/8b066d-ce15-418f-915a-8cbdac9205d1/13118_arakawa-ku_pref_2025_citygml_1_op_fld_pref_shakujiigawa-shirakogawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "隅田川・新河岸川流域（都道府県管理区間）（荒川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/20/c1bd4e-8a98-407b-b144-856c5f3e35d4/13118_arakawa-ku_pref_2025_citygml_1_op_fld_pref_sumidagaw-shingashigawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/0c/2dc370-c735-4289-bbad-0ffac1353e4c/13118_arakawa-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/2e/98c710-bc56-4dd4-bf62-f36da8123c7c/13118_arakawa-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/31/74fa91-6386-4626-9579-49569d6c83ce/13118_arakawa-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/b1/dfd0f2-789e-4af8-9669-a4825459d9fe/13118_arakawa-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ef/8d3c3e-5ccb-451c-9649-47a4c8c8d1f3/13118_arakawa-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c8/2f11b1-58da-4673-912a-1e0f293d5c1a/13118_arakawa-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/a4/78ba14-d2b5-4e52-8e6f-66b2afd51e3e/13118_arakawa-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/7d/287fd7-c226-4a21-9ff7-abbb12cbd67f/13118_arakawa-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/bd/0c307f-7fdc-4a60-95ed-4a846524f328/13118_arakawa-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/f4/56ac68-ba41-416f-bd8e-77f1ed136778/13118_arakawa-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/a0/eba0a0-1869-4544-a598-e91d8ac76de9/13118_arakawa-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/74/ba9150-872e-4998-8e5f-5e2070c5b5e6/13118_arakawa-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/1b/d95273-228a-42d3-8738-5cc01a1facf5/13118_arakawa-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "emergency_route",
+        "fld",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13119",
+      "wardName": "板橋区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/17/6b90ce-370e-4787-9c83-4c7905d0d82a/13119_itabashi-ku_pref_2025_citygml_1_op_bldg_3dtiles_13119_itabashi-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/fa/9dd850-4b6b-4c55-b32e-081a5f23c8da/13119_itabashi-ku_pref_2025_citygml_1_op_bldg_3dtiles_13119_itabashi-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/34/ef93b7-ac60-45f8-84be-b7985d8c06fb/13119_itabashi-ku_pref_2025_citygml_1_op_bldg_3dtiles_13119_itabashi-ku_lod1/tileset.json",
+      "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/76/bc7525-33a5-4f84-8d14-b4466cb9ee6f/13119_itabashi-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/7b/66871a-b65a-4080-acdc-e86ba08a6a70/13119_itabashi-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/7e/89ecd5-95a5-4de3-b279-e0fd8a6bf0ca/13119_itabashi-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/c2/a6adc3-08bd-4dc8-bb74-20d92155aa8b/13119_itabashi-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/0e/73c074-767c-4ad8-b834-3b8de56e6af2/13119_itabashi-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "荒川水系入間川（国管理区間）（板橋区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b8/a367d1-88cc-42fc-8104-671308ac645c/13119_itabashi-ku_pref_2025_citygml_1_op_fld_natl_arakawa_irumagawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "荒川水系石神井川・白子川（都道府県管理区間）（板橋区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/78/4bf18e-774c-4681-8ad8-78dd795b5037/13119_itabashi-ku_pref_2025_citygml_1_op_fld_pref_arakawa_shakujiigawa-shirakogawa-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "荒川水系隅田川・新河岸川（都道府県管理区間）（板橋区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/fc/2d84e9-1578-4ead-8cde-ae9b69568156/13119_itabashi-ku_pref_2025_citygml_1_op_fld_pref_arakawa_sumidagawa-shingashigawa-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "石神井川・白子川流域（都道府県管理区間）（板橋区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/12/994f40-e6db-46f0-ae6b-b4b8ac449e7f/13119_itabashi-ku_pref_2025_citygml_1_op_fld_pref_shakujiigawa-shirakogawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/2b/cbb3c7-9953-49ae-8100-2f40a85fe6ef/13119_itabashi-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/f7/6bfa06-89d8-4c88-b9fe-20dce1ebe1bd/13119_itabashi-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/b0/b0c6cf-0901-4896-86c8-a61be80b9e73/13119_itabashi-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/f9/dda66a-defc-444d-af97-9607afe733ce/13119_itabashi-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c3/e7faf3-7324-4aa9-b3a2-32bc208cc364/13119_itabashi-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/43/76c5f5-1109-48be-b25c-c769c34a0bb1/13119_itabashi-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/48/223159-1f7e-46b1-b070-60ecee15143a/13119_itabashi-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/55/21bceb-4961-4be3-8538-0e1f7cdd2b44/13119_itabashi-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/c0/aba104-d43f-4544-b11b-f59bccf7afad/13119_itabashi-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/be/f6b570-0518-4826-b4e8-698aacb65aaa/13119_itabashi-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/b1/497bf1-94f5-44ef-a396-26fe4092c680/13119_itabashi-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/21/46cda3-a450-44ba-81d0-b332970d9f35/13119_itabashi-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/c4/0ce28c-a46e-46d6-8575-6f2b817d6542/13119_itabashi-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "htd",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13120",
+      "wardName": "練馬区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/1b/b26cf7-16e5-41a8-8867-7e4cccbb9d10/13120_nerima-ku_pref_2025_citygml_1_op_bldg_3dtiles_13120_nerima-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/e2/1a7f05-4810-4330-a66d-24956da0040b/13120_nerima-ku_pref_2025_citygml_1_op_bldg_3dtiles_13120_nerima-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/77/4ec481-2b86-4654-a600-95a52471d540/13120_nerima-ku_pref_2025_citygml_1_op_bldg_3dtiles_13120_nerima-ku_lod1/tileset.json",
+      "bridLod2Url": null,
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/ef/d7dee9-22ab-4112-b1b7-0ab48e20a060/13120_nerima-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": null,
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/e8/d1c608-12ad-4f94-ab8f-7534cdc7b0b0/13120_nerima-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/e7/77644e-4000-4a7d-bf3f-883f9346390d/13120_nerima-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "荒川水系神田川流域（都道府県管理区間）（練馬区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/e4/831b40-82bc-4c54-a558-64aaa21e410d/13120_nerima-ku_pref_2025_citygml_1_op_fld_pref_arakawa_kandagawa-zenpukujigawa-etc-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "荒川水系石神井川・白子川（都道府県管理区間）（練馬区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/f7/b003f4-bce2-4c0d-bedd-3e1df5bf7f9b/13120_nerima-ku_pref_2025_citygml_1_op_fld_pref_arakawa_shakujiigawa-shirakogawa-2_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "神田川流域（都道府県管理区間）（練馬区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/bb/40dc3f-d7c1-41ba-bede-ac7c70ed7367/13120_nerima-ku_pref_2025_citygml_1_op_fld_pref_kandagawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "石神井川・白子川流域（都道府県管理区間）（練馬区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/d0/33d1b7-3743-44b9-b5e8-5b0911f420a8/13120_nerima-ku_pref_2025_citygml_1_op_fld_pref_shakujiigawa-shirakogawa-ryuiki_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": null,
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/8c/dd2e84-d7b2-441d-8450-24ea96fc66be/13120_nerima-ku_pref_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/2d/4c8987-4f03-4e09-9c01-d1ab43bdfab3/13120_nerima-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/13/d45ba6-681d-437f-943c-8a904f5c77cc/13120_nerima-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/19/7bba89-efa0-48d8-942e-90c530053797/13120_nerima-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/2d/a490a6-b26d-495e-85ad-4196ffbfb6f2/13120_nerima-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/a7/6c5e96-2247-478f-8c15-cdc1853ebfb0/13120_nerima-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/9f/c79647-ec4e-45ff-a680-c1ab30fe08e4/13120_nerima-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/92/a8faff-a4a6-4cc8-b8a1-31377ddb4f48/13120_nerima-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/0d/7e0130-0410-416d-95b5-d83378ea4907/13120_nerima-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/78/220b40-8b7d-401e-aa68-65870ca737e2/13120_nerima-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/61/e07ad7-4d6d-45f4-b118-34283b97026f/13120_nerima-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/3a/bc662b-23e4-41a5-94d4-84f041291b94/13120_nerima-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "emergency_route",
+        "fld",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13121",
+      "wardName": "足立区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/07/090a83-e971-41f3-afee-9bddaa166c29/13121_adachi-ku_pref_2025_citygml_1_op_bldg_3dtiles_13121_adachi-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/60/d9f227-68b4-41a4-a893-8b56bb826f3b/13121_adachi-ku_pref_2025_citygml_1_op_bldg_3dtiles_13121_adachi-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/72/13a360-c4cd-41e6-bcf8-7064c1090069/13121_adachi-ku_pref_2025_citygml_1_op_bldg_3dtiles_13121_adachi-ku_lod1/tileset.json",
+      "bridLod2Url": null,
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/86/86570b-fedc-4fd5-9b0b-c0e4c323632b/13121_adachi-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": null,
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/85/2ba103-1eb7-42b1-9556-06802cc0e170/13121_adachi-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/9e/b86e17-fe5d-4def-809a-13fac0939420/13121_adachi-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "利根川水系綾瀬川（国管理区間）（足立区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/97/047107-748d-41d9-9d4d-e0dc572d1665/13121_adachi-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_ayasegawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "利根川水系江戸川（国管理区間）（足立区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/46/15edf6-3958-4bbd-ae0e-84304c900b36/13121_adachi-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_edogawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "利根川水系中川（国管理区間）（足立区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/c0/57d828-4043-4981-b60e-a2035df35d93/13121_adachi-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_nakagawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "利根川水系利根川（国管理区間）（足立区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b8/3b51aa-f7b2-46c2-b381-66a9b89c61cb/13121_adachi-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_tonegawa_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/ab/cf7fcc-e2b6-491c-9940-c6d071a3b359/13121_adachi-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": null,
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/77/69f549-6725-4170-8939-648639857051/13121_adachi-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/34/3ccd5b-8015-4629-85eb-98ecaf04e0ea/13121_adachi-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/1c/31b300-f286-4a43-9858-2eecf2b61649/13121_adachi-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/67/913b6f-3d48-477e-8499-8f5d384ce6a6/13121_adachi-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/b7/57addf-9a75-4325-973d-57c9cf6dd58e/13121_adachi-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/7d/f9b82d-ec43-4cfb-ba42-8a24056f99b6/13121_adachi-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/5c/d77122-0273-4849-add4-19650898412f/13121_adachi-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/93/0c8f66-082e-4d0d-83b3-1240528d76c8/13121_adachi-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/c5/892f15-c143-4de4-bef7-7b09fdce0610/13121_adachi-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/cf/d4b997-bc32-468b-ad71-08a9924dc8bb/13121_adachi-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/c9/36b720-c703-4e12-8e93-1a8481b76ea6/13121_adachi-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "emergency_route",
+        "fld",
+        "htd",
+        "landmark",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13122",
+      "wardName": "葛飾区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/75/8a1ab9-084d-4d29-9ac9-3591a73267c8/13122_katsushika-ku_pref_2025_citygml_1_op_bldg_3dtiles_13122_katsushika-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/61/269e0d-405d-47e6-a28d-b955dfef8d34/13122_katsushika-ku_pref_2025_citygml_1_op_bldg_3dtiles_13122_katsushika-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/a6/2a8fdb-8b94-4216-8350-b8be0dad54d4/13122_katsushika-ku_pref_2025_citygml_1_op_bldg_3dtiles_13122_katsushika-ku_lod1/tileset.json",
+      "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/21/b0b954-a670-4c5b-97a8-128c8e8777f1/13122_katsushika-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/ab/6801c9-02d9-4427-8748-bb8bc37b42f4/13122_katsushika-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": null,
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/cc/92b4a9-4ac7-49e5-8e9c-c47aa13048b5/13122_katsushika-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/0b/0e9894-84a5-44c6-9fa7-71aef41d8aaf/13122_katsushika-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "利根川水系綾瀬川（国管理区間）（葛飾区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/d9/a1e1ec-dc90-4b3e-8334-27b9159e48c2/13122_katsushika-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_ayasegawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "利根川水系江戸川（国管理区間）（葛飾区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/c3/9a8259-69b0-491e-9dfc-45b758df76e2/13122_katsushika-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_edogawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "利根川水系中川（国管理区間）（葛飾区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/c0/a24ad2-6dfb-4c90-bf11-bed89f66eb7e/13122_katsushika-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_nakagawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "利根川水系利根川（国管理区間）（葛飾区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/10/b167cc-4c08-406c-906f-ebe4edfa31d5/13122_katsushika-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_tonegawa_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/b9/ab33c4-955d-4d22-8226-2d07c8ee7fa7/13122_katsushika-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": null,
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/45/8ac798-6eda-4cf7-a580-93139513467b/13122_katsushika-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/a9/1c52f8-ba61-41f9-a08b-917581b3844b/13122_katsushika-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ab/a35390-193c-425b-aae3-5bdc1519852d/13122_katsushika-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/0e/abaa52-b75b-481e-afbe-fbbddef982c7/13122_katsushika-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/06/28e3e9-bd89-484c-ae95-731db3eda911/13122_katsushika-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/74/5cd44b-be33-4e8f-a8b3-cc8bceea9d7c/13122_katsushika-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/65/1d3932-4b16-4347-bfdd-ccc482262e8a/13122_katsushika-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/d0/71ecfa-5ff2-4220-89cc-ece79cb9f3a6/13122_katsushika-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/fc/dc4ef4-b1da-4f9c-b39d-2e886814fefa/13122_katsushika-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/3d/fdc959-c9a3-441d-879f-7519d4e23181/13122_katsushika-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/ac/a94313-9721-43eb-94cf-dbac20b816d8/13122_katsushika-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "htd",
+        "landmark",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "13123",
+      "wardName": "江戸川区",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/ab/8f247e-adad-49c8-8ead-038bf23c8f00/13123_edogawa-ku_pref_2025_citygml_1_op_bldg_3dtiles_13123_edogawa-ku_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/ca/d926ee-b9fd-44af-9643-e5f49bdf584a/13123_edogawa-ku_pref_2025_citygml_1_op_bldg_3dtiles_13123_edogawa-ku_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/47/58c2c1-5c6f-492a-b887-d00276dd2703/13123_edogawa-ku_pref_2025_citygml_1_op_bldg_3dtiles_13123_edogawa-ku_lod1/tileset.json",
+      "bridLod2Url": "https://assets.cms.plateau.reearth.io/assets/77/6debd9-9f7e-448f-bb8c-dd3a36d49920/13123_edogawa-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2/tileset.json",
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": "https://assets.cms.plateau.reearth.io/assets/ca/2725c3-30a8-432e-906d-47faa542fbf5/13123_edogawa-ku_pref_2025_citygml_1_op_wtr_3dtiles_lod1/tileset.json",
+      "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/d9/117dc3-9ec4-47b6-9bfb-b9f82ee54c4b/13123_edogawa-ku_pref_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/ac/c3df1e-b5a3-4523-8a13-e9170cb578cb/13123_edogawa-ku_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": "https://assets.cms.plateau.reearth.io/assets/66/a420a9-0992-4546-a076-2b243c1a94f6/13123_edogawa-ku_pref_2025_citygml_1_op_tran_mvt_lod2/{z}/{x}/{y}.mvt",
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "利根川水系江戸川（国管理区間）（江戸川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/6f/c1dad8-2ab9-4d3c-898d-618435c36035/13123_edogawa-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_edogawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "利根川水系中川（国管理区間）（江戸川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/0b/5a10a6-b8c5-45a5-bbfe-f86146ec7fe2/13123_edogawa-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_nakagawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "利根川水系利根川（国管理区間）（江戸川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/e8/6d9b9b-52a0-4d1a-bdcd-baa7c056aa96/13123_edogawa-ku_pref_2025_citygml_1_op_fld_natl_tonegawa_tonegawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "江東内部河川流域（都道府県管理区間）（江戸川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/19/35160e-fa66-4700-be92-034ac4238372/13123_edogawa-ku_pref_2025_citygml_1_op_fld_pref_koto-naibu_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/2d/d3c438-ed77-45bb-b031-a80ed22f10b0/13123_edogawa-ku_pref_2025_citygml_1_op_htd_13_2_3dtiles_no_texture/tileset.json",
+      "tnmUrl": null,
+      "ifldUrl": null,
+      "lsldMvtUrl": null,
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/60/28922d-1702-4fed-b8ff-68da6def4eec/13123_edogawa-ku_pref_2025_citygml_1_op_urf_UseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/fa/b9dc6f-175c-4772-97b7-fc25bd5999fa/13123_edogawa-ku_pref_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/99/dde4f1-277d-48f9-892f-a818c02d7ab6/13123_edogawa-ku_pref_2025_citygml_1_op_urf_HeightControlDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": null,
+      "urfLandscapeZoneMvtUrl": null,
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/f3/fbb242-0865-4d51-a083-7da075f682a3/13123_edogawa-ku_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": "https://assets.cms.plateau.reearth.io/assets/48/2efcf2-ec93-4340-bd4a-60549c8d7002/13123_edogawa-ku_pref_2025_citygml_1_op_area_Zone_mvt/{z}/{x}/{y}.mvt",
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/f1/54e0e4-492b-4954-b219-b98152e3a571/13123_edogawa-ku_pref_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/ac/ce6d3b-1f7b-436c-a5b6-b95057a5bf72/13123_edogawa-ku_pref_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/f0/7a7f4b-0f41-4b7c-a72d-4d84a50723ed/13123_edogawa-ku_pref_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/e8/2830f0-1e94-4b67-841f-5d8fe5b1ba49/13123_edogawa-ku_pref_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/24/3eacfc-5799-4390-bb02-17bd06faf574/13123_edogawa-ku_pref_2023_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/ac/21724a-c00b-403f-b70a-06db4ee4bf63/13123_edogawa-ku_pref_2023_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/aa/5c847e-c419-4000-881d-96e17580a50a/13123_edogawa-ku_pref_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [
+        {
+          "name": "高潮/浸水継続時間最大（江戸川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/ae/5ac114-3a8f-4f1b-9aee-95b92da334b3/13123_edogawa-ku_city_2023_citygml_1_htd_13_2_3dtiles/tileset.json"
+        },
+        {
+          "name": "高潮/浸水継続時間最大（テクスチャなし）（江戸川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/ab/efd06e-0ee6-468a-ba0d-eaaf5ce35f45/13123_edogawa-ku_city_2023_citygml_1_htd_13_2_3dtiles_no_texture/tileset.json"
+        },
+        {
+          "name": "高潮/浸水深最大（江戸川区）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/24/374610-c803-405c-bff8-cdf0434d2b07/13123_edogawa-ku_city_2023_citygml_1_htd_13_3_3dtiles/tileset.json"
+        }
+      ],
+      "datasetTypeCodes": [
+        "area",
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "htd",
+        "landmark",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tran",
+        "urf",
+        "usecase",
+        "wtr"
+      ]
+    },
+    {
+      "wardCode": "14204",
+      "wardName": "鎌倉市",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/fe/641541-cf5c-42a9-bcb8-532d159db8c9/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/0b/89cea0-eaae-40c2-9707-84c01ef3a6c9/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/df/c163a1-13a3-4d1b-a8b0-4e07f949e091/14204_kamakura-shi_city_2024_citygml_1_op_bldg_3dtiles_lod1/tileset.json",
+      "bridLod2Url": null,
+      "bridLod3Url": null,
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": null,
+      "tranLod3Url": null,
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/60/b2b720-bceb-433d-8f75-47c0ee7dbcc9/14204_kamakura-shi_city_2024_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": null,
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "神戸水系神戸川（都道府県管理区間）（鎌倉市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/40/02262a-5793-403c-b6c0-53192db7e11f/14204_kamakura-shi_city_2024_citygml_1_op_fld_pref_godogawa_godogawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "滑川水系滑川（都道府県管理区間）（鎌倉市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/0d/18d9fe-fe11-49c5-a178-87c2a30c1156/14204_kamakura-shi_city_2024_citygml_1_op_fld_pref_namerigawa_namerigawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "境川水系境川・柏尾川・平戸永谷川・阿久和川・名瀬川・いたち川・舞岡川・宇田川・和泉川・小松川・本沢（都道府県管理区間）（鎌倉市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/f4/4ac60c-493b-42dd-997a-af6cf90dfbba/14204_kamakura-shi_city_2024_citygml_1_op_fld_pref_sakaigawa_sakaigawa-kashiogawa-etc_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/17/eb2b49-a0bc-46f6-bcc0-1a216095fdee/14204_kamakura-shi_city_2024_citygml_1_op_htd_14_1_3dtiles_no_texture/tileset.json",
+      "tnmUrl": "https://assets.cms.plateau.reearth.io/assets/8d/83c9b7-75cd-4e57-9072-d7e556483eea/14204_kamakura-shi_city_2024_citygml_1_op_tnm_14_1_3dtiles_no_texture/tileset.json",
+      "ifldUrl": "https://assets.cms.plateau.reearth.io/assets/25/5cc514-19b7-4731-a7fc-7af4ccdc1351/14204_kamakura-shi_city_2024_citygml_1_op_ifld_14_1_3dtiles_no_texture/tileset.json",
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ba/24df0b-a0df-4ca9-9099-71edbf3576c2/14204_kamakura-shi_city_2024_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/16/0983e7-b8d1-48e2-866b-cebcab060072/14204_kamakura-shi_city_2024_citygml_1_op_urf_HighLevelUseDistrict_mvt/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/b8/e518ec-d0b7-471e-a327-3ad5dc51a5c3/14204_kamakura-shi_city_2024_citygml_1_op_urf_FirePreventionDistrict_mvt/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": "https://assets.cms.plateau.reearth.io/assets/f8/67e32c-70bb-43b1-948c-5498938a0c28/14204_kamakura-shi_city_2024_citygml_1_op_urf_HeightControlDistrict_mvt/{z}/{x}/{y}.mvt",
+      "urfScenicDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/ff/2ff7b1-18b1-45c7-bc31-74fd31294ce2/14204_kamakura-shi_city_2024_citygml_1_op_urf_ScenicDistrict_mvt/{z}/{x}/{y}.mvt",
+      "urfLandscapeZoneMvtUrl": "https://assets.cms.plateau.reearth.io/assets/31/58bd8a-dd0c-4be6-96c8-952c5fedf070/14204_kamakura-shi_city_2024_citygml_1_op_urf_LandscapeZone_mvt/{z}/{x}/{y}.mvt",
+      "urfHistoricalLandscapeMvtUrl": "https://assets.cms.plateau.reearth.io/assets/23/6ea231-e89d-4421-a9db-894be1b788cb/14204_kamakura-shi_city_2024_citygml_1_op_urf_SpecialZoneForPreservationOfHistoricalLandscape_mvt/{z}/{x}/{y}.mvt",
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/8e/f7d039-59ce-437b-8c43-8bae400b05a1/14204_kamakura-shi_city_2024_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": "https://assets.cms.plateau.reearth.io/assets/b1/08efac-5fcb-4208-b2ec-c032d457eb02/14204_kamakura-shi_city_2024_citygml_1_op_area_Zone_mvt/{z}/{x}/{y}.mvt",
+      "genMvtUrls": [
+        {
+          "name": "建築協定_建築指導課（鎌倉市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b1/a84d8a-8108-47ce-83af-d88417395a3b/14204_kamakura-shi_city_2024_citygml_1_op_gen_20_mvt_lod1/{z}/{x}/{y}.mvt"
+        },
+        {
+          "name": "自主まちづくり計画（鎌倉市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/99/366057-0bd9-4fac-8091-e79d06e3a065/14204_kamakura-shi_city_2024_citygml_1_op_gen_21_mvt_lod1/{z}/{x}/{y}.mvt"
+        },
+        {
+          "name": "住民協定_建築指導課（鎌倉市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/25/956feb-adfa-4949-aa65-13b674d23fec/14204_kamakura-shi_city_2024_citygml_1_op_gen_22_mvt_lod1/{z}/{x}/{y}.mvt"
+        },
+        {
+          "name": "住民協定_都市計画課（鎌倉市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/88/45d439-6f46-493a-b033-3a4e38ceb5cf/14204_kamakura-shi_city_2024_citygml_1_op_gen_23_mvt_lod1/{z}/{x}/{y}.mvt"
+        }
+      ],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/60/df1824-ff11-42b0-ab0b-ce0838e83d6a/14204_kamakura-shi_city_2024_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/af/d53d50-d943-4674-8c80-5c78a4effcc4/14204_kamakura-shi_city_2024_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/07/2fcf73-866d-4753-9964-e3d598820fb5/14204_kamakura-shi_city_2024_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/48/c17a2f-dd7a-4db6-ac32-95191a9f246a/14204_kamakura-shi_city_2024_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/f1/edc93c-7bb8-416a-aefc-dec25cf10954/14204_kamakura-shi_city_2024_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/01/a7eced-7fda-4f9e-b791-0712a575e002/14204_kamakura-shi_city_2024_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/30/41befd-4d2f-49e3-bd50-f387b0a6ab01/14204_kamakura-shi_city_2024_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "area",
+        "bldg",
+        "border",
+        "emergency_route",
+        "fld",
+        "gen",
+        "htd",
+        "ifld",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tnm",
+        "tran",
+        "urf"
+      ]
+    },
+    {
+      "wardCode": "14205",
+      "wardName": "藤沢市",
+      "year": 2025,
+      "bldgLod2TextureUrl": "https://assets.cms.plateau.reearth.io/assets/22/a4cda2-f741-43fb-8d75-a51b941b7577/14205_fujisawa-shi_city_2025_citygml_1_op_bldg_3dtiles_lod2/tileset.json",
+      "bldgLod2NoTextureUrl": "https://assets.cms.plateau.reearth.io/assets/7e/bbfbee-1716-4e29-9f3a-f02aa86942f9/14205_fujisawa-shi_city_2025_citygml_1_op_bldg_3dtiles_lod2_no_texture/tileset.json",
+      "bldgLod1Url": "https://assets.cms.plateau.reearth.io/assets/ef/44cc4e-632e-4765-b7ca-5fa3f0929afc/14205_fujisawa-shi_city_2025_citygml_1_op_bldg_3dtiles_lod1/tileset.json",
+      "bridLod2Url": null,
+      "bridLod3Url": "https://assets.cms.plateau.reearth.io/assets/15/f27ad9-bb33-4a1e-a3be-1dc07fa68607/14205_fujisawa-shi_city_2025_citygml_1_op_brid_3dtiles_lod3/tileset.json",
+      "frnLod3Url": null,
+      "vegTreeLod3Url": null,
+      "vegCoverLod3Url": null,
+      "wtrLod1Url": null,
+      "tranLod3Url": "https://assets.cms.plateau.reearth.io/assets/15/931644-b87e-4fe3-a023-de29307c7b66/14205_fujisawa-shi_city_2025_citygml_1_op_tran_3dtiles_lod3/tileset.json",
+      "tranLod1MvtUrl": "https://assets.cms.plateau.reearth.io/assets/60/ed4848-c5d5-45bc-a00b-5186318f1477/14205_fujisawa-shi_city_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt",
+      "tranLod2MvtUrl": null,
+      "trkLod3Url": null,
+      "ubldLod1Url": null,
+      "ubldLod4Url": null,
+      "fldL2Urls": [
+        {
+          "name": "引地川水系引地川・蓼川（都道府県管理区間）（藤沢市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/b6/c4e820-46ba-41fd-87b7-d60cf5220f72/14205_fujisawa-shi_city_2025_citygml_1_op_fld_pref_hikichigawa_hikichigawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "引地川水系不動川（都道府県管理区間）（藤沢市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/49/78344c-1aa5-4160-bf42-6f3943f5150e/14205_fujisawa-shi_city_2025_citygml_1_op_fld_pref_hikichigawa_hudogawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "引地川水系一色川（都道府県管理区間）（藤沢市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/18/b3af7d-7045-4316-ac42-86f22b8020a9/14205_fujisawa-shi_city_2025_citygml_1_op_fld_pref_hikichigawa_isshikigawa_3dtiles_l2_no_texture/tileset.json"
+        },
+        {
+          "name": "引地川水系小糸川（都道府県管理区間）（藤沢市）",
+          "url": "https://assets.cms.plateau.reearth.io/assets/cd/a9de59-4afa-4b6f-a92a-9a5670163523/14205_fujisawa-shi_city_2025_citygml_1_op_fld_pref_hikichigawa_koitogawa_3dtiles_l2_no_texture/tileset.json"
+        }
+      ],
+      "htdUrl": "https://assets.cms.plateau.reearth.io/assets/ed/784811-1e9f-4088-86ba-e83effe03d11/14205_fujisawa-shi_city_2025_citygml_1_op_htd_14_1_3dtiles_no_texture/tileset.json",
+      "tnmUrl": "https://assets.cms.plateau.reearth.io/assets/dd/0d56f5-0c9d-496c-b9c1-bd558b9251ff/14205_fujisawa-shi_city_2025_citygml_1_op_tnm_14_1_3dtiles_no_texture/tileset.json",
+      "ifldUrl": "https://assets.cms.plateau.reearth.io/assets/36/491a3a-60cc-49c9-8180-50d19002a34b/14205_fujisawa-shi_city_2025_citygml_1_op_ifld_14_1_3dtiles_no_texture/tileset.json",
+      "lsldMvtUrl": "https://assets.cms.plateau.reearth.io/assets/f7/d64503-e95c-4809-912c-dc16f854093d/14205_fujisawa-shi_city_2025_citygml_1_op_lsld_mvt/{z}/{x}/{y}.mvt",
+      "urfUseDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/5c/8a9b4e-db81-4558-a380-13b2ab006ec6/14205_fujisawa-shi_city_2025_citygml_1_op_urf_HighLevelUseDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfFirePreventionMvtUrl": "https://assets.cms.plateau.reearth.io/assets/b4/e4a49c-504f-41d0-a818-ed98a499a088/14205_fujisawa-shi_city_2025_citygml_1_op_urf_FirePreventionDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHeightControlMvtUrl": null,
+      "urfScenicDistrictMvtUrl": "https://assets.cms.plateau.reearth.io/assets/78/78c1f1-edb3-4709-87ed-ba3358cd5557/14205_fujisawa-shi_city_2025_citygml_1_op_urf_ScenicDistrict_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfLandscapeZoneMvtUrl": "https://assets.cms.plateau.reearth.io/assets/c8/dc0249-b8c3-4329-a3e6-fbb74ee02a0f/14205_fujisawa-shi_city_2025_citygml_1_op_urf_LandscapeZone_mvt_lod1/{z}/{x}/{y}.mvt",
+      "urfHistoricalLandscapeMvtUrl": null,
+      "luseMvtUrl": "https://assets.cms.plateau.reearth.io/assets/37/67dfdb-5a54-4aa6-bdcd-1cb3198eb006/14205_fujisawa-shi_city_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt",
+      "areaMvtUrl": null,
+      "genMvtUrls": [],
+      "borderGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/f2/788938-6c10-4bc1-bed1-60d6ab25ee1d/14205_fujisawa-shi_city_2025_border.geojson",
+      "landmarkCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/45/506b3a-415d-4042-a033-4e9fabd0e4bb/14205_fujisawa-shi_city_2025_landmark.czml",
+      "stationCzmlUrl": "https://assets.cms.plateau.reearth.io/assets/58/dcdd1a-f33e-46a0-af14-c1c99af39a23/14205_fujisawa-shi_city_2025_station.czml",
+      "railwayGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/da/487ce0-de38-431e-b903-063662ca6f97/14205_fujisawa-shi_city_2025_railway.geojson",
+      "parkGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/2e/da4a9b-ba0a-44d6-b97f-772c737c7776/14205_fujisawa-shi_city_2025_park.geojson",
+      "shelterGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/23/db2d52-ee41-411d-b4de-f5c06fc8c358/14205_fujisawa-shi_city_2025_shelter.geojson",
+      "emergencyRouteGeoJsonUrl": "https://assets.cms.plateau.reearth.io/assets/74/7fd1c8-a4f1-4f5c-b983-1cd8e6fc8942/14205_fujisawa-shi_city_2025_emergency_route.geojson",
+      "usecase3dTilesUrls": [],
+      "datasetTypeCodes": [
+        "bldg",
+        "border",
+        "brid",
+        "emergency_route",
+        "fld",
+        "htd",
+        "ifld",
+        "landmark",
+        "lsld",
+        "luse",
+        "park",
+        "railway",
+        "shelter",
+        "station",
+        "tnm",
+        "tran",
+        "urf"
+      ]
     }
   ],
   "aerialMosaics": {
     "global": {
       "texturePath": "/textures/tokyo_aerial_base.jpg",
-      "bounds": {
-        "minX": -5600.0,
-        "maxX": 9800.0,
-        "minZ": -6000.0,
-        "maxZ": 4600.0
-      },
+      "bounds": { "minX": -5600.0, "maxX": 9800.0, "minZ": -6000.0, "maxZ": 4600.0 },
       "zoom": 13,
       "resolution": 2048,
       "tilesFetched": 20
     },
     "marunouchi": {
       "texturePath": "/textures/marunouchi_aerial_base.jpg",
-      "bounds": {
-        "minX": -600.0,
-        "maxX": 900.0,
-        "minZ": -950.0,
-        "maxZ": 950.0
-      },
+      "bounds": { "minX": -600.0, "maxX": 900.0, "minZ": -950.0, "maxZ": 950.0 },
       "zoom": 15,
       "resolution": 1024,
       "tilesFetched": 9
@@ -17231,12 +19073,7 @@
       "road": "環状三号線"
     }
   ],
-  "streetTreeSpeciesSummary": {
-    "broadleaf": 1458,
-    "sakura": 28,
-    "ginkgo": 144,
-    "zelkova": 50
-  },
+  "streetTreeSpeciesSummary": { "broadleaf": 1458, "sakura": 28, "ginkgo": 144, "zelkova": 50 },
   "pois": [
     {
       "area": "shinjuku",
@@ -23173,13 +25010,7 @@
       "name": "都庁第一本庁舎",
       "operator": "東京都交通局"
     },
-    {
-      "area": "shinjuku",
-      "x": -1821.91,
-      "z": -2523.13,
-      "name": "西参道",
-      "operator": "京王バス"
-    },
+    { "area": "shinjuku", "x": -1821.91, "z": -2523.13, "name": "西参道", "operator": "京王バス" },
     {
       "area": "shinjuku",
       "x": -1705.9,
@@ -23327,13 +25158,7 @@
       "name": "都議会議事堂",
       "operator": "東京都交通局"
     },
-    {
-      "area": "shinjuku",
-      "x": -1914.44,
-      "z": -2527.22,
-      "name": "西参道",
-      "operator": "京王バス"
-    },
+    { "area": "shinjuku", "x": -1914.44, "z": -2527.22, "name": "西参道", "operator": "京王バス" },
     {
       "area": "shinjuku",
       "x": -1223.96,
@@ -23397,13 +25222,7 @@
       "name": "新宿駅西口",
       "operator": "京王バス;小田急バス;小田急ハイウェイバ"
     },
-    {
-      "area": "shinjuku",
-      "x": -1950.75,
-      "z": -2544.62,
-      "name": "西参道",
-      "operator": "京王バス"
-    },
+    { "area": "shinjuku", "x": -1950.75, "z": -2544.62, "name": "西参道", "operator": "京王バス" },
     {
       "area": "shinjuku",
       "x": -874.09,
@@ -23425,13 +25244,7 @@
       "name": "新宿駅東口",
       "operator": "はとバス"
     },
-    {
-      "area": "shinjuku",
-      "x": -984.26,
-      "z": -2917.84,
-      "name": "バスタ新宿",
-      "operator": ""
-    },
+    { "area": "shinjuku", "x": -984.26, "z": -2917.84, "name": "バスタ新宿", "operator": "" },
     {
       "area": "sangenjaya",
       "x": -3779.06,
@@ -23446,13 +25259,7 @@
       "name": "三軒茶屋銀座",
       "operator": "小田急バス"
     },
-    {
-      "area": "sangenjaya",
-      "x": -3721.05,
-      "z": 1919.69,
-      "name": "三軒茶屋",
-      "operator": ""
-    },
+    { "area": "sangenjaya", "x": -3721.05, "z": 1919.69, "name": "三軒茶屋", "operator": "" },
     {
       "area": "sangenjaya",
       "x": -3828.55,
@@ -23474,13 +25281,7 @@
       "name": "三軒茶屋",
       "operator": "東急バス;小田急バス"
     },
-    {
-      "area": "sangenjaya",
-      "x": -3346.2,
-      "z": 2380.72,
-      "name": "住宅前",
-      "operator": "東急バス"
-    },
+    { "area": "sangenjaya", "x": -3346.2, "z": 2380.72, "name": "住宅前", "operator": "東急バス" },
     {
       "area": "sangenjaya",
       "x": -3597.64,
@@ -23502,13 +25303,7 @@
       "name": "三軒茶屋",
       "operator": "東急バス"
     },
-    {
-      "area": "sangenjaya",
-      "x": -3914.97,
-      "z": 2431.5,
-      "name": "中里",
-      "operator": "東急バス"
-    },
+    { "area": "sangenjaya", "x": -3914.97, "z": 2431.5, "name": "中里", "operator": "東急バス" },
     {
       "area": "sangenjaya",
       "x": -3795.37,
@@ -23600,27 +25395,9 @@
       "name": "道玄坂上（交番前）",
       "operator": "東急バス;小田急バス"
     },
-    {
-      "area": "shibuya",
-      "x": -987.85,
-      "z": 389.96,
-      "name": "渋谷駅",
-      "operator": "東急バス"
-    },
-    {
-      "area": "shibuya",
-      "x": -504.92,
-      "z": 661.11,
-      "name": "並木橋",
-      "operator": "東急バス"
-    },
-    {
-      "area": "shibuya",
-      "x": -471.16,
-      "z": 695.96,
-      "name": "並木橋",
-      "operator": "東京都交通局"
-    },
+    { "area": "shibuya", "x": -987.85, "z": 389.96, "name": "渋谷駅", "operator": "東急バス" },
+    { "area": "shibuya", "x": -504.92, "z": 661.11, "name": "並木橋", "operator": "東急バス" },
+    { "area": "shibuya", "x": -471.16, "z": 695.96, "name": "並木橋", "operator": "東京都交通局" },
     {
       "area": "shibuya",
       "x": -290.61,
@@ -23642,20 +25419,8 @@
       "name": "渋谷駅前(東口)",
       "operator": "東京都交通局"
     },
-    {
-      "area": "shibuya",
-      "x": -1070.87,
-      "z": 25.19,
-      "name": "神南一丁目",
-      "operator": "京王バス"
-    },
-    {
-      "area": "shibuya",
-      "x": -1026.9,
-      "z": 47.06,
-      "name": "神南一丁目",
-      "operator": "京王バス"
-    },
+    { "area": "shibuya", "x": -1070.87, "z": 25.19, "name": "神南一丁目", "operator": "京王バス" },
+    { "area": "shibuya", "x": -1026.9, "z": 47.06, "name": "神南一丁目", "operator": "京王バス" },
     {
       "area": "shibuya",
       "x": -361.97,
@@ -23677,13 +25442,7 @@
       "name": "渋谷駅西口",
       "operator": "東京都交通局"
     },
-    {
-      "area": "shibuya",
-      "x": -838.64,
-      "z": 203.03,
-      "name": "渋谷駅東口",
-      "operator": ""
-    },
+    { "area": "shibuya", "x": -838.64, "z": 203.03, "name": "渋谷駅東口", "operator": "" },
     {
       "area": "shibuya",
       "x": -839.24,
@@ -23691,20 +25450,8 @@
       "name": "渋谷駅東口",
       "operator": "東京都交通局"
     },
-    {
-      "area": "shibuya",
-      "x": -695.83,
-      "z": 409.78,
-      "name": "渋谷駅東口",
-      "operator": ""
-    },
-    {
-      "area": "shibuya",
-      "x": -921.29,
-      "z": 955.44,
-      "name": "乗泉寺",
-      "operator": "東急バス"
-    },
+    { "area": "shibuya", "x": -695.83, "z": 409.78, "name": "渋谷駅東口", "operator": "" },
+    { "area": "shibuya", "x": -921.29, "z": 955.44, "name": "乗泉寺", "operator": "東急バス" },
     {
       "area": "shibuya",
       "x": -823.34,
@@ -23726,13 +25473,7 @@
       "name": "消防署入口",
       "operator": "渋谷区コミュニティバス"
     },
-    {
-      "area": "shibuya",
-      "x": -773.52,
-      "z": 346.75,
-      "name": "渋谷駅東口",
-      "operator": "東急バス"
-    },
+    { "area": "shibuya", "x": -773.52, "z": 346.75, "name": "渋谷駅東口", "operator": "東急バス" },
     {
       "area": "shibuya",
       "x": -1402.38,
@@ -23740,13 +25481,7 @@
       "name": "道玄坂上",
       "operator": "東急バス;小田急バス"
     },
-    {
-      "area": "shibuya",
-      "x": -1368.58,
-      "z": -82.63,
-      "name": "宇田川町",
-      "operator": ""
-    },
+    { "area": "shibuya", "x": -1368.58, "z": -82.63, "name": "宇田川町", "operator": "" },
     {
       "area": "shibuya",
       "x": -1113.29,
@@ -23768,55 +25503,13 @@
       "name": "渋谷駅西口",
       "operator": "渋谷区コミュニティバス"
     },
-    {
-      "area": "shibuya",
-      "x": -1019.59,
-      "z": 410.26,
-      "name": "渋谷駅",
-      "operator": "東急バス"
-    },
-    {
-      "area": "shibuya",
-      "x": -1000.68,
-      "z": 455.7,
-      "name": "渋谷駅",
-      "operator": ""
-    },
-    {
-      "area": "shibuya",
-      "x": -1101.04,
-      "z": 592.47,
-      "name": "渋谷駅",
-      "operator": "東急バス"
-    },
-    {
-      "area": "shibuya",
-      "x": -976.5,
-      "z": 405.07,
-      "name": "渋谷駅",
-      "operator": "東急バス"
-    },
-    {
-      "area": "shibuya",
-      "x": -1013.83,
-      "z": 422.46,
-      "name": "渋谷駅",
-      "operator": "東急バス"
-    },
-    {
-      "area": "shibuya",
-      "x": -1008.63,
-      "z": 333.79,
-      "name": "渋谷駅",
-      "operator": "東急バス"
-    },
-    {
-      "area": "shibuya",
-      "x": -1013.59,
-      "z": 475.81,
-      "name": "渋谷駅",
-      "operator": "東急バス"
-    },
+    { "area": "shibuya", "x": -1019.59, "z": 410.26, "name": "渋谷駅", "operator": "東急バス" },
+    { "area": "shibuya", "x": -1000.68, "z": 455.7, "name": "渋谷駅", "operator": "" },
+    { "area": "shibuya", "x": -1101.04, "z": 592.47, "name": "渋谷駅", "operator": "東急バス" },
+    { "area": "shibuya", "x": -976.5, "z": 405.07, "name": "渋谷駅", "operator": "東急バス" },
+    { "area": "shibuya", "x": -1013.83, "z": 422.46, "name": "渋谷駅", "operator": "東急バス" },
+    { "area": "shibuya", "x": -1008.63, "z": 333.79, "name": "渋谷駅", "operator": "東急バス" },
+    { "area": "shibuya", "x": -1013.59, "z": 475.81, "name": "渋谷駅", "operator": "東急バス" },
     {
       "area": "shibuya",
       "x": -846.82,
@@ -23838,20 +25531,8 @@
       "name": "渋谷駅前(東口)",
       "operator": "東京都交通局"
     },
-    {
-      "area": "shibuya",
-      "x": -1006.87,
-      "z": 372.55,
-      "name": "渋谷駅",
-      "operator": "東急バス"
-    },
-    {
-      "area": "shibuya",
-      "x": -500.42,
-      "z": 692.84,
-      "name": "並木橋",
-      "operator": "東京都交通局"
-    },
+    { "area": "shibuya", "x": -1006.87, "z": 372.55, "name": "渋谷駅", "operator": "東急バス" },
+    { "area": "shibuya", "x": -500.42, "z": 692.84, "name": "並木橋", "operator": "東京都交通局" },
     {
       "area": "shibuya",
       "x": -352.69,
@@ -23859,48 +25540,12 @@
       "name": "渋谷車庫前",
       "operator": "東京都交通局"
     },
-    {
-      "area": "shibuya",
-      "x": -1024.9,
-      "z": 392.1,
-      "name": "渋谷駅",
-      "operator": "東急バス"
-    },
-    {
-      "area": "tokyo",
-      "x": -337.9,
-      "z": -268.94,
-      "name": "呉服橋",
-      "operator": "東京都交通局"
-    },
-    {
-      "area": "tokyo",
-      "x": -367.27,
-      "z": -278.3,
-      "name": "呉服橋",
-      "operator": "東京都交通局"
-    },
-    {
-      "area": "tokyo",
-      "x": -322.95,
-      "z": -256.97,
-      "name": "東京駅日本橋口",
-      "operator": ""
-    },
-    {
-      "area": "tokyo",
-      "x": 68.0,
-      "z": -310.49,
-      "name": "東京駅八重洲口",
-      "operator": ""
-    },
-    {
-      "area": "tokyo",
-      "x": 57.48,
-      "z": 34.66,
-      "name": "東京駅南口",
-      "operator": "東急バス"
-    },
+    { "area": "shibuya", "x": -1024.9, "z": 392.1, "name": "渋谷駅", "operator": "東急バス" },
+    { "area": "tokyo", "x": -337.9, "z": -268.94, "name": "呉服橋", "operator": "東京都交通局" },
+    { "area": "tokyo", "x": -367.27, "z": -278.3, "name": "呉服橋", "operator": "東京都交通局" },
+    { "area": "tokyo", "x": -322.95, "z": -256.97, "name": "東京駅日本橋口", "operator": "" },
+    { "area": "tokyo", "x": 68.0, "z": -310.49, "name": "東京駅八重洲口", "operator": "" },
+    { "area": "tokyo", "x": 57.48, "z": 34.66, "name": "東京駅南口", "operator": "東急バス" },
     {
       "area": "tokyo",
       "x": 86.22,
@@ -23936,13 +25581,7 @@
       "name": "東京駅八重洲口",
       "operator": "東京都交通局"
     },
-    {
-      "area": "tokyo",
-      "x": 97.03,
-      "z": -553.27,
-      "name": "通り三丁目",
-      "operator": "東京都交通局"
-    },
+    { "area": "tokyo", "x": 97.03, "z": -553.27, "name": "通り三丁目", "operator": "東京都交通局" },
     {
       "area": "tokyo",
       "x": 89.61,
@@ -24034,20 +25673,8 @@
       "name": "東京駅八重洲北口・鉄鋼ビル",
       "operator": ""
     },
-    {
-      "area": "tokyo",
-      "x": 439.82,
-      "z": 191.84,
-      "name": "馬場先門",
-      "operator": ""
-    },
-    {
-      "area": "tokyo",
-      "x": 415.05,
-      "z": 215.75,
-      "name": "馬場先門",
-      "operator": ""
-    },
+    { "area": "tokyo", "x": 439.82, "z": 191.84, "name": "馬場先門", "operator": "" },
+    { "area": "tokyo", "x": 415.05, "z": 215.75, "name": "馬場先門", "operator": "" },
     {
       "area": "tokyo",
       "x": 199.22,
@@ -24055,27 +25682,9 @@
       "name": "丸の内三菱ビル",
       "operator": "日の丸自動車興業"
     },
-    {
-      "area": "tokyo",
-      "x": -435.78,
-      "z": 305.9,
-      "name": "大手町",
-      "operator": "東京都交通局"
-    },
-    {
-      "area": "tokyo",
-      "x": -423.77,
-      "z": 277.9,
-      "name": "大手町",
-      "operator": "東京都交通局"
-    },
-    {
-      "area": "tokyo",
-      "x": -329.47,
-      "z": 421.12,
-      "name": "はとバスのりば",
-      "operator": ""
-    },
+    { "area": "tokyo", "x": -435.78, "z": 305.9, "name": "大手町", "operator": "東京都交通局" },
+    { "area": "tokyo", "x": -423.77, "z": 277.9, "name": "大手町", "operator": "東京都交通局" },
+    { "area": "tokyo", "x": -329.47, "z": 421.12, "name": "はとバスのりば", "operator": "" },
     {
       "area": "tokyo",
       "x": -184.88,
@@ -24097,55 +25706,13 @@
       "name": "八重洲地下街",
       "operator": "日の丸自動車興業"
     },
-    {
-      "area": "tokyo",
-      "x": -112.41,
-      "z": 64.93,
-      "name": "新丸ビル",
-      "operator": ""
-    },
-    {
-      "area": "tokyo",
-      "x": -432.38,
-      "z": 62.52,
-      "name": "大手町タワー",
-      "operator": ""
-    },
-    {
-      "area": "tokyo",
-      "x": -290.33,
-      "z": 267.98,
-      "name": "三井住友銀行",
-      "operator": ""
-    },
-    {
-      "area": "tokyo",
-      "x": 67.43,
-      "z": 263.52,
-      "name": "郵船ビル",
-      "operator": ""
-    },
-    {
-      "area": "tokyo",
-      "x": 297.46,
-      "z": 266.01,
-      "name": "丸の内マイプラザ",
-      "operator": ""
-    },
-    {
-      "area": "tokyo",
-      "x": 504.87,
-      "z": 273.3,
-      "name": "東京會館",
-      "operator": ""
-    },
-    {
-      "area": "tokyo",
-      "x": 379.15,
-      "z": -558.93,
-      "name": "京橋二丁目",
-      "operator": ""
-    },
+    { "area": "tokyo", "x": -112.41, "z": 64.93, "name": "新丸ビル", "operator": "" },
+    { "area": "tokyo", "x": -432.38, "z": 62.52, "name": "大手町タワー", "operator": "" },
+    { "area": "tokyo", "x": -290.33, "z": 267.98, "name": "三井住友銀行", "operator": "" },
+    { "area": "tokyo", "x": 67.43, "z": 263.52, "name": "郵船ビル", "operator": "" },
+    { "area": "tokyo", "x": 297.46, "z": 266.01, "name": "丸の内マイプラザ", "operator": "" },
+    { "area": "tokyo", "x": 504.87, "z": 273.3, "name": "東京會館", "operator": "" },
+    { "area": "tokyo", "x": 379.15, "z": -558.93, "name": "京橋二丁目", "operator": "" },
     {
       "area": "odaiba",
       "x": 5392.77,
@@ -24153,13 +25720,7 @@
       "name": "潮風公園入口",
       "operator": "東京都交通局"
     },
-    {
-      "area": "odaiba",
-      "x": 5478.3,
-      "z": 3982.92,
-      "name": "台場駅前",
-      "operator": "東京都交通局"
-    },
+    { "area": "odaiba", "x": 5478.3, "z": 3982.92, "name": "台場駅前", "operator": "東京都交通局" },
     {
       "area": "odaiba",
       "x": 5767.72,
@@ -24237,20 +25798,8 @@
       "name": "ヒルトン東京お台場",
       "operator": "ケイエム観光バス"
     },
-    {
-      "area": "odaiba",
-      "x": 6132.41,
-      "z": 3878.06,
-      "name": "東京テレポート駅",
-      "operator": ""
-    },
-    {
-      "area": "skytree",
-      "x": 9205.58,
-      "z": -5205.88,
-      "name": "押上",
-      "operator": "東京都交通局"
-    },
+    { "area": "odaiba", "x": 6132.41, "z": 3878.06, "name": "東京テレポート駅", "operator": "" },
+    { "area": "skytree", "x": 9205.58, "z": -5205.88, "name": "押上", "operator": "東京都交通局" },
     {
       "area": "skytree",
       "x": 8909.32,
@@ -24279,27 +25828,9 @@
       "name": "とうきょうスカイツリー駅入口",
       "operator": "東京都交通局"
     },
-    {
-      "area": "skytree",
-      "x": 9329.44,
-      "z": -5142.05,
-      "name": "押上",
-      "operator": "東京都交通局"
-    },
-    {
-      "area": "skytree",
-      "x": 9233.62,
-      "z": -5231.05,
-      "name": "押上",
-      "operator": "東京都交通局"
-    },
-    {
-      "area": "skytree",
-      "x": 9251.04,
-      "z": -5232.12,
-      "name": "押上",
-      "operator": "東京都交通局"
-    },
+    { "area": "skytree", "x": 9329.44, "z": -5142.05, "name": "押上", "operator": "東京都交通局" },
+    { "area": "skytree", "x": 9233.62, "z": -5231.05, "name": "押上", "operator": "東京都交通局" },
+    { "area": "skytree", "x": 9251.04, "z": -5232.12, "name": "押上", "operator": "東京都交通局" },
     {
       "area": "skytree",
       "x": 9385.65,
@@ -24328,13 +25859,7 @@
       "name": "東京スカイツリータウン前",
       "operator": "京成タウンバス"
     },
-    {
-      "area": "skytree",
-      "x": 8634.0,
-      "z": -5618.2,
-      "name": "言問橋",
-      "operator": "東京都交通局"
-    },
+    { "area": "skytree", "x": 8634.0, "z": -5618.2, "name": "言問橋", "operator": "東京都交通局" },
     {
       "area": "skytree",
       "x": 8840.42,
@@ -24447,45 +25972,15 @@
       "name": "向島三丁目",
       "operator": "東京都交通局"
     },
-    {
-      "area": "skytree",
-      "x": 8666.46,
-      "z": -5617.52,
-      "name": "言問橋",
-      "operator": "東京都交通局"
-    }
+    { "area": "skytree", "x": 8666.46, "z": -5617.52, "name": "言問橋", "operator": "東京都交通局" }
   ],
   "utilityPoles": [
-    {
-      "area": "shibuya",
-      "x": -318.29,
-      "z": 154.3
-    },
-    {
-      "area": "shibuya",
-      "x": -335.02,
-      "z": 131.92
-    },
-    {
-      "area": "shibuya",
-      "x": -338.57,
-      "z": 126.36
-    },
-    {
-      "area": "shibuya",
-      "x": -397.27,
-      "z": 169.33
-    },
-    {
-      "area": "shibuya",
-      "x": -431.26,
-      "z": 123.33
-    },
-    {
-      "area": "shibuya",
-      "x": -1515.23,
-      "z": -148.36
-    }
+    { "area": "shibuya", "x": -318.29, "z": 154.3 },
+    { "area": "shibuya", "x": -335.02, "z": 131.92 },
+    { "area": "shibuya", "x": -338.57, "z": 126.36 },
+    { "area": "shibuya", "x": -397.27, "z": 169.33 },
+    { "area": "shibuya", "x": -431.26, "z": 123.33 },
+    { "area": "shibuya", "x": -1515.23, "z": -148.36 }
   ],
   "parks": [
     {

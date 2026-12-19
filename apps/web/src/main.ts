@@ -2,8 +2,11 @@ import * as THREE from "three";
 import { PhysicsWorld } from "./physics/physicsWorld";
 import { VehiclePhysics } from "./physics/vehicle";
 import { CarModel } from "./vehicle/carModel";
-import { PlayerAutopilotController } from "./vehicle/playerAutopilot";
-import { TokyoStationMap, type DriveAreaId } from "./city/tokyoStationMap";
+import {
+  PlayerAutopilotController,
+  type PlayerAutopilotDrivingStyle,
+} from "./vehicle/playerAutopilot";
+import { TokyoStationMap, yieldToMainThread, type DriveAreaId } from "./city/tokyoStationMap";
 import { GsiAerialGroundSystem } from "./city/gsiAerialGroundSystem";
 import { NpcTrafficSystem } from "./city/npcTrafficSystem";
 import { UrbanStreetscapeSystem } from "./city/urbanStreetscapeSystem";
@@ -68,12 +71,36 @@ import {
   wgs84ToLocal,
 } from "./openData/geoCoords";
 import {
+  ENOSHIMA_CROSSING_LOCAL,
+  ENOSHIMA_HERO_EXCLUSION_BOX,
+  isInsideEnoshimaRegion,
+  loadEnoshimaOpenData,
+} from "./openData/enoshimaTerrain";
+import {
+  ENOSHIMA_VIEWPOINTS,
+  FirstPersonWalkController,
+  type EnoshimaViewpointId,
+} from "./core/firstPersonWalkController";
+import type { EnoshimaCrossingPhase } from "./city/enoshimaCrossingController";
+import {
   loadTokyoOpenData,
+  resolveVehicleSpawnY,
   sampleGsiDemElevation,
   sampleShibuyaTerrainY,
+  sampleWorldGroundY,
 } from "./openData/gsiPlateauLoader";
 import { loadUrbanOpenData } from "./openData/urbanOpenData";
-import { Plateau3DTilesStreamer } from "./openData/plateau3dTilesStreamer";
+import {
+  Plateau3DTilesStreamer,
+  type Plateau3DTileLayerId,
+  type Plateau3DTilesMode,
+  type PlateauThematicMode,
+} from "./openData/plateau3dTilesStreamer";
+import { PlateauRoadNetworkStreamer } from "./openData/plateauRoadNetworkStreamer";
+import {
+  PlateauVectorDataSystem,
+  type PlateauVectorOverlayId,
+} from "./openData/plateauVectorDataSystem";
 import { mountReactHudBridge, type ReactHudBridgeHandle } from "./ui/AppHudBridge";
 import { mountDrivingRuleHud, type DrivingRuleHudHandle } from "./ui/DrivingRuleHud";
 import { DrivingTrafficRuleEngine, SpatialRoadRuleIndex } from "./rules";
@@ -245,10 +272,6 @@ function shouldAutoOpenAssetManager(loc: Location): boolean {
   return cleanHash === "assets" || cleanHash === "asset-manager";
 }
 
-function isShibuyaElevationZone(x: number, z: number): boolean {
-  return x >= -1680 && x <= -380 && z >= -240 && z <= 920;
-}
-
 async function bootstrap(): Promise<void> {
   if (typeof document === "undefined") {
     return;
@@ -327,7 +350,24 @@ async function bootstrap(): Promise<void> {
   const gisCoordDisplay = document.getElementById("gis-coord-display");
   const gisRoadDisplay = document.getElementById("gis-road-display");
   const gisBldgDisplay = document.getElementById("gis-bldg-display");
+  const gisPlateauUrbanDisplay = document.getElementById("gis-plateau-urban-display");
+  const gisPlateauPoiDisplay = document.getElementById("gis-plateau-poi-display");
   const gisStreamingDisplay = document.getElementById("gis-streaming-display");
+  const plateauModeBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#plateau-mode-buttons button[data-plateau-mode]",
+  );
+  const plateauRoadMvtBtn = document.querySelector<HTMLButtonElement>(
+    '#plateau-mode-buttons button[data-plateau-road-mvt="toggle"]',
+  );
+  const plateauThemeBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#plateau-theme-buttons button",
+  );
+  const plateauLayerBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#plateau-3d-layer-buttons button",
+  );
+  const plateauVectorBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#plateau-vector-overlay-buttons button",
+  );
   const gpsLiveLatLon = document.getElementById("gps-live-latlon");
   const gpsLiveXyz = document.getElementById("gps-live-xyz");
   const gpsCopyBtn = document.getElementById("gps-copy-btn") as HTMLButtonElement | null;
@@ -346,6 +386,10 @@ async function bootstrap(): Promise<void> {
     "#road-surface-buttons button",
   );
   const cameraBtns = document.querySelectorAll<HTMLButtonElement>("#camera-buttons button");
+  const enoshimaViewpointBar = document.getElementById("enoshima-viewpoint-bar");
+  const enoshimaViewpointBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#enoshima-viewpoint-buttons button[data-enoshima-viewpoint]",
+  );
   const gazeBtns = document.querySelectorAll<HTMLButtonElement>("#gaze-buttons button");
   const wiperBtns = document.querySelectorAll<HTMLButtonElement>("#wiper-buttons button");
   const turnSignalBtns = document.querySelectorAll<HTMLButtonElement>(
@@ -364,6 +408,9 @@ async function bootstrap(): Promise<void> {
   );
   const autopilotBtns = document.querySelectorAll<HTMLButtonElement>(
     "#autopilot-buttons button[data-autopilot]",
+  );
+  const autopilotStyleBtns = document.querySelectorAll<HTMLButtonElement>(
+    "#autopilot-style-buttons button[data-autopilot-style]",
   );
 
   type LoadingStageKey =
@@ -404,10 +451,16 @@ async function bootstrap(): Promise<void> {
     "bootstrap",
     "loadAssetsAndOpenData",
     async () => {
-      await Promise.all([assetManager.loadFromUrl(), loadTokyoOpenData(), loadUrbanOpenData()]);
+      await Promise.all([
+        assetManager.loadFromUrl(),
+        loadTokyoOpenData(),
+        loadUrbanOpenData(),
+        loadEnoshimaOpenData(),
+      ]);
     },
     {
-      target: "assets.yml + plateau_all_6_districts_2025 + gsi_dem1a_aerial + tokyo_urban_opendata",
+      target:
+        "assets.yml + plateau_25_municipalities_2025 + gsi_dem1a_aerial + tokyo_urban_opendata + enoshima_opendata",
     },
   );
   updateLoadingProgress(40, "loadingStageTextures");
@@ -449,10 +502,15 @@ async function bootstrap(): Promise<void> {
   const physics = await logger.withAsyncTrace("physics", "initRapierWorld", async () =>
     PhysicsWorld.getInstance(),
   );
-  updateLoadingProgress(75, "loadingStageCity");
-  const cityMap = logger.withTrace("city", "buildTokyoStationMap", () => {
-    return new TokyoStationMap(scene, physics.world, physics.rapier, { deferGlbLoads: true });
-  });
+  updateLoadingProgress(58, "loadingStageCity");
+  const cityMap = await logger.withAsyncTrace("city", "buildTokyoStationMap", async () =>
+    TokyoStationMap.createProgressive(scene, physics.world, physics.rapier, {
+      deferGlbLoads: true,
+      onBuildProgress: (progress01) => {
+        updateLoadingProgress(58 + Math.round(progress01 * 20), "loadingStageCity");
+      },
+    }),
+  );
 
   const streamingSystem = new OpenWorldStreamingSystem({
     quality: initialQuality,
@@ -489,7 +547,10 @@ async function bootstrap(): Promise<void> {
     store.get("drivingRulesEnabled"),
   );
   const playerAutopilot = new PlayerAutopilotController(laneGraph);
-  const npcTraffic = new NpcTrafficSystem(laneGraph, { maxVehicles: 56 });
+  const npcTraffic = new NpcTrafficSystem(laneGraph, {
+    maxVehicles: 56,
+    physics: { world: physics.world, rapier: physics.rapier },
+  });
   scene.add(npcTraffic.group);
 
   // 実測オープンデータ駆動の街並み強化4系統（GSI空中写真グラウンド・日本の街並みプロップ・実路線電車・PLATEAU 3D Tiles）
@@ -500,52 +561,111 @@ async function bootstrap(): Promise<void> {
   }
   scene.add(gsiAerialGround.group);
 
+  await yieldToMainThread();
+  updateLoadingProgress(79, "loadingStageCity");
   const urbanStreetscape = new UrbanStreetscapeSystem({
     quality: initialQuality,
     isBlockedByRoad: (x, z, clearanceM) => cityMap.isPointOnDrivableRoad(x, z, clearanceM),
-    sampleGroundY: (x, z) => (isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0),
+    sampleGroundY: sampleWorldGroundY,
   });
   urbanStreetscape.buildFromOpenData();
   scene.add(urbanStreetscape.group);
 
+  await yieldToMainThread();
+  updateLoadingProgress(81, "loadingStageCity");
   const urbanTransit = new UrbanTransitSystem({
-    sampleGroundY: (x, z) => (isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0),
+    sampleGroundY: sampleWorldGroundY,
     isBlockedByRoad: (x, z, clearanceM) => cityMap.isPointOnDrivableRoad(x, z, clearanceM),
   });
   urbanTransit.setGraphicsQuality(initialQuality);
   urbanTransit.buildFromOpenData();
   scene.add(urbanTransit.group);
 
+  const plateauRoadNetwork = new PlateauRoadNetworkStreamer({
+    enabled: true,
+    quality: initialQuality,
+    sampleGroundY: sampleWorldGroundY,
+    maxConcurrentDownloads: initialQuality === "high" ? 4 : 3,
+  });
+  scene.add(plateauRoadNetwork.group);
+
   const plateau3dTiles = new Plateau3DTilesStreamer({
     mode: urlQuery.plateau3dTiles ?? "hybrid",
+    thematicMode: urlQuery.plateauTheme ?? "realistic",
+    enabledLayers: urlQuery.plateauLayers,
     quality: initialQuality,
-    exclusionBoxes: cityMap.getPlateauDistrictCoverageBoxes(),
-    sampleGroundY: (x, z) => (isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0),
-    isBlockedByRoad: (x, z, clearanceM) => cityMap.isPointOnDrivableRoad(x, z, clearanceM),
+    exclusionBoxes: [...cityMap.getPlateauDistrictCoverageBoxes(), ENOSHIMA_HERO_EXCLUSION_BOX],
+    sampleGroundY: sampleWorldGroundY,
+    isBlockedByRoad: (x, z, clearanceM) =>
+      cityMap.isPointOnDrivableRoad(x, z, clearanceM) ||
+      plateauRoadNetwork.isPointOnPlateauRoad(x, z, clearanceM),
+    physics: {
+      world: physics.world,
+      rapier: physics.rapier,
+      staticBody: cityMap.getWorldOriginStaticBody(),
+    },
+    onBuildingTileCoverageChange: (tileId, bounds) => {
+      cityMap.setDynamicPlateauTileSuppression(tileId, bounds);
+    },
+    maxConcurrentDownloads: initialQuality === "high" ? 6 : 4,
   });
   scene.add(plateau3dTiles.group);
+
+  const plateauVectorData = new PlateauVectorDataSystem({
+    sampleGroundY: sampleWorldGroundY,
+  });
+  scene.add(plateauVectorData.group);
+
+  const syncPlateauControlButtons = (): void => {
+    const activeMode = plateau3dTiles.getMode();
+    plateauModeBtns.forEach((btn) =>
+      btn.classList.toggle("active", btn.dataset.plateauMode === activeMode),
+    );
+    if (plateauRoadMvtBtn) {
+      plateauRoadMvtBtn.classList.toggle("active", plateauRoadNetwork.isEnabled());
+    }
+    const activeTheme = plateau3dTiles.getThematicMode();
+    plateauThemeBtns.forEach((btn) =>
+      btn.classList.toggle("active", btn.dataset.plateauTheme === activeTheme),
+    );
+    plateauLayerBtns.forEach((btn) => {
+      const layer = btn.dataset.plateauLayer as Plateau3DTileLayerId | undefined;
+      btn.classList.toggle("active", layer ? plateau3dTiles.isLayerEnabled(layer) : false);
+    });
+    plateauVectorBtns.forEach((btn) => {
+      const overlay = btn.dataset.plateauVector as PlateauVectorOverlayId | undefined;
+      btn.classList.toggle("active", overlay ? plateauVectorData.isOverlayEnabled(overlay) : false);
+    });
+  };
+  syncPlateauControlButtons();
 
   (
     window as unknown as {
       __DEEP_DRIVE_URBAN_SYSTEMS__?: () => Record<string, unknown>;
     }
-  ).__DEEP_DRIVE_URBAN_SYSTEMS__ = () => ({
-    streetscape: urbanStreetscape.getStats(),
-    transit: urbanTransit.getStats(),
-    transitAudit: urbanTransit.getTrackSupportAudit(),
-    plateau3dTiles: plateau3dTiles.getStats(),
-    plateau3dTilesGroundingAudit: plateau3dTiles.getGroundingAudit(),
-    gsiAerialLiveTiles: gsiAerialGround.getLoadedLiveTileCount(),
-    npcFleet: npcTraffic.getFleetBreakdown(),
-    npcModelSource: npcTraffic.getModelSource(),
-    transitModelSource: urbanTransit.getModelSource(),
-  });
+  ).__DEEP_DRIVE_URBAN_SYSTEMS__ = () => {
+    const pos = vehiclePhysics.getState().position;
+    return {
+      streetscape: urbanStreetscape.getStats(),
+      transit: urbanTransit.getStats(),
+      transitAudit: urbanTransit.getTrackSupportAudit(),
+      plateau3dTiles: plateau3dTiles.getStats(),
+      plateau3dTilesGroundingAudit: plateau3dTiles.getGroundingAudit(),
+      plateauRoads: plateauRoadNetwork.getStats(),
+      plateauVector: plateauVectorData.getStats(),
+      plateauUrbanContext: plateauVectorData.queryUrbanContext(pos.x, pos.z),
+      gsiAerial: gsiAerialGround.getStats(),
+      gsiAerialLiveTiles: gsiAerialGround.getLoadedLiveTileCount(),
+      npcFleet: npcTraffic.getFleetBreakdown(),
+      npcModelSource: npcTraffic.getModelSource(),
+      transitModelSource: urbanTransit.getModelSource(),
+    };
+  };
   let laneDebugOverlayGroup: THREE.Group | null = null;
   const setDebugLanesVisible = (enabled: boolean): boolean => {
     if (enabled && !laneDebugOverlayGroup) {
       laneDebugOverlayGroup = buildLaneDebugOverlayGroup(laneGraph, {
-        elevationSampler: (x, z) =>
-          isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0,
+        elevationSampler: sampleWorldGroundY,
       });
       scene.add(laneDebugOverlayGroup);
     }
@@ -560,11 +680,8 @@ async function bootstrap(): Promise<void> {
 
   // 3. 車両物理・3Dモデル・天候・入力・音響初期化
   const initialAreaSpawn = TokyoStationMap.getAreaSpawnTransform(initialLocationQuery.area);
-  const startGroundY = isShibuyaElevationZone(initialLocationQuery.x, initialLocationQuery.z)
-    ? sampleShibuyaTerrainY(initialLocationQuery.x, initialLocationQuery.z)
-    : 0;
   const startY = initialLocationQuery.hasCustomCoordinates
-    ? startGroundY + 0.62
+    ? resolveVehicleSpawnY(initialLocationQuery.x, initialLocationQuery.z)
     : initialAreaSpawn.position.y;
   const startPosition = new THREE.Vector3(initialLocationQuery.x, startY, initialLocationQuery.z);
   let activeSpawnTransform = {
@@ -578,6 +695,7 @@ async function bootstrap(): Promise<void> {
   }
   vehiclePhysics.setObstacleColliderHandles(cityMap.obstacleColliderHandles);
   vehiclePhysics.setDrivableColliderHandles(cityMap.getDrivableColliderHandles());
+  vehiclePhysics.setDynamicObstacleColliderHandles(npcTraffic.getPhysicsColliderHandles());
   cityMap.onObstacleCollidersChanged = (handles) => {
     vehiclePhysics.setObstacleColliderHandles(handles);
   };
@@ -824,10 +942,14 @@ async function bootstrap(): Promise<void> {
     autopilotBtns.forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.autopilot === (enabled ? "on" : "off"));
     });
+    const activeStyle = playerAutopilot.getDrivingStyle();
+    autopilotStyleBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.autopilotStyle === activeStyle);
+    });
     if (hudAutopilotBadge) {
       const status = playerAutopilot.getStatus();
       hudAutopilotBadge.textContent = enabled
-        ? `ON (${status.mode} · ${status.targetSpeedKmh} km/h)`
+        ? `ON (${status.mode}${status.aebActive ? " · AEB" : ""} · ${status.targetSpeedKmh} km/h · ${status.drivingStyle})`
         : "OFF";
     }
   };
@@ -852,6 +974,19 @@ async function bootstrap(): Promise<void> {
   autopilotBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       setAutopilotEnabled(btn.dataset.autopilot === "on", "drawer");
+    });
+  });
+  autopilotStyleBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const style = btn.dataset.autopilotStyle as PlayerAutopilotDrivingStyle | undefined;
+      if (!style) {
+        return;
+      }
+      playerAutopilot.setDrivingStyle(style);
+      syncAutopilotUiTexts();
+      logger.info("vehicle", "autopilot.style", "自車オートパイロット走行スタイル切替", {
+        drivingStyle: style,
+      });
     });
   });
   inputManager.onAutopilotToggle = () => {
@@ -882,10 +1017,33 @@ async function bootstrap(): Promise<void> {
     return status.currentChunkNameJa;
   };
 
+  let lastLayerHudSignature = "";
+  const buildMultiLayerStreamingSuffix = (): string => {
+    const plateauStats = plateau3dTiles.getStats();
+    const roadStats = plateauRoadNetwork.getStats();
+    const aerialStats = gsiAerialGround.getStats();
+    const parts: string[] = [];
+    const hasPlateauActivity =
+      plateauStats.activeLeafTiles > 0 || plateauStats.inFlightDownloads > 0;
+    if (hasPlateauActivity) {
+      parts.push(`3DT ${plateauStats.activeLeafTiles}+${plateauStats.inFlightDownloads}`);
+    }
+    const hasRoadActivity = roadStats.activeTiles > 0 || roadStats.inFlightDownloads > 0;
+    if (hasRoadActivity) {
+      parts.push(`Road ${roadStats.activeTiles}`);
+    }
+    const hasAerialActivity = aerialStats.loadedLiveTiles > 0 || aerialStats.loadingLiveTiles > 0;
+    if (hasAerialActivity) {
+      parts.push(`Aerial ${aerialStats.loadedLiveTiles}+${aerialStats.loadingLiveTiles}`);
+    }
+    return parts.length > 0 ? ` · ${parts.join(" · ")}` : "";
+  };
+
   const syncStreamingHudAndBanner = (status: OpenWorldStreamingStatus): void => {
     const dict = i18n.t();
     const chunkLabel = getLocalizedChunkName(status);
-    const detailSummary = `${chunkLabel} · ${status.activeChunkCount}/${status.totalChunkCount} Chunks (${status.estimatedMemoryUsedMb.toFixed(0)}/${status.memoryBudgetMb} MB)`;
+    const layerSuffix = buildMultiLayerStreamingSuffix();
+    const detailSummary = `${chunkLabel} · ${status.activeChunkCount}/${status.totalChunkCount} Chunks (${status.estimatedMemoryUsedMb.toFixed(0)}/${status.memoryBudgetMb} MB)${layerSuffix}`;
     const isWarping = store.get("isWarpStreamingInProgress");
 
     if (loadingChunkDetail) {
@@ -904,7 +1062,7 @@ async function bootstrap(): Promise<void> {
           : "";
       const evictedSuffix =
         status.totalEvictedCount > 0 ? ` · Evicted ${status.totalEvictedCount}` : "";
-      gisStreamingDisplay.textContent = `${chunkLabel} (${status.activeChunkCount}/${status.totalChunkCount} Chunks · ${status.estimatedMemoryUsedMb.toFixed(0)}/${status.memoryBudgetMb}MB${prefetchSuffix}${evictedSuffix})`;
+      gisStreamingDisplay.textContent = `${chunkLabel} (${status.activeChunkCount}/${status.totalChunkCount} Chunks · ${status.estimatedMemoryUsedMb.toFixed(0)}/${status.memoryBudgetMb}MB${prefetchSuffix}${evictedSuffix}${layerSuffix})`;
       gisStreamingDisplay.style.color = status.canRetry ? "#fda4af" : "#38bdf8";
     }
     if (streamingStatus) {
@@ -913,7 +1071,7 @@ async function bootstrap(): Promise<void> {
         : status.phase === "streaming" || status.phase === "warping"
           ? "PREFETCH"
           : "ACTIVE";
-      streamingStatus.textContent = `${dict.streamingStatusLabel}: ${status.activeChunkCount}/${status.totalChunkCount} CHUNKS · ${status.estimatedMemoryUsedMb.toFixed(0)}/${status.memoryBudgetMb}MB (${stateBadge})`;
+      streamingStatus.textContent = `${dict.streamingStatusLabel}: ${status.activeChunkCount}/${status.totalChunkCount} CHUNKS · ${status.estimatedMemoryUsedMb.toFixed(0)}/${status.memoryBudgetMb}MB${layerSuffix} (${stateBadge})`;
       streamingStatus.style.color = status.canRetry
         ? "#f43f5e"
         : stateBadge === "PREFETCH"
@@ -1021,6 +1179,7 @@ async function bootstrap(): Promise<void> {
       engineAudio.setVolume(0.75);
     }
     engineAudio.setMuted(muted);
+    cityMap.enoshimaSceneBuilder?.setMuted(muted);
     syncSoundHudTexts();
   };
 
@@ -1077,6 +1236,18 @@ async function bootstrap(): Promise<void> {
           weatherSystem.wetness,
           performance.now() * 0.001,
           weatherSystem.getPuddleEnvironmentParams(),
+        );
+        const puddleParamsForEnoshima = weatherSystem.getPuddleEnvironmentParams();
+        const cloudCover = weather === "rain" ? 0.92 : weather === "cloudy" ? 0.72 : 0.18;
+        cityMap.enoshimaSceneBuilder?.setEnvironment(
+          timeOfDay,
+          weather,
+          puddleParamsForEnoshima.sunDirection,
+          puddleParamsForEnoshima.sunColor,
+          puddleParamsForEnoshima.skyHorizonColor,
+          puddleParamsForEnoshima.skyZenithColor,
+          weatherSystem.wetness,
+          cloudCover,
         );
         renderer.shadowMap.needsUpdate = true;
 
@@ -1154,11 +1325,73 @@ async function bootstrap(): Promise<void> {
   };
   syncAreaButtons(store.get("area"));
 
+  const walkController = new FirstPersonWalkController({
+    anchorX: ENOSHIMA_CROSSING_LOCAL.x,
+    anchorZ: ENOSHIMA_CROSSING_LOCAL.z,
+    sampleGroundY: sampleWorldGroundY,
+  });
+  const ENOSHIMA_VIEWPOINT_ORDER: readonly EnoshimaViewpointId[] = [
+    "slope_classic",
+    "crossing_closeup",
+    "r134_enoshima",
+    "beach_lookback",
+    "station_platform",
+  ];
+
+  const syncEnoshimaViewpointBar = (): void => {
+    const isEnoshima = store.get("area") === "enoshima";
+    enoshimaViewpointBar?.classList.toggle("is-hidden", !isEnoshima);
+    const activeVp = walkController.currentViewpoint;
+    enoshimaViewpointBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.enoshimaViewpoint === activeVp);
+    });
+  };
+
+  const getWalkCompassYawRad = (): number =>
+    // Why +Math.PI するか: FirstPersonWalkController は yaw=0 が北 (-Z)、車両/updateGpsDisplays は yaw=0 が南 (+Z) のため 180° 反転を補正する。
+    walkController.yawRad + Math.PI;
+
+  const syncCoastalVisualMode = (isEnoshima: boolean, activeCameraMode: CameraMode): void => {
+    weatherSystem.setCoastalPreset(isEnoshima);
+    renderPipeline.setCoastalIblMode(isEnoshima);
+    const isBodycamWalk = isEnoshima && activeCameraMode === "walk";
+    renderPipeline.setAutoExposureEnabled(isBodycamWalk);
+    renderPipeline.setBodycamParams(
+      isBodycamWalk
+        ? {
+            barrelDistortion: 0.016,
+            chromaticAberration: 0.0009,
+            filmGrainIntensity: 0.015,
+          }
+        : {
+            barrelDistortion: 0,
+            chromaticAberration: 0,
+            filmGrainIntensity: 0,
+          },
+    );
+    // Why 歩行モード中は自車モデルを非表示にするか: 踏切・坂道の定番構図に自車が写り込んで視界を塞ぐのを防ぐため。
+    carModel.group.visible = !isBodycamWalk;
+    inputManager.setWalkMode(activeCameraMode === "walk");
+    cityMap.enoshimaSceneBuilder?.setMuted(engineAudio.isMuted());
+    syncEnoshimaViewpointBar();
+  };
+
+  let hasRequestedEnoshimaGlb = false;
+  const triggerEnoshimaGlbLoad = (): void => {
+    if (hasRequestedEnoshimaGlb || !cityMap.enoshimaSceneBuilder) {
+      return;
+    }
+    hasRequestedEnoshimaGlb = true;
+    void cityMap.enoshimaSceneBuilder.ensureGlbAssetsLoaded();
+  };
+
   const setDriveArea = (area: DriveAreaId): void => {
     logger.withTrace(
       "city",
       "area.change",
       () => {
+        const wasEnoshima = store.get("area") === "enoshima";
+        const isEnoshima = area === "enoshima";
         store.setState({ area, isWarpStreamingInProgress: true });
         const spawn = TokyoStationMap.getAreaSpawnTransform(area);
         activeSpawnTransform = {
@@ -1169,8 +1402,38 @@ async function bootstrap(): Promise<void> {
         playerAutopilot.reset();
         drivingRuleEngine.notifyTeleportOrReset();
         npcTraffic.clearAllAgents();
+
+        let nextCameraMode = cameraController.mode;
+        if (isEnoshima && !wasEnoshima) {
+          void loadEnoshimaOpenData();
+          triggerEnoshimaGlbLoad();
+          nextCameraMode = "walk";
+          setCameraMode("walk");
+          walkController.setViewpoint("slope_classic");
+          walkController.applyToCamera(cameraController.camera);
+          syncCoastalVisualMode(true, "walk");
+          applyEnvironmentState("sunset", "clear", "dry");
+        } else if (!isEnoshima && wasEnoshima) {
+          if (cameraController.mode === "walk") {
+            nextCameraMode = "cockpit";
+            setCameraMode("cockpit");
+          }
+          syncCoastalVisualMode(false, nextCameraMode);
+          applyEnvironmentState(
+            weatherSystem.currentTimeOfDay,
+            weatherSystem.currentWeatherCondition,
+            weatherSystem.currentRoadSurface,
+          );
+        } else {
+          syncCoastalVisualMode(isEnoshima, nextCameraMode);
+        }
+
         syncAreaButtons(area);
-        updateGpsDisplays(spawn.position, spawn.yawRadians, true);
+        const displayPos =
+          isEnoshima && nextCameraMode === "walk" ? walkController.position : spawn.position;
+        const displayYaw =
+          isEnoshima && nextCameraMode === "walk" ? getWalkCompassYawRad() : spawn.yawRadians;
+        updateGpsDisplays(displayPos, displayYaw, true);
 
         if (warpBannerHideTimerId !== null) {
           window.clearTimeout(warpBannerHideTimerId);
@@ -1178,10 +1441,17 @@ async function bootstrap(): Promise<void> {
         }
         syncStreamingHudAndBanner(streamingSystem.getStatus());
 
+        gsiAerialGround.prewarmAround(spawn.position.x, spawn.position.z, spawn.yawRadians);
+        plateauRoadNetwork.prewarmAround(spawn.position.x, spawn.position.z, spawn.yawRadians);
+        plateau3dTiles.prewarmAround(spawn.position.x, spawn.position.z, spawn.yawRadians);
+        plateauVectorData.prewarmAround(spawn.position.x, spawn.position.z);
+
         void streamingSystem
           .loadPriorityAreaAround(spawn.position.x, spawn.position.z, {
             isWarp: true,
             headingAngleRad: spawn.yawRadians,
+            forwardX: Math.sin(spawn.yawRadians),
+            forwardZ: Math.cos(spawn.yawRadians),
             onProgress: (pct, status) => {
               syncStreamingHudAndBanner(status);
               if (!store.get("isTitleScreenDismissed")) {
@@ -1286,22 +1556,80 @@ async function bootstrap(): Promise<void> {
 
   // カメラ & 視線
   const setCameraMode = (mode: CameraMode): void => {
+    const prevMode = cameraController.mode;
     store.setState({ cameraMode: mode });
     cameraController.setMode(mode);
     cameraBtns.forEach((b) => b.classList.toggle("active", b.dataset.camera === mode));
+    const isEnoshima = store.get("area") === "enoshima";
+    if (mode === "walk" && prevMode !== "walk") {
+      if (isEnoshima) {
+        walkController.setViewpoint(walkController.currentViewpoint ?? "slope_classic");
+      } else {
+        const s = vehiclePhysics.getState();
+        const headingDeg = THREE.MathUtils.radToDeg(
+          Math.atan2(Math.sin(s.headingAngle), Math.cos(s.headingAngle)),
+        );
+        walkController.setPose(s.position.x, s.position.z, headingDeg, 0);
+      }
+      walkController.applyToCamera(cameraController.camera);
+    }
+    syncCoastalVisualMode(isEnoshima, mode);
     syncMobileQuickBar();
     logger.info("camera", "camera.change", "Camera view mode changed", { cameraMode: mode });
+  };
+  const applyEnoshimaViewpoint = (id: EnoshimaViewpointId, source = "ui"): void => {
+    logger.withTrace(
+      "enoshima",
+      "viewpoint.change",
+      () => {
+        if (cameraController.mode !== "walk") {
+          setCameraMode("walk");
+        }
+        walkController.setViewpoint(id);
+        walkController.applyToCamera(cameraController.camera);
+        syncEnoshimaViewpointBar();
+        updateGpsDisplays(walkController.position, getWalkCompassYawRad(), false);
+      },
+      { viewpoint: id, source },
+    );
+  };
+  enoshimaViewpointBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const vp = btn.dataset.enoshimaViewpoint as EnoshimaViewpointId | undefined;
+      if (vp && vp in ENOSHIMA_VIEWPOINTS) {
+        applyEnoshimaViewpoint(vp, "shortcut_bar");
+      }
+    });
+  });
+  cityMap.enoshimaSceneBuilder?.setViewpointCallback((vp) => {
+    applyEnoshimaViewpoint(vp as EnoshimaViewpointId, "scene");
+  });
+  inputManager.onWalkViewpoint = (index) => {
+    if (store.get("area") !== "enoshima") {
+      return;
+    }
+    const vp = ENOSHIMA_VIEWPOINT_ORDER[index - 1];
+    if (vp) {
+      applyEnoshimaViewpoint(vp, "keyboard");
+    }
   };
   cameraBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       const mode = btn.dataset.camera;
-      if (mode === "cockpit" || mode === "chase") {
+      if (mode === "cockpit" || mode === "chase" || mode === "walk") {
         setCameraMode(mode);
       }
     });
   });
-  inputManager.onCameraToggle = () =>
+  inputManager.onCameraToggle = () => {
+    if (store.get("area") === "enoshima") {
+      const order: readonly CameraMode[] = ["walk", "cockpit", "chase"];
+      const nextIdx = (order.indexOf(cameraController.mode) + 1) % order.length;
+      setCameraMode(order[nextIdx]!);
+      return;
+    }
     setCameraMode(cameraController.mode === "cockpit" ? "chase" : "cockpit");
+  };
 
   let lastSyncedGazeKey = "";
   const syncGazeHud = (): void => {
@@ -1350,21 +1678,45 @@ async function bootstrap(): Promise<void> {
     applyGazePreset(preset !== "forward" && currentPreset === preset ? "forward" : preset);
   };
   inputManager.onGazeDragDelta = (deltaYawRad, deltaPitchRad) => {
+    if (cameraController.mode === "walk") {
+      walkController.addLookDelta(deltaYawRad, deltaPitchRad);
+      return;
+    }
     cameraController.addGazeDelta(deltaYawRad, deltaPitchRad, true);
     syncGazeHud();
   };
 
-  // URL クエリによる初期環境・カメラ・視線オーバーライド
-  if (urlQuery.time || urlQuery.weather || urlQuery.roadSurface) {
-    applyEnvironmentState(
-      urlQuery.time ?? weatherSystem.currentTimeOfDay,
-      urlQuery.weather ?? weatherSystem.currentWeatherCondition,
-      urlQuery.roadSurface ?? weatherSystem.currentRoadSurface,
-    );
+  // URL クエリによる初期環境・カメラ・視線オーバーライド（江ノ島は既定 walk + sunset + clear）
+  const isInitialEnoshima = initialLocationQuery.area === "enoshima";
+  if (isInitialEnoshima) {
+    triggerEnoshimaGlbLoad();
+    const initialCameraMode: CameraMode = urlQuery.camera ?? "walk";
+    const initialTime: TimeOfDay = urlQuery.time ?? "sunset";
+    const initialWeather: WeatherCondition = urlQuery.weather ?? "clear";
+    const initialSurface: RoadSurfaceCondition =
+      urlQuery.roadSurface ?? (initialWeather === "rain" ? "puddle" : "dry");
+    syncCoastalVisualMode(true, initialCameraMode);
+    applyEnvironmentState(initialTime, initialWeather, initialSurface);
+    setCameraMode(initialCameraMode);
+    if (initialCameraMode === "walk") {
+      walkController.setViewpoint(urlQuery.viewpoint ?? "slope_classic");
+      walkController.applyToCamera(cameraController.camera);
+      syncEnoshimaViewpointBar();
+      updateGpsDisplays(walkController.position, getWalkCompassYawRad(), true);
+    }
+  } else {
+    if (urlQuery.time || urlQuery.weather || urlQuery.roadSurface) {
+      applyEnvironmentState(
+        urlQuery.time ?? weatherSystem.currentTimeOfDay,
+        urlQuery.weather ?? weatherSystem.currentWeatherCondition,
+        urlQuery.roadSurface ?? weatherSystem.currentRoadSurface,
+      );
+    }
+    if (urlQuery.camera) {
+      setCameraMode(urlQuery.camera);
+    }
   }
-  if (urlQuery.camera) {
-    setCameraMode(urlQuery.camera);
-  }
+  syncEnoshimaViewpointBar();
   if (urlQuery.gaze && urlQuery.gaze !== "free") {
     applyGazePreset(urlQuery.gaze, true);
   } else if (urlQuery.yawDeg !== undefined || urlQuery.pitchDeg !== undefined) {
@@ -1542,7 +1894,26 @@ async function bootstrap(): Promise<void> {
         gsiAerialGround.setGraphicsQuality(preset.quality);
         urbanStreetscape.setGraphicsQuality(preset.quality);
         urbanTransit.setGraphicsQuality(preset.quality);
+        plateauRoadNetwork.setGraphicsQuality(preset.quality);
         plateau3dTiles.setGraphicsQuality(preset.quality);
+        const currentCarState = vehiclePhysics.getState();
+        gsiAerialGround.prewarmAround(
+          currentCarState.position.x,
+          currentCarState.position.z,
+          currentCarState.headingAngle,
+        );
+        plateauRoadNetwork.prewarmAround(
+          currentCarState.position.x,
+          currentCarState.position.z,
+          currentCarState.headingAngle,
+        );
+        plateau3dTiles.prewarmAround(
+          currentCarState.position.x,
+          currentCarState.position.z,
+          currentCarState.headingAngle,
+        );
+        plateauVectorData.prewarmAround(currentCarState.position.x, currentCarState.position.z);
+        syncPlateauControlButtons();
         shibuyaTextureManager.setGraphicsQuality(
           preset.quality,
           renderer.capabilities.getMaxAnisotropy(),
@@ -1609,11 +1980,7 @@ async function bootstrap(): Promise<void> {
           renderer,
           scene,
           cameras: [cameraController.camera, carModel.rearCamera],
-          postProcessPasses: [
-            renderPipeline.depthFogPass,
-            renderPipeline.lensFlarePass,
-            renderPipeline.motionBlurPass,
-          ],
+          postProcessPasses: renderPipeline.getPostProcessCompileTargets(),
         });
         cityMap.updateDistanceCulling(activeSpawnTransform.position, 380, true);
         store.setState({ shaderPrebuilt: true });
@@ -1847,14 +2214,96 @@ async function bootstrap(): Promise<void> {
     void ensureAssetManagerUI().then((ui) => ui.open());
   }
 
-  // 初期位置周辺チャンク優先ロード & /boost プリビルド
+  // 初期位置周辺チャンク・空中写真・全道路MVT・3D Tiles・ベクターデータ 優先ロード & /boost プリビルド
+  plateauModeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextMode = btn.dataset.plateauMode as Plateau3DTilesMode | undefined;
+      if (!nextMode) {
+        return;
+      }
+      plateau3dTiles.setMode(nextMode);
+      if (nextMode !== "off") {
+        const s = vehiclePhysics.getState();
+        plateau3dTiles.prewarmAround(s.position.x, s.position.z, s.headingAngle);
+      }
+      syncPlateauControlButtons();
+    });
+  });
+  plateauRoadMvtBtn?.addEventListener("click", () => {
+    const nextEnabled = !plateauRoadNetwork.isEnabled();
+    plateauRoadNetwork.setEnabled(nextEnabled);
+    if (nextEnabled) {
+      const s = vehiclePhysics.getState();
+      plateauRoadNetwork.prewarmAround(s.position.x, s.position.z, s.headingAngle);
+    }
+    syncPlateauControlButtons();
+  });
+  plateauThemeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextTheme = btn.dataset.plateauTheme as PlateauThematicMode | undefined;
+      if (!nextTheme) {
+        return;
+      }
+      plateau3dTiles.setThematicMode(nextTheme);
+      syncPlateauControlButtons();
+    });
+  });
+  plateauLayerBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const layer = btn.dataset.plateauLayer as Plateau3DTileLayerId | undefined;
+      if (!layer) {
+        return;
+      }
+      const nextEnabled = !plateau3dTiles.isLayerEnabled(layer);
+      plateau3dTiles.setLayerEnabled(layer, nextEnabled);
+      if (nextEnabled) {
+        const s = vehiclePhysics.getState();
+        plateau3dTiles.prewarmAround(s.position.x, s.position.z, s.headingAngle);
+      }
+      syncPlateauControlButtons();
+    });
+  });
+  plateauVectorBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const overlay = btn.dataset.plateauVector as PlateauVectorOverlayId | undefined;
+      if (!overlay) {
+        return;
+      }
+      const nextEnabled = !plateauVectorData.isOverlayEnabled(overlay);
+      plateauVectorData.setOverlayEnabled(overlay, nextEnabled);
+      if (nextEnabled) {
+        const s = vehiclePhysics.getState();
+        plateauVectorData.prewarmAround(s.position.x, s.position.z);
+      }
+      syncPlateauControlButtons();
+    });
+  });
+
   updateLoadingProgress(82, "loadingStagePriorityChunks");
+  gsiAerialGround.prewarmAround(
+    activeSpawnTransform.position.x,
+    activeSpawnTransform.position.z,
+    activeSpawnTransform.yawRadians,
+  );
+  plateauRoadNetwork.prewarmAround(
+    activeSpawnTransform.position.x,
+    activeSpawnTransform.position.z,
+    activeSpawnTransform.yawRadians,
+  );
+  plateau3dTiles.prewarmAround(
+    activeSpawnTransform.position.x,
+    activeSpawnTransform.position.z,
+    activeSpawnTransform.yawRadians,
+  );
+  plateauVectorData.prewarmAround(activeSpawnTransform.position.x, activeSpawnTransform.position.z);
   const initialStreamingStatus = await streamingSystem.loadPriorityAreaAround(
     activeSpawnTransform.position.x,
     activeSpawnTransform.position.z,
     {
       isWarp: false,
       headingAngleRad: activeSpawnTransform.yawRadians,
+      forwardX: Math.sin(activeSpawnTransform.yawRadians),
+      forwardZ: Math.cos(activeSpawnTransform.yawRadians),
       onProgress: (pct, status) => {
         updateLoadingProgress(82 + Math.round(pct * 0.12), "loadingStagePriorityChunks");
         syncStreamingHudAndBanner(status);
@@ -1942,8 +2391,7 @@ async function bootstrap(): Promise<void> {
       store.setState({ area: inferredArea });
       syncAreaButtons(inferredArea);
     }
-    const groundY = isShibuyaElevationZone(x, z) ? sampleShibuyaTerrainY(x, z) : 0;
-    const targetPos = new THREE.Vector3(x, groundY + 0.62, z);
+    const targetPos = new THREE.Vector3(x, resolveVehicleSpawnY(x, z), z);
     activeSpawnTransform = { position: targetPos.clone(), yawRadians: headingRad };
     vehiclePhysics.resetPosition(targetPos, headingRad);
     playerAutopilot.reset();
@@ -1956,9 +2404,15 @@ async function bootstrap(): Promise<void> {
       velocityX: Math.sin(headingRad) * speedMs,
       velocityZ: Math.cos(headingRad) * speedMs,
       headingAngleRad: headingRad,
+      forwardX: Math.sin(headingRad),
+      forwardZ: Math.cos(headingRad),
       speedKmh,
       deltaSeconds: 0.05,
     });
+    gsiAerialGround.prewarmAround(x, z, headingRad);
+    plateauRoadNetwork.prewarmAround(x, z, headingRad);
+    plateau3dTiles.prewarmAround(x, z, headingRad);
+    plateauVectorData.prewarmAround(x, z);
     const budgetActiveRadius = streamingSystem.getBudgetProfile().activeRadiusM;
     cityMap.updateDistanceCulling(
       targetPos,
@@ -2041,6 +2495,76 @@ async function bootstrap(): Promise<void> {
       setEnabled: (enabled: boolean) => setAutopilotEnabled(enabled, "debug"),
       getStatus: () => playerAutopilot.getStatus(),
     },
+    enoshima: {
+      getViewpoints: () => Object.values(ENOSHIMA_VIEWPOINTS),
+      getCurrentViewpoint: () => walkController.currentViewpoint,
+      setViewpoint: (id: EnoshimaViewpointId) => {
+        applyEnoshimaViewpoint(id, "debug");
+        return walkController.getAnchorRelativePosition();
+      },
+      setWalkPose: (xRel: number, zRel: number, bearingDeg: number, pitchDeg = 0) => {
+        if (cameraController.mode !== "walk") {
+          setCameraMode("walk");
+        }
+        walkController.setPose(
+          ENOSHIMA_CROSSING_LOCAL.x + xRel,
+          ENOSHIMA_CROSSING_LOCAL.z + zRel,
+          bearingDeg,
+          pitchDeg,
+        );
+        walkController.applyToCamera(cameraController.camera);
+        return walkController.getAnchorRelativePosition();
+      },
+      getWalkState: () => ({
+        pos: walkController.position.toArray(),
+        rel: walkController.getAnchorRelativePosition(),
+        bearingDeg: walkController.getBearingDeg(),
+        pitchDeg: THREE.MathUtils.radToDeg(walkController.pitchRad),
+        headbob: walkController.getHeadbobOffset(),
+        isMoving: walkController.isMoving,
+        isSprinting: walkController.isSprinting,
+      }),
+      getCrossingState: () =>
+        cityMap.enoshimaSceneBuilder?.crossingController.getSnapshot() ?? null,
+      ensureGlbAssetsLoaded: () => {
+        triggerEnoshimaGlbLoad();
+        return cityMap.enoshimaSceneBuilder?.ensureGlbAssetsLoaded() ?? Promise.resolve();
+      },
+      setCrossingElapsedSeconds: (sec: number) => {
+        cityMap.enoshimaSceneBuilder?.crossingController.setElapsedSeconds(sec);
+        cityMap.enoshimaSceneBuilder?.update(0, sec, cameraController.camera.position);
+        return cityMap.enoshimaSceneBuilder?.crossingController.getSnapshot() ?? null;
+      },
+      forceCrossingPhase: (phase: EnoshimaCrossingPhase | null, trainOffsetM?: number) => {
+        cityMap.enoshimaSceneBuilder?.crossingController.forceCrossingPhase(phase, trainOffsetM);
+        cityMap.enoshimaSceneBuilder?.update(
+          0,
+          performance.now() * 0.001,
+          cameraController.camera.position,
+        );
+        return cityMap.enoshimaSceneBuilder?.crossingController.getSnapshot() ?? null;
+      },
+      setArea: (area: DriveAreaId) => setDriveArea(area),
+      setCameraMode: (mode: CameraMode) => setCameraMode(mode),
+      setEnvironment: (
+        time: TimeOfDay,
+        weather: WeatherCondition,
+        surface?: RoadSurfaceCondition,
+      ) => applyEnvironmentState(time, weather, surface),
+      setPlateauMode: (mode: Plateau3DTilesMode) => {
+        plateau3dTiles.setMode(mode);
+        syncPlateauControlButtons();
+      },
+      setPlateauLayer: (layer: Plateau3DTileLayerId, enabled: boolean) => {
+        plateau3dTiles.setLayerEnabled(layer, enabled);
+        syncPlateauControlButtons();
+      },
+      getOceanAndLightingState: () => ({
+        isCoastalPreset: weatherSystem.isCoastalPresetActive(),
+        isCoastalIbl: renderPipeline.isCoastalIblMode(),
+        cameraMode: cameraController.mode,
+      }),
+    },
     dev: {
       store,
       carModel,
@@ -2106,6 +2630,8 @@ async function bootstrap(): Promise<void> {
   const reusableHeadlightPosR = new THREE.Vector3();
   const reusableVehicleForward = new THREE.Vector3();
   const reusableCameraForward = new THREE.Vector3();
+  const preStepPlayerVel = { x: 0, y: 0, z: 0 };
+  let npcCollisionAudioCooldownSec = 0;
   let lastSpeedText = "";
   let lastGearText = "";
   let lastGisAreaHeaderText = "";
@@ -2175,6 +2701,7 @@ async function bootstrap(): Promise<void> {
           trafficSignalController,
           npcAgents: npcTraffic.getActiveAgentPoses(),
           roadSurface: store.get("roadSurface"),
+          spatialRuleIndex,
         });
         activeInput = autopilotOut.input;
         autopilotRecommendedTurnSignal = autopilotOut.recommendedTurnSignal;
@@ -2184,10 +2711,46 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    if (store.get("isTitleScreenDismissed")) {
-      physics.stepFixed(dt, (fixedDt) => {
-        vehiclePhysics.update(fixedDt, activeInput);
-      });
+    const isWalkMode = cameraController.mode === "walk";
+    let npcCollision: ReturnType<typeof npcTraffic.consumePlayerCollisionEvent> = null;
+    if (store.get("isTitleScreenDismissed") && !isWalkMode) {
+      physics.stepFixed(
+        dt,
+        (fixedDt, substepIndex, totalSubsteps) => {
+          const v = vehiclePhysics.rigidBody.linvel();
+          preStepPlayerVel.x = v.x;
+          preStepPlayerVel.y = v.y;
+          preStepPlayerVel.z = v.z;
+          npcTraffic.syncPhysicsSubstep((substepIndex + 1) / totalSubsteps);
+          vehiclePhysics.update(fixedDt, activeInput);
+        },
+        () => {
+          npcTraffic.recordPlayerPhysicsContacts(vehiclePhysics.collider, preStepPlayerVel);
+        },
+      );
+      npcCollisionAudioCooldownSec = Math.max(0, npcCollisionAudioCooldownSec - dt);
+      npcCollision = npcTraffic.consumePlayerCollisionEvent();
+      const shouldPlayNpcImpact =
+        npcCollision !== null &&
+        npcCollisionAudioCooldownSec <= 0 &&
+        (npcCollision.impactSpeedKmh >= 3.0 || npcCollision.contactImpulseNs >= 400);
+      if (shouldPlayNpcImpact && npcCollision !== null) {
+        const intensity = THREE.MathUtils.clamp(npcCollision.impactSpeedKmh / 60.0, 0.15, 1.0);
+        engineAudio.triggerCollisionSound(intensity);
+        npcCollisionAudioCooldownSec = 0.35;
+        logger.warn(
+          "physics",
+          "npc_vehicle_collision",
+          "Physical collision between player vehicle and NPC vehicle",
+          {
+            vehicleKind: npcCollision.vehicleKind,
+            impactSpeedKmh: Number(npcCollision.impactSpeedKmh.toFixed(1)),
+            contactImpulseNs: Number(npcCollision.contactImpulseNs.toFixed(1)),
+            agentX: Number(npcCollision.agentX.toFixed(2)),
+            agentZ: Number(npcCollision.agentZ.toFixed(2)),
+          },
+        );
+      }
     }
 
     const vehicleState = vehiclePhysics.getState();
@@ -2227,70 +2790,144 @@ async function bootstrap(): Promise<void> {
       vehicleState.velocity.z,
     );
 
+    const gazePan = inputManager.getGazePanDelta(dt);
+    if (isWalkMode) {
+      if (Math.abs(gazePan.deltaYawRad) > 1e-6 || Math.abs(gazePan.deltaPitchRad) > 1e-6) {
+        walkController.addLookDelta(gazePan.deltaYawRad, gazePan.deltaPitchRad);
+      }
+      const walkIn = store.get("isTitleScreenDismissed")
+        ? inputManager.getWalkInput()
+        : { forward: 0, right: 0, sprint: false };
+      walkController.update(
+        dt,
+        {
+          forward: walkIn.forward > 0,
+          backward: walkIn.forward < 0,
+          left: walkIn.right < 0,
+          right: walkIn.right > 0,
+          sprint: walkIn.sprint,
+        },
+        cameraController.camera,
+      );
+    } else {
+      if (Math.abs(gazePan.deltaYawRad) > 1e-6 || Math.abs(gazePan.deltaPitchRad) > 1e-6) {
+        cameraController.addGazeDelta(gazePan.deltaYawRad, gazePan.deltaPitchRad);
+      }
+      cameraController.update(dt, vehicleState, carModel.group);
+      syncGazeHud();
+    }
+
+    const activeFocusPos = isWalkMode ? walkController.position : carPos;
+    const activeFocusYaw = isWalkMode ? getWalkCompassYawRad() : vehicleState.headingAngle;
+    const isNearEnoshimaNow =
+      store.get("area") === "enoshima" ||
+      isInsideEnoshimaRegion(activeFocusPos.x, activeFocusPos.z);
+
     if (!store.get("isWarpStreamingInProgress")) {
       streamingSystem.updateFrame({
-        vehicleX: carPos.x,
-        vehicleZ: carPos.z,
-        velocityX: carVelocity.x,
-        velocityZ: carVelocity.z,
-        headingAngleRad: vehicleState.headingAngle,
-        speedKmh: vehicleState.speedKmh,
+        vehicleX: activeFocusPos.x,
+        vehicleZ: activeFocusPos.z,
+        velocityX: isWalkMode ? 0 : carVelocity.x,
+        velocityZ: isWalkMode ? 0 : carVelocity.z,
+        headingAngleRad: activeFocusYaw,
+        forwardX: Math.sin(activeFocusYaw),
+        forwardZ: Math.cos(activeFocusYaw),
+        speedKmh: isWalkMode ? 0 : vehicleState.speedKmh,
         deltaSeconds: dt,
       });
     }
     const isUnderFrameBudgetStress = rawFrameMs > 30.0 || smoothedFrameMs > 28.0;
     if (frameCounter === 1 || frameCounter % 4 === 1) {
       const budgetActiveRadius = streamingSystem.getBudgetProfile().activeRadiusM;
-      cityMap.updateDistanceCulling(carPos, Math.max(280, Math.min(420, budgetActiveRadius)));
+      cityMap.updateDistanceCulling(
+        activeFocusPos,
+        Math.max(280, Math.min(420, budgetActiveRadius)),
+      );
     }
 
-    weatherSystem.update(dt, carPos, carVelocity, vehicleState.headingAngle);
+    weatherSystem.update(
+      dt,
+      activeFocusPos,
+      isWalkMode ? reusableCarVelocity.set(0, 0, 0) : carVelocity,
+      activeFocusYaw,
+    );
     const puddleEnvParams = weatherSystem.getPuddleEnvironmentParams();
     cityMap.updateRainWetness(weatherSystem.wetness, currentTime * 0.001, puddleEnvParams);
     cityMap.updateTrafficSignals(dt);
-
-    carModel.setWindshieldEnvironment(puddleEnvParams);
-    carModel.update(dt, vehicleState, weatherSystem.rainIntensity);
-
-    const gazePan = inputManager.getGazePanDelta(dt);
-    if (Math.abs(gazePan.deltaYawRad) > 1e-6 || Math.abs(gazePan.deltaPitchRad) > 1e-6) {
-      cameraController.addGazeDelta(gazePan.deltaYawRad, gazePan.deltaPitchRad);
+    if (isNearEnoshimaNow) {
+      triggerEnoshimaGlbLoad();
+      cityMap.enoshimaSceneBuilder?.update(
+        dt,
+        currentTime * 0.001,
+        cameraController.camera.position,
+      );
     }
-    cameraController.update(dt, vehicleState, carModel.group);
-    syncGazeHud();
 
-    const fwdX = Math.sin(vehicleState.headingAngle);
-    const fwdZ = Math.cos(vehicleState.headingAngle);
-    const rightX = Math.cos(vehicleState.headingAngle);
-    const rightZ = -Math.sin(vehicleState.headingAngle);
+    if (!isWalkMode) {
+      carModel.setWindshieldEnvironment(puddleEnvParams);
+      carModel.update(dt, vehicleState, weatherSystem.rainIntensity);
+    }
+
+    const fwdX = Math.sin(activeFocusYaw);
+    const fwdZ = Math.cos(activeFocusYaw);
+    const rightX = Math.cos(activeFocusYaw);
+    const rightZ = -Math.sin(activeFocusYaw);
     reusableVehicleForward.set(fwdX, 0, fwdZ);
     cameraController.camera.getWorldDirection(reusableCameraForward);
 
-    npcTraffic.update({
-      dt,
-      playerPos: carPos,
-      playerForward: reusableVehicleForward,
-      playerVelocity: carVelocity,
-      cameraPos: cameraController.camera.position,
-      cameraForward: reusableCameraForward,
-      headlightsOn: weatherSystem.shouldEnableHeadlights(),
-      nightFactor: puddleEnvParams.nightFactor ?? 0.0,
-      timeOfDay: store.get("timeOfDay"),
-      trafficSignalController,
-    });
+    if (!isNearEnoshimaNow) {
+      npcTraffic.update({
+        dt,
+        playerPos: carPos,
+        playerForward: reusableVehicleForward,
+        playerVelocity: carVelocity,
+        cameraPos: cameraController.camera.position,
+        cameraForward: reusableCameraForward,
+        headlightsOn: weatherSystem.shouldEnableHeadlights(),
+        nightFactor: puddleEnvParams.nightFactor ?? 0.0,
+        timeOfDay: store.get("timeOfDay"),
+        trafficSignalController,
+        spatialRuleIndex,
+        roadSurface: store.get("roadSurface"),
+      });
+    }
 
     const activeNightFactor = puddleEnvParams.nightFactor ?? 0.0;
     urbanStreetscape.setNightFactor(activeNightFactor);
-    urbanTransit.setNightFactor(activeNightFactor);
-    urbanTransit.update(dt);
+    if (!isNearEnoshimaNow) {
+      urbanTransit.setNightFactor(activeNightFactor);
+      urbanTransit.update(dt);
+    }
+    plateauRoadNetwork.setRainWetness(weatherSystem.wetness);
     plateau3dTiles.setNightFactor(activeNightFactor);
+    plateau3dTiles.advanceTransitions(dt);
+    if (frameCounter === 1 || frameCounter % 8 === 0) {
+      const layerUpdateOptions = {
+        velocityX: isWalkMode ? 0 : carVelocity.x,
+        velocityZ: isWalkMode ? 0 : carVelocity.z,
+        headingAngleRad: activeFocusYaw,
+        speedKmh: isWalkMode ? 0 : vehicleState.speedKmh,
+      };
+      gsiAerialGround.update(activeFocusPos.x, activeFocusPos.z, layerUpdateOptions);
+      plateauRoadNetwork.update(activeFocusPos.x, activeFocusPos.z, layerUpdateOptions);
+      plateau3dTiles.update(activeFocusPos.x, activeFocusPos.z, layerUpdateOptions);
+    }
+    if (frameCounter === 1 || frameCounter % 12 === 0) {
+      plateauVectorData.update(activeFocusPos.x, activeFocusPos.z);
+    }
     if (frameCounter === 1 || frameCounter % 15 === 0) {
-      gsiAerialGround.update(carPos.x, carPos.z);
-      plateau3dTiles.update(carPos.x, carPos.z);
+      const plateauStats = plateau3dTiles.getStats();
+      const roadStats = plateauRoadNetwork.getStats();
+      const aerialStats = gsiAerialGround.getStats();
+      const nextLayerHudSignature = `${plateauStats.activeLeafTiles}:${plateauStats.inFlightDownloads}:${roadStats.activeTiles}:${aerialStats.loadedLiveTiles}:${aerialStats.loadingLiveTiles}`;
+      if (nextLayerHudSignature !== lastLayerHudSignature) {
+        lastLayerHudSignature = nextLayerHudSignature;
+        syncStreamingHudAndBanner(streamingSystem.getStatus());
+      }
     }
 
     const drivingRuleResult =
-      store.get("isTitleScreenDismissed") && !store.get("isWarpStreamingInProgress")
+      !isWalkMode && store.get("isTitleScreenDismissed") && !store.get("isWarpStreamingInProgress")
         ? drivingRuleEngine.update({
             dt,
             enabled: store.get("drivingRulesEnabled"),
@@ -2310,6 +2947,16 @@ async function bootstrap(): Promise<void> {
     if (drivingRuleResult?.triggeredViolation) {
       drivingRuleHudHandle?.updateSnapshot(drivingRuleResult.snapshot);
       syncDrivingRuleUiTexts();
+      const isObstacleCollisionViolation =
+        drivingRuleResult.triggeredViolation.ruleId === "collision" &&
+        npcCollision === null &&
+        npcCollisionAudioCooldownSec <= 0;
+      if (isObstacleCollisionViolation) {
+        engineAudio.triggerCollisionSound(
+          THREE.MathUtils.clamp(vehicleState.speedKmh / 65.0, 0.25, 1.0),
+        );
+        npcCollisionAudioCooldownSec = 0.35;
+      }
     }
 
     reusableHeadlightPosL.set(
@@ -2330,7 +2977,7 @@ async function bootstrap(): Promise<void> {
       nightFactor: puddleEnvParams.nightFactor ?? 0.0,
     });
 
-    if (store.get("isTitleScreenDismissed")) {
+    if (store.get("isTitleScreenDismissed") && !isWalkMode) {
       engineAudio.update(dt, {
         rpm: carModel.getSmoothedRpm(),
         speedKmh: vehicleState.speedKmh,
@@ -2371,8 +3018,10 @@ async function bootstrap(): Promise<void> {
       quality: store.get("graphicsQuality"),
       isTitleScreenDismissed: store.get("isTitleScreenDismissed"),
       motionBlurEnabled: store.get("motionBlurEnabled"),
-      speedKmh: vehicleState.speedKmh,
+      speedKmh: isWalkMode ? 0 : vehicleState.speedKmh,
       cameraMode: cameraController.mode,
+      dt,
+      elapsedSec: currentTime * 0.001,
     });
 
     // HUD 更新
@@ -2392,10 +3041,11 @@ async function bootstrap(): Promise<void> {
     if (gisHudElapsedSec >= 0.1) {
       gisHudElapsedSec = 0;
       const currentLocale = i18n.getLocale();
-      const detectedArea = detectDriveArea(carPos.x, carPos.z);
+      const detectedArea = detectDriveArea(activeFocusPos.x, activeFocusPos.z);
       if (detectedArea !== store.get("area")) {
         store.setState({ area: detectedArea });
         syncAreaButtons(detectedArea);
+        syncEnoshimaViewpointBar();
       }
       if (gisAreaHeader) {
         const nextAreaHeaderText = localizeGisAreaHeader(detectedArea, currentLocale);
@@ -2405,7 +3055,7 @@ async function bootstrap(): Promise<void> {
         }
       }
 
-      const gpsResult = updateGpsDisplays(carPos, vehicleState.headingAngle);
+      const gpsResult = updateGpsDisplays(activeFocusPos, activeFocusYaw);
       const { nearestRoad, nearestBuilding, context: streetContext } = gpsResult.telemetry;
 
       if (gisRoadDisplay) {
@@ -2413,7 +3063,11 @@ async function bootstrap(): Promise<void> {
         const intersectionSuffix = streetContext.intersectionAnnouncement
           ? ` · ${streetContext.intersectionAnnouncement}`
           : "";
-        gisRoadDisplay.textContent = `${baseRoadText}${intersectionSuffix}`;
+        const plateauRoad = plateauRoadNetwork.queryRoadAtPoint(activeFocusPos.x, activeFocusPos.z);
+        const plateauRoadSuffix = plateauRoad
+          ? ` · PLATEAU:${plateauRoad.label ?? plateauRoad.tranFunction ?? plateauRoad.category}`
+          : "";
+        gisRoadDisplay.textContent = `${baseRoadText}${intersectionSuffix}${plateauRoadSuffix}`;
       }
       if (gisBldgDisplay) {
         const baseBldgText = formatPlateauBuildingTelemetry(nearestBuilding, currentLocale);
@@ -2421,8 +3075,84 @@ async function bootstrap(): Promise<void> {
           currentLocale === "en"
             ? ` [${streetContext.nearestBuildingRelativePosition}]`
             : ` [${streetContext.nearestBuildingLocalizedRelativeLabel} · ${streetContext.nearestBuildingRelativePosition}]`;
-        gisBldgDisplay.textContent = `${baseBldgText}${relBadge}`;
-        gisBldgDisplay.title = streetContext.sceneSummary;
+        const streamedBldg = plateau3dTiles.queryNearestStreamedBuilding(
+          activeFocusPos.x,
+          activeFocusPos.z,
+          140,
+        );
+        const semanticParts: string[] = [];
+        if (streamedBldg?.attributes.usage) {
+          semanticParts.push(streamedBldg.attributes.usage);
+        }
+        if (streamedBldg?.attributes.storeysAboveGround) {
+          semanticParts.push(`${streamedBldg.attributes.storeysAboveGround}F`);
+        }
+        if (streamedBldg?.attributes.floodRiskRank) {
+          semanticParts.push(`浸水:${streamedBldg.attributes.floodRiskRank}`);
+        }
+        const semanticSuffix = semanticParts.length > 0 ? ` · ${semanticParts.join("/")}` : "";
+        gisBldgDisplay.textContent = `${baseBldgText}${relBadge}${semanticSuffix}`;
+        gisBldgDisplay.title = streamedBldg?.attributes.address
+          ? `${streetContext.sceneSummary}\n${streamedBldg.attributes.address}`
+          : streetContext.sceneSummary;
+      }
+      const urbanCtx = plateauVectorData.queryUrbanContext(activeFocusPos.x, activeFocusPos.z);
+      if (gisPlateauUrbanDisplay) {
+        const streamedNear = plateau3dTiles.queryNearestStreamedBuilding(
+          activeFocusPos.x,
+          activeFocusPos.z,
+          140,
+        );
+        const zone =
+          urbanCtx.planning.useDistrict ?? streamedNear?.attributes.districtsAndZonesType;
+        const cov =
+          urbanCtx.planning.buildingCoverageRate ?? streamedNear?.attributes.buildingCoverageRate;
+        const far = urbanCtx.planning.floorAreaRate ?? streamedNear?.attributes.floorAreaRate;
+        const fire =
+          urbanCtx.planning.firePreventionZone ?? streamedNear?.attributes.firePreventionZone;
+        const parts: string[] = [];
+        if (zone) {
+          const ratioText = cov && far ? ` (${cov}/${far}%)` : "";
+          parts.push(`${zone}${ratioText}`);
+        }
+        if (fire) {
+          parts.push(fire);
+        }
+        if (urbanCtx.planning.heightControlDistrict) {
+          parts.push(urbanCtx.planning.heightControlDistrict);
+        }
+        if (urbanCtx.planning.sedimentDisasterType) {
+          parts.push(`⚠${urbanCtx.planning.sedimentDisasterType}`);
+        }
+        if (urbanCtx.activeEmergencyRoute?.isOnRoute) {
+          parts.push(
+            `${urbanCtx.activeEmergencyRoute.rank}${urbanCtx.activeEmergencyRoute.routeName ? `:${urbanCtx.activeEmergencyRoute.routeName}` : ""}`,
+          );
+        }
+        gisPlateauUrbanDisplay.textContent =
+          parts.length > 0
+            ? parts.join(" · ")
+            : `${urbanCtx.nearestWardName ?? (isNearEnoshimaNow ? "鎌倉・藤沢" : "東京23区")} · 読込中`;
+      }
+      if (gisPlateauPoiDisplay) {
+        const poiParts: string[] = [];
+        if (urbanCtx.nearestStation) {
+          poiParts.push(
+            `駅:${urbanCtx.nearestStation.name}(${urbanCtx.nearestStation.distanceM}m)`,
+          );
+        }
+        if (urbanCtx.nearestShelter) {
+          const cap = urbanCtx.nearestShelter.capacity
+            ? `/${urbanCtx.nearestShelter.capacity}人`
+            : "";
+          poiParts.push(
+            `避難:${urbanCtx.nearestShelter.name}(${urbanCtx.nearestShelter.distanceM}m${cap})`,
+          );
+        }
+        if (urbanCtx.nearestLandmark) {
+          poiParts.push(`${urbanCtx.nearestLandmark.name}(${urbanCtx.nearestLandmark.distanceM}m)`);
+        }
+        gisPlateauPoiDisplay.textContent = poiParts.length > 0 ? poiParts.join(" · ") : "—";
       }
 
       reactHudHandle?.updateTelemetry({
@@ -2467,7 +3197,9 @@ async function bootstrap(): Promise<void> {
     gsiAerialGround.dispose();
     urbanStreetscape.dispose();
     urbanTransit.dispose();
+    plateauRoadNetwork.dispose();
     plateau3dTiles.dispose();
+    plateauVectorData.dispose();
     carModel.dispose();
     cityMap.dispose();
     weatherSystem.dispose();
@@ -2475,6 +3207,7 @@ async function bootstrap(): Promise<void> {
     mobileHud.dispose();
     cameraController.dispose();
     engineAudio.dispose();
+    walkController.dispose();
     shibuyaTextureManager.dispose();
     Procedural3DTextureGenerator.disposeAll();
     assetManager.dispose();

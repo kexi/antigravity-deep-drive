@@ -746,12 +746,22 @@ export function createWindshieldMaterial(
       }
 
       // フレネル反射率（ガラス基材）と物理反射ベクトルによる空・地平線グラデーション映り込み
+      const vec3 GLASS_SUN_DIR = vec3(0.355830, 0.660827, 0.660827);
+      const vec3 DROP_LIGHT_DIR1 = vec3(0.251577, 0.855363, 0.452839);
+      const vec3 DROP_LIGHT_DIR2 = vec3(-0.399004, 0.648381, 0.648381);
+
       float ndotv = max(0.0, dot(viewDir, normal));
       float fresnel = pow(1.0 - ndotv, 2.8);
       vec3 reflDir = reflect(-viewDir, normal);
       float reflSkyGrad = smoothstep(-0.15, 0.55, reflDir.y);
       vec3 reflEnvColor = mix(uEnvGroundColor * 0.45, mix(uEnvSkyColor, vec3(0.86, 0.92, 0.99), 0.35), reflSkyGrad);
-      float reflSunSpec = pow(max(0.0, dot(reflDir, normalize(vec3(0.35, 0.65, 0.65)))), 42.0) * (1.0 - uNightFactor * 0.75);
+      float reflSunSpec = 0.0;
+      if (uNightFactor < 0.99) {
+        float reflSunDot = dot(reflDir, GLASS_SUN_DIR);
+        if (reflSunDot > 0.72) {
+          reflSunSpec = pow(reflSunDot, 42.0) * (1.0 - uNightFactor * 0.75);
+        }
+      }
       reflEnvColor += uSunColor * reflSunSpec * 0.85;
 
       // ガラス種別ごとの基本トーン（フロント: 高透明UVカットガラス、サイド: JDMティント、リア: 濃色プライバシースモーク）
@@ -770,6 +780,13 @@ export function createWindshieldMaterial(
         glassColor = applyRearDefogger(vUv, glassColor, defoggerAlpha);
       }
 
+      // 晴天時やワイパー払拭済み領域では水滴光学屈折・ボケ・スペックル演算を丸ごとスキップする
+      if (dropMask <= 0.001 && totalRidge <= 0.01) {
+        float clearAlpha = clamp(glassBase.a + defoggerAlpha + fresnel * 0.12, 0.04, 0.78);
+        gl_FragColor = vec4(glassColor, clearAlpha);
+        return;
+      }
+
       // 水滴の物理光学屈折・メニスカス全反射リム・コースティクス・都市ボケハイライト計算
       // Why not: 固定の青灰色グラデーションを dropMask * 0.78 で不透明合成すると「灰色のプラスチック粒がガラスに貼られている」ように見えるため、
       // 水滴内部の中心部は高透明に保って背後の景色を透かしつつ、輪郭のメニスカス全反射とコースティクス、環境光屈折のみで立体感を出す。
@@ -781,13 +798,15 @@ export function createWindshieldMaterial(
       vec3 groundRefract = mix(uEnvGroundColor, uEnvSkyColor * 0.28, 0.35);
 
       // 夜間・夕暮れ時の丸の内街灯（アンバー）・信号・先行車テールランプ（レッド）の微細な屈折ボケ彩度
-      float bokehCell = hash21(floor(p * 34.0));
-      vec3 cityBokehColor = mix(
-        vec3(1.0, 0.68, 0.28),
-        vec3(1.0, 0.22, 0.26),
-        step(0.68, bokehCell)
-      );
-      skyRefract += cityBokehColor * uNightFactor * smoothstep(0.35, 0.85, gradLen) * 0.42;
+      if (uNightFactor > 0.01) {
+        float bokehCell = hash21(floor(p * 34.0));
+        vec3 cityBokehColor = mix(
+          vec3(1.0, 0.68, 0.28),
+          vec3(1.0, 0.22, 0.26),
+          step(0.68, bokehCell)
+        );
+        skyRefract += cityBokehColor * uNightFactor * smoothstep(0.35, 0.85, gradLen) * 0.42;
+      }
 
       vec3 refractedEnv = mix(groundRefract, skyRefract, smoothstep(0.15, 0.85, lensTilt));
 
@@ -799,11 +818,9 @@ export function createWindshieldMaterial(
       refractedEnv += (skyRefract * 0.75 + vec3(0.22, 0.26, 0.30)) * innerCaustic * 0.65;
 
       // 太陽・空光・街灯の鋭いピンポイントスペキュラハイライト
-      vec3 lightDir1 = normalize(vec3(0.25, 0.85, 0.45));
-      vec3 lightDir2 = normalize(vec3(-0.40, 0.65, 0.65));
       vec3 dropNormalLocal = normalize(vec3(dropGrad * 1.85, 1.0));
-      float spec1 = pow(max(0.0, dot(dropNormalLocal, lightDir1)), 48.0);
-      float spec2 = pow(max(0.0, dot(dropNormalLocal, lightDir2)), 28.0) * 0.65;
+      float spec1 = pow(max(0.0, dot(dropNormalLocal, DROP_LIGHT_DIR1)), 48.0);
+      float spec2 = pow(max(0.0, dot(dropNormalLocal, DROP_LIGHT_DIR2)), 28.0) * 0.65;
       float highlight = (spec1 + spec2) * dropMask;
       vec3 specTint = mix(vec3(0.96, 0.99, 1.0), uSunColor + vec3(0.35), 0.35);
       vec4 highlightColor = vec4(specTint, 1.0) * highlight;

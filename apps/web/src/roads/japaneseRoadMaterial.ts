@@ -80,10 +80,7 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
     this.uIsIntersection = { value: isIntersection ? 1.0 : 0.0 };
     this.uIsIntersectionPad = { value: isIntersectionPad ? 1.0 : 0.0 };
     this.uRoadWidth = { value: options.roadWidth ?? 15.0 };
-    this.customProgramCacheKey = () =>
-      isIntersectionPad
-        ? "japanese-road-mat-3d-intersection-v6"
-        : "japanese-road-mat-3d-segment-v6";
+    this.customProgramCacheKey = () => "japanese-road-mat-3d-unified-v7";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uRainWetness = this.uRainWetness;
@@ -140,10 +137,15 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         varying vec3 vLocalRoadPos;
         varying vec2 vRoadUv;
 
-        // 水たまり用雨滴着水リップル計算・低周波盆地FBM
+        // 非三角関数 ALU ハッシュ（40km 座標系での浮動小数点精度バンディング解消＋sin 撤廃による高速化）
         vec2 roadHash2D(vec2 p) {
-          p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-          return fract(sin(p) * 43758.5453123);
+          vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.xx + p3.yz) * p3.zy);
+        }
+
+        float roadSq(float x) {
+          return x * x;
         }
 
         float roadPerlin2D(vec2 p) {
@@ -161,7 +163,7 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
           float v = 0.0;
           float a = 0.5;
           mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
-          for (int i = 0; i < 4; i++) {
+          for (int i = 0; i < 3; i++) {
             v += a * roadPerlin2D(p);
             p = rot * p * 2.03 + vec2(3.1, 7.4);
             a *= 0.5;
@@ -169,61 +171,68 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
           return v;
         }
 
+        float roadPuddleFbm2(vec2 p) {
+          mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+          float v = 0.6 * roadPerlin2D(p);
+          p = rot * p * 2.03 + vec2(3.1, 7.4);
+          v += 0.3 * roadPerlin2D(p);
+          return v;
+        }
+
         // 車道水たまりの盆地深度（低周波FBM + 車線の轍 Wheel Ruts + 路肩側溝 + 3D微細凹部）
         // Why: スプライン曲線道路（vRoadUv.x > 2.0）および直線道路・交差点パッドにおいて、
         // 正確な道路横断オフセット roadLatX (m) と縦断距離 roadLongZ (m) を用いて轍・路肩水たまり・クラウン排水勾配を評価する。
-        float sampleRoadPuddleBasin(vec3 worldPos, vec3 localRoadPos, float roadLatX, float roadLongZ, float voxelAlpha, float crackVal) {
+        float sampleRoadPuddleBasin(vec3 worldPos, vec3 localRoadPos, float roadLatX, float roadLongZ, float voxelAlpha, float crackVal, float camDist) {
           float rawMacro = roadPuddleFbm(vec2(worldPos.x * 0.12 + 2.3, worldPos.z * 0.048));
-          float rawSub = roadPuddleFbm(vec2(worldPos.x * 0.28 - 5.1, worldPos.z * 0.11 + 1.7));
-          vec2 crossRot = vec2(
-            worldPos.x * 0.068 - worldPos.z * 0.042,
-            worldPos.x * 0.042 + worldPos.z * 0.068
-          );
-          float rawCross = roadPuddleFbm(crossRot + vec2(9.4, -4.2));
+          float rawSub = roadPuddleFbm2(vec2(worldPos.x * 0.28 - 5.1, worldPos.z * 0.11 + 1.7));
 
           float macroBasin = smoothstep(0.32, 0.68, rawMacro);
           float subBasin = smoothstep(0.34, 0.66, rawSub);
-          float crossBasin = smoothstep(0.35, 0.65, rawCross);
+          float crossBasin = macroBasin;
+          if (camDist <= 85.0) {
+            vec2 crossRot = vec2(
+              worldPos.x * 0.068 - worldPos.z * 0.042,
+              worldPos.x * 0.042 + worldPos.z * 0.068
+            );
+            float rawCross = roadPuddleFbm2(crossRot + vec2(9.4, -4.2));
+            crossBasin = smoothstep(0.35, 0.65, rawCross);
+          }
 
           float absX = abs(roadLatX);
-          float absZ = abs(roadLongZ);
+          float isIntersectionFlag = max(uIsIntersection, uIsIntersectionPad);
 
           // 片側2〜3車線の各車線ホイールトラック（左右タイヤ通過ライン & 車線内窪み）および路肩側溝の集水プロファイル
           float lane1RutX =
-            exp(-pow((absX - 1.25) * 1.15, 2.0)) * 0.88 +
-            exp(-pow((absX - 2.35) * 1.10, 2.0)) * 0.92;
+            exp(-roadSq((absX - 1.25) * 1.15)) * 0.88 +
+            exp(-roadSq((absX - 2.35) * 1.10)) * 0.92;
           float lane2RutX =
-            exp(-pow((absX - 4.45) * 1.05, 2.0)) * 0.90 +
-            exp(-pow((absX - 5.65) * 1.05, 2.0)) * 0.95;
-          float lane3RutX = exp(-pow((absX - 8.20) * 0.85, 2.0)) * 0.82;
+            exp(-roadSq((absX - 4.45) * 1.05)) * 0.90 +
+            exp(-roadSq((absX - 5.65) * 1.05)) * 0.95;
+          float lane3RutX = exp(-roadSq((absX - 8.20) * 0.85)) * 0.82;
           float halfRoad = max(3.5, uRoadWidth * 0.5);
           float gutterPoolX = smoothstep(halfRoad - 1.6, halfRoad - 0.15, absX) * 0.88;
           float rutProfileX = clamp(max(max(lane1RutX, lane2RutX), max(lane3RutX, gutterPoolX)), 0.0, 1.0);
 
-          float lane1RutZ =
-            exp(-pow((absZ - 1.25) * 1.15, 2.0)) * 0.88 +
-            exp(-pow((absZ - 2.35) * 1.10, 2.0)) * 0.92;
-          float lane2RutZ =
-            exp(-pow((absZ - 4.45) * 1.05, 2.0)) * 0.90 +
-            exp(-pow((absZ - 5.65) * 1.05, 2.0)) * 0.95;
-          float rutProfileZ = clamp(max(lane1RutZ, lane2RutZ), 0.0, 1.0);
-
-          // 交差点パッドでは特定車線の直線的な轍を抑え、中心部の自然なラジアル減衰摩耗にする
-          float intersectionBasin = exp(-pow((length(localRoadPos.xz) - 4.2) * 0.22, 2.0)) * 0.55;
-          float rutProfile = mix(
-            rutProfileX,
-            clamp(max(rutProfileX * 0.65, rutProfileZ * 0.65) + intersectionBasin * 0.35, 0.0, 1.0),
-            max(uIsIntersection, uIsIntersectionPad)
-          );
+          float rutProfile = rutProfileX;
+          float crownDrain = 0.82 + 0.18 * smoothstep(0.0, 0.85, absX);
+          if (isIntersectionFlag > 0.5) {
+            float absZ = abs(roadLongZ);
+            float lane1RutZ =
+              exp(-roadSq((absZ - 1.25) * 1.15)) * 0.88 +
+              exp(-roadSq((absZ - 2.35) * 1.10)) * 0.92;
+            float lane2RutZ =
+              exp(-roadSq((absZ - 4.45) * 1.05)) * 0.90 +
+              exp(-roadSq((absZ - 5.65) * 1.05)) * 0.95;
+            float rutProfileZ = clamp(max(lane1RutZ, lane2RutZ), 0.0, 1.0);
+            float localRadial = length(localRoadPos.xz);
+            float intersectionBasin = exp(-roadSq((localRadial - 4.2) * 0.22)) * 0.55;
+            rutProfile = clamp(max(rutProfileX * 0.65, rutProfileZ * 0.65) + intersectionBasin * 0.35, 0.0, 1.0);
+            crownDrain = 0.86 + 0.14 * smoothstep(0.0, 1.8, localRadial);
+          }
 
           // 轍の縦断方向に長楕円のリアルな水たまり群を形成しつつ、車線中央や交差点にも有機的な水たまりパッチを残す
           float rutPocket = rutProfile * macroBasin * (0.35 + 0.65 * subBasin);
           float openPatch = macroBasin * crossBasin * 0.65;
-
-          // 道路中央線（x ≈ 0）直上のみごく緩やかに排水勾配をつけつつ、車線全体の盆地深さを高く保つ
-          float crownDrainSeg = 0.82 + 0.18 * smoothstep(0.0, 0.85, absX);
-          float crownDrainInter = 0.86 + 0.14 * smoothstep(0.0, 1.8, length(localRoadPos.xz));
-          float crownDrain = mix(crownDrainSeg, crownDrainInter, max(uIsIntersection, uIsIntersectionPad));
 
           float combinedBasin =
             macroBasin * 0.44 +
@@ -285,17 +294,18 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
           float fresnel = 0.14 + 0.86 * pow(1.0 - NoV, 3.2);
 
           // 1. 大気空グラデーション・巻雲/積雲の映り込み・太陽/月の方位グロー
-          float skyElev = pow(clamp(R.y, 0.0, 1.0), 0.50);
+          float skyElev = sqrt(clamp(R.y, 0.0, 1.0));
           vec3 skyGrad = mix(uSkyHorizonColor, uSkyZenithColor, skyElev);
-          vec3 sunDir = normalize(uSunDirection + vec3(0.0, 0.0001, 0.0));
+          vec3 sunDir = uSunDirection;
           vec3 flatR = vec3(R.x, R.y * 0.32 + 0.001, R.z);
           vec3 flatSun = vec3(sunDir.x, sunDir.y * 0.32 + 0.001, sunDir.z);
-          float sunHorizonGlow = pow(max(dot(flatR / max(length(flatR), 0.001), flatSun / max(length(flatSun), 0.001)), 0.0), 3.0);
+          float azDot = max(dot(flatR / max(length(flatR), 0.001), flatSun / max(length(flatSun), 0.001)), 0.0);
+          float sunHorizonGlow = azDot * azDot * azDot;
           skyGrad += uSunColor * sunHorizonGlow * (0.58 * (1.0 - uNightFactor * 0.45));
 
-          // 水面に映り込む立体雲レイヤー（反射ベクトル R の天球投影 UV で FBM 雲をサンプリング）
+          // 水面に映り込む立体雲レイヤー（反射ベクトル R の天球投影 UV で 2オクターブ FBM 雲をサンプリング）
           vec2 skyCloudUv = R.xz / (R.y + 0.38) * 0.36 + vec2(uTime * 0.006, -uTime * 0.004);
-          float cloudReflNoise = roadPuddleFbm(skyCloudUv);
+          float cloudReflNoise = roadPuddleFbm2(skyCloudUv);
           float cloudReflMask = smoothstep(0.44, 0.72, cloudReflNoise) * smoothstep(0.03, 0.35, R.y);
           vec3 cloudHighlightColor = mix(
             mix(vec3(0.96, 0.98, 1.0), uSunColor * 1.15, 0.45),
@@ -304,53 +314,62 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
           );
           skyGrad = mix(skyGrad, cloudHighlightColor, cloudReflMask * 0.55);
 
-          // 2. 丸の内・渋谷ビル群のシルエット＆滑らかなカーテンウォール窓明かり反射
+          // 2. 丸の内・渋谷ビル群のシルエット＆滑らかなカーテンウォール窓明かり反射（非ビル領域では atan/sin をスキップ）
           float lateralAngle = abs(R.x) / (abs(R.z) + 0.42);
           float buildingMask = smoothstep(0.42, 0.10, R.y) * smoothstep(0.22, 0.60, lateralAngle);
-          vec3 buildingBase = mix(vec3(0.06, 0.09, 0.15), vec3(0.015, 0.03, 0.06), uNightFactor);
-
-          float floorBands = smoothstep(0.32, 0.78, sin(R.y * 30.0) * 0.5 + 0.5);
-          float bayPillars = smoothstep(0.28, 0.75, sin(atan(R.x, R.z) * 20.0) * 0.5 + 0.5);
-          float winMask = floorBands * bayPillars * smoothstep(0.02, 0.30, R.y);
-          vec3 winGlow = mix(vec3(1.0, 0.80, 0.46), vec3(0.42, 0.82, 1.0), clamp(R.z * 0.5 + 0.5, 0.0, 1.0));
-          float winIntensity = mix(0.12, 0.38, clamp(uNightFactor * 1.15, 0.0, 1.0));
-          vec3 buildingRefl = buildingBase + winGlow * winMask * winIntensity;
-
           vec3 nightSkyFloor = vec3(0.02, 0.04, 0.09);
           vec3 effectiveSkyGrad = mix(skyGrad, skyGrad * 0.18 + nightSkyFloor, uNightFactor);
-          vec3 envColor = mix(effectiveSkyGrad, buildingRefl, buildingMask * 0.64);
+          vec3 envColor = effectiveSkyGrad;
+          if (buildingMask > 0.005) {
+            vec3 buildingBase = mix(vec3(0.06, 0.09, 0.15), vec3(0.015, 0.03, 0.06), uNightFactor);
+            float floorBands = smoothstep(0.32, 0.78, sin(R.y * 30.0) * 0.5 + 0.5);
+            float bayPillars = smoothstep(0.28, 0.75, sin(atan(R.x, R.z) * 20.0) * 0.5 + 0.5);
+            float winMask = floorBands * bayPillars * smoothstep(0.02, 0.30, R.y);
+            vec3 winGlow = mix(vec3(1.0, 0.80, 0.46), vec3(0.42, 0.82, 1.0), clamp(R.z * 0.5 + 0.5, 0.0, 1.0));
+            float winIntensity = mix(0.12, 0.38, clamp(uNightFactor * 1.15, 0.0, 1.0));
+            vec3 buildingRefl = buildingBase + winGlow * winMask * winIntensity;
+            envColor = mix(effectiveSkyGrad, buildingRefl, buildingMask * 0.64);
+          }
 
           // 3. 街灯（アンバー）＆信号機（エメラルド/アンバー/ルビー）の路面水たまり反射ストリーク
-          // 交差点パッドでは四角いオレンジの発光を防ぐため、反射強度を 0.35 倍程度に抑えワールドノイズで分散
-          float padNoise = roadPuddleFbm(worldPos.xz * 0.06);
-          float padLampLateral = 0.35 * (0.75 + 0.5 * padNoise);
-          float lampLongMask = pow(0.5 + 0.5 * cos(roadLongZ * 0.22), 3.0);
+          // 交差点パッドでは四角いオレンジの発光を防ぐため、padNoise は交差点パッド時のみ評価する
+          float lampLongBase = 0.5 + 0.5 * cos(roadLongZ * 0.22);
+          float lampLongMask = lampLongBase * lampLongBase * lampLongBase;
           float lampEdge = max(3.2, uRoadWidth * 0.5 - 2.0);
-          float segLampLateral = exp(-abs(abs(roadLatX) - lampEdge) * 0.35) * (0.15 + 0.85 * lampLongMask);
-          float lampLateral = mix(segLampLateral, padLampLateral, uIsIntersectionPad);
+          float lampLateral = exp(-abs(abs(roadLatX) - lampEdge) * 0.35) * (0.15 + 0.85 * lampLongMask);
+          float neonMask = exp(-abs(abs(roadLatX) - 3.6) * 0.16) * smoothstep(0.02, 0.25, R.y);
+          float lampIntensity = mix(0.12, 0.34, clamp(uNightFactor * 1.15, 0.0, 1.0));
+          if (uIsIntersectionPad > 0.5) {
+            float padNoise = roadPuddleFbm2(worldPos.xz * 0.06);
+            lampLateral = 0.35 * (0.75 + 0.5 * padNoise);
+            neonMask = 0.35 * smoothstep(0.02, 0.25, R.y) * (0.7 + 0.5 * padNoise);
+            lampIntensity = mix(0.08, 0.22, clamp(uNightFactor * 1.15, 0.0, 1.0));
+          }
 
           float lampReflectDir = smoothstep(0.10, 0.72, max(abs(R.x), abs(R.z) * 0.65));
           float rippleShift = (N.x + N.z) * 4.2;
           float lampStreak = lampLateral * lampReflectDir * clamp(1.0 + rippleShift, 0.45, 1.85);
-          float lampIntensity = mix(
-            mix(0.12, 0.34, clamp(uNightFactor * 1.15, 0.0, 1.0)),
-            mix(0.08, 0.22, clamp(uNightFactor * 1.15, 0.0, 1.0)),
-            uIsIntersectionPad
-          );
           vec3 streetLightRefl = vec3(1.0, 0.74, 0.34) * lampStreak * lampIntensity;
 
           // 交差点・横断歩道付近の信号機・テールランプ・ネオン反射彩度
           float signalPhase = sin(worldPos.z * 0.045 + worldPos.x * 0.035);
           vec3 neonTint = mix(vec3(0.12, 0.92, 0.68), vec3(1.0, 0.26, 0.32), smoothstep(-0.4, 0.4, signalPhase));
-          float segNeonMask = exp(-abs(abs(roadLatX) - 3.6) * 0.16) * smoothstep(0.02, 0.25, R.y);
-          float padNeonMask = 0.35 * smoothstep(0.02, 0.25, R.y) * (0.7 + 0.5 * padNoise);
-          float neonMask = mix(segNeonMask, padNeonMask, uIsIntersectionPad);
           vec3 neonRefl = neonTint * neonMask * clamp(0.8 + rippleShift * 0.6, 0.3, 1.6) * mix(0.14, 0.46, max(uNightFactor, uRainWetness * 0.5));
 
-          // 4. 太陽・月光のデュアルローブ水面スペキュラ道（Glitter Path）
-          float sunSpecTight = pow(max(dot(R, sunDir), 0.0), 72.0);
-          float sunSpecWide = pow(max(dot(R, sunDir), 0.0), 12.0);
-          vec3 sunSpecular = uSunColor * (sunSpecTight * 2.2 + sunSpecWide * 0.58) * (1.0 - uNightFactor * 0.35);
+          // 4. 太陽・月光のデュアルローブ水面スペキュラ道（Glitter Path: 角度ガード + 自乗連鎖）
+          float sunDot = dot(R, sunDir);
+          vec3 sunSpecular = vec3(0.0);
+          if (sunDot > 0.40) {
+            float s2 = sunDot * sunDot;
+            float s4 = s2 * s2;
+            float s8 = s4 * s4;
+            float s16 = s8 * s8;
+            float s32 = s16 * s16;
+            float s64 = s32 * s32;
+            float sunSpecTight = s64 * s8;
+            float sunSpecWide = s8 * s4;
+            sunSpecular = uSunColor * (sunSpecTight * 2.2 + sunSpecWide * 0.58) * (1.0 - uNightFactor * 0.35);
+          }
 
           // 5. 波紋リングの煌めき（雨滴波紋と微風さざ波の傾斜ハイライト）
           float rippleSlope = length(N.xz);
@@ -373,26 +392,25 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         #include <normal_fragment_maps>
 
         vec3 calcNormal = normal;
-        if (roadCamDist < 18.0) {
+        if (roadCamDist < 18.0 && puddleCoreMask < 0.96) {
           // Rチャンネル（転圧砕石プラトーハイト）＆ Gチャンネル（骨材間歴青モルタル目地）から3Dマイクロ法線バンプを算出
           // Why not: 水平路面（ワールド法線 +Y = (0, 1, 0)）に対して vec3(dX, dZ, 1.0) を作ると
           // ワールド +Z 向き（地面と平行）の誤った法線になり陰影が破綻するため、
           // 正しくワールド +Y を主軸とする vec3(dX, 1.0, dZ) で構成し、Z方向微分は stepOffset.yyx で取得する
           vec3 stepMicro = vec3(0.024, 0.0, 0.0);
           vec3 stepFine = vec3(0.028, 0.0, 0.0);
-          vec3 stepCoarse = vec3(0.032, 0.0, 0.0);
           float voidCenter = voxelMicro.g * 0.46 + voxelFine.g * 0.36 + voxelCoarse.g * 0.18;
-          float hCenter = voxelMicro.r * 0.44 + voxelFine.r * 0.34 + voxelCoarse.r * 0.16 + voxelMacro.r * 0.06 - voidCenter * 0.28;
+          float coarseTerm = voxelCoarse.r * 0.16 + voxelMacro.r * 0.06 - voxelCoarse.g * 0.18 * 0.28;
+          float hCenter = voxelMicro.r * 0.44 + voxelFine.r * 0.34 + voxelMacro.r * 0.06 + voxelCoarse.r * 0.16 - voidCenter * 0.28;
 
+          // coarse は低周波のため中心サンプルを再利用し、3D テクスチャフェッチを 10 回 → 8 回へ削減する
           vec4 microRight = texture(uRoadNoise3D, coordMicro + stepMicro.xyy);
           vec4 fineRight  = texture(uRoadNoise3D, coordFine + stepFine.xyy);
-          vec4 coarseRight = texture(uRoadNoise3D, coordCoarse + stepCoarse.xyy);
-          float hRight = microRight.r * 0.44 + fineRight.r * 0.34 + coarseRight.r * 0.16 + voxelMacro.r * 0.06 - (microRight.g * 0.46 + fineRight.g * 0.36 + coarseRight.g * 0.18) * 0.28;
+          float hRight = microRight.r * 0.44 + fineRight.r * 0.34 - (microRight.g * 0.46 + fineRight.g * 0.36) * 0.28 + coarseTerm;
 
           vec4 microForward = texture(uRoadNoise3D, coordMicro + stepMicro.yyx);
           vec4 fineForward  = texture(uRoadNoise3D, coordFine + stepFine.yyx);
-          vec4 coarseForward = texture(uRoadNoise3D, coordCoarse + stepCoarse.yyx);
-          float hForward = microForward.r * 0.44 + fineForward.r * 0.34 + coarseForward.r * 0.16 + voxelMacro.r * 0.06 - (microForward.g * 0.46 + fineForward.g * 0.36 + coarseForward.g * 0.18) * 0.28;
+          float hForward = microForward.r * 0.44 + fineForward.r * 0.34 - (microForward.g * 0.46 + fineForward.g * 0.36) * 0.28 + coarseTerm;
 
           float dX = (hCenter - hRight) * 1.05;
           float dZ = (hCenter - hForward) * 1.05;
@@ -482,22 +500,22 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         float absRoadZ = abs(roadLongZ);
 
         // 車線のタイヤ通過ライン（Wheel Track: 道路ローカル横断 |x| ≈ 1.35m, 2.85m, 4.65m, 6.15m）の摩耗・骨材露出
+        float isIntersectionFlag = max(uIsIntersection, uIsIntersectionPad);
         float tireTrackWearX =
-          exp(-pow((absRoadX - 1.35) * 1.15, 2.0)) +
-          exp(-pow((absRoadX - 2.85) * 1.15, 2.0)) +
-          exp(-pow((absRoadX - 4.65) * 1.15, 2.0)) +
-          exp(-pow((absRoadX - 6.15) * 1.15, 2.0));
-        float tireTrackWearZ =
-          exp(-pow((absRoadZ - 1.35) * 1.15, 2.0)) +
-          exp(-pow((absRoadZ - 2.85) * 1.15, 2.0)) +
-          exp(-pow((absRoadZ - 4.65) * 1.15, 2.0)) +
-          exp(-pow((absRoadZ - 6.15) * 1.15, 2.0));
-        float intersectionTurnWear = exp(-pow(length(vLocalRoadPos.xz) * 0.08, 2.0)) * 0.35;
-        float combinedTireWear = mix(
-          tireTrackWearX,
-          clamp(max(tireTrackWearX * 0.35, tireTrackWearZ * 0.35) + intersectionTurnWear, 0.0, 1.0),
-          max(uIsIntersection, uIsIntersectionPad)
-        );
+          exp(-roadSq((absRoadX - 1.35) * 1.15)) +
+          exp(-roadSq((absRoadX - 2.85) * 1.15)) +
+          exp(-roadSq((absRoadX - 4.65) * 1.15)) +
+          exp(-roadSq((absRoadX - 6.15) * 1.15));
+        float combinedTireWear = tireTrackWearX;
+        if (isIntersectionFlag > 0.5) {
+          float tireTrackWearZ =
+            exp(-roadSq((absRoadZ - 1.35) * 1.15)) +
+            exp(-roadSq((absRoadZ - 2.85) * 1.15)) +
+            exp(-roadSq((absRoadZ - 4.65) * 1.15)) +
+            exp(-roadSq((absRoadZ - 6.15) * 1.15));
+          float intersectionTurnWear = exp(-roadSq(length(vLocalRoadPos.xz) * 0.08)) * 0.35;
+          combinedTireWear = clamp(max(tireTrackWearX * 0.35, tireTrackWearZ * 0.35) + intersectionTurnWear, 0.0, 1.0);
+        }
         float tireTrackWear = clamp(combinedTireWear, 0.0, 1.0) * (0.68 + 0.32 * voxelMacro.b);
 
         // 日本の都市部密粒度アスファルト舗装のフォトリアルな質感チューニング
@@ -513,23 +531,27 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         // タイヤ走行帯の微細なポリッシュ感（わずかな色調変化と滑らかさ）
         baseAsphaltAlbedo = mix(baseAsphaltAlbedo, baseAsphaltAlbedo * 1.15 + vec3(0.015, 0.018, 0.022), tireTrackWear * 0.38);
         // 車線中央のオイル染み・排気ウェザリング帯（左右タイヤ間 |x| ≈ 2.10m, 5.40m に微細な暗化）
-        float laneCenterOil =
-          exp(-pow((absRoadX - 2.10) * 2.2, 2.0)) +
-          exp(-pow((absRoadX - 5.40) * 2.2, 2.0));
-        float oilNoise = smoothstep(0.30, 0.78, voxelMacro.g * 0.65 + voxelCoarse.b * 0.35);
-        float oilMask = clamp(laneCenterOil, 0.0, 1.0) * oilNoise * (1.0 - max(uIsIntersection, uIsIntersectionPad));
-        baseAsphaltAlbedo *= mix(1.0, 0.78, oilMask * 0.42);
-        // 路肩・歩道縁石際の Gutter AO（砂塵・雨水排水溝・縁石直下の接地暗化）
-        float halfRoadW = max(3.5, uRoadWidth * 0.5);
-        float curbGutterAo = smoothstep(halfRoadW - 1.10, halfRoadW - 0.06, absRoadX) * (1.0 - max(uIsIntersection, uIsIntersectionPad));
-        baseAsphaltAlbedo *= mix(1.0, 0.66, curbGutterAo * 0.75);
+        if (isIntersectionFlag < 0.5) {
+          float laneCenterOil =
+            exp(-roadSq((absRoadX - 2.10) * 2.2)) +
+            exp(-roadSq((absRoadX - 5.40) * 2.2));
+          float oilNoise = smoothstep(0.30, 0.78, voxelMacro.g * 0.65 + voxelCoarse.b * 0.35);
+          float oilMask = clamp(laneCenterOil, 0.0, 1.0) * oilNoise;
+          baseAsphaltAlbedo *= mix(1.0, 0.78, oilMask * 0.42);
+          // 路肩・歩道縁石際の Gutter AO（砂塵・雨水排水溝・縁石直下の接地暗化）
+          float halfRoadW = max(3.5, uRoadWidth * 0.5);
+          float curbGutterAo = smoothstep(halfRoadW - 1.10, halfRoadW - 0.06, absRoadX);
+          baseAsphaltAlbedo *= mix(1.0, 0.66, curbGutterAo * 0.75);
+        }
         baseAsphaltAlbedo *= mix(0.88, 1.12, binderTone);
 
         // Gチャンネル: 微細クラック（経年変化）とアスファルトフィニッシャー車線境界の縦断施工目地（|x| = 0m, 3.5m, 7.0m）
         float crackDarkness = voxelFine.g * smoothstep(0.32, 0.74, voxelMacro.a);
-        float jointDistX = abs(fract(absRoadX / 3.5 + 0.5) - 0.5) * 3.5;
-        float laneJointSeg = exp(-pow(jointDistX * 14.0, 2.0)) * 0.28;
-        float laneJoint = mix(laneJointSeg, 0.0, max(uIsIntersection, uIsIntersectionPad));
+        float laneJoint = 0.0;
+        if (isIntersectionFlag < 0.5) {
+          float jointDistX = abs(fract(absRoadX / 3.5 + 0.5) - 0.5) * 3.5;
+          laneJoint = exp(-roadSq(jointDistX * 14.0)) * 0.28;
+        }
         diffuseColor.rgb = mix(baseAsphaltAlbedo, vec3(0.022, 0.025, 0.032), clamp(crackDarkness * 0.46 + laneJoint, 0.0, 0.65));
 
         // 交差点パッド外縁部で周囲道路と完全にシームレスにブレンド
@@ -558,8 +580,15 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         vec3 microReflDir = reflect(-viewDirW, microGradN);
         float microFresnel = 0.18 + 0.82 * pow(1.0 - max(dot(microGradN, viewDirW), 0.0), 2.6);
         vec3 skySheenColor = mix(uSkyHorizonColor, uSkyZenithColor, clamp(microReflDir.y * 0.7 + 0.25, 0.0, 1.0));
-        vec3 safeSunDir = normalize(uSunDirection + vec3(0.0, 0.0001, 0.0));
-        float microSunGlint = pow(max(dot(microReflDir, safeSunDir), 0.0), 14.0) * (1.0 - uNightFactor * 0.7);
+        vec3 safeSunDir = uSunDirection;
+        float mgDot = dot(microReflDir, safeSunDir);
+        float microSunGlint = 0.0;
+        if (mgDot > 0.45 && uNightFactor < 0.99) {
+          float mg2 = mgDot * mgDot;
+          float mg4 = mg2 * mg2;
+          float mg8 = mg4 * mg4;
+          microSunGlint = (mg8 * mg4 * mg2) * (1.0 - uNightFactor * 0.7);
+        }
         // aggregateSparkle（骨材の煌めき）の強度を 0.45 倍に抑え過剰な白い点々を防止
         float grainSparkleMask = (0.22 + 0.38 * aggregateContrast + silicaChip * 0.45) * (1.0 - poreCrevice * 0.62) * 0.45;
         vec3 dryAggregateSheen = clamp((skySheenColor * 0.18 + uSunColor * microSunGlint * 0.22) * microFresnel * grainSparkleMask, vec3(0.0), vec3(0.22));
@@ -569,7 +598,7 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         vec3 puddleRippleVec = vec3(0.0, 0.0, 1.0);
         if (uRainWetness > 0.01 && roadCamDist < 185.0) {
           float distanceFade = 1.0 - smoothstep(130.0, 185.0, roadCamDist);
-          float basinDepth = sampleRoadPuddleBasin(vWorldPos, vLocalRoadPos, roadLatX, roadLongZ, voxelMacro.a, crackDarkness);
+          float basinDepth = sampleRoadPuddleBasin(vWorldPos, vLocalRoadPos, roadLatX, roadLongZ, voxelMacro.a, crackDarkness, roadCamDist);
           float threshold = 0.58 - uRainWetness * 0.10;
 
           // 水たまり外周の浸透湿潤帯（濡れ縁 Wet Meniscus Rim）と表面張力メニスカスリング

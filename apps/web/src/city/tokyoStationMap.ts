@@ -62,8 +62,10 @@ import {
   getPlateauWaterBodies,
   getRelativeTerrainDisplacement,
   sampleShibuyaTerrainY,
+  sampleWorldGroundY,
   SHIBUYA_PLATEAU_BUILDINGS,
 } from "../openData/gsiPlateauLoader";
+import { EnoshimaSceneBuilder } from "./enoshimaSceneBuilder";
 import {
   WORLD_CHUNK_DEFINITIONS,
   resolveChunkIdAtPosition,
@@ -90,6 +92,76 @@ export interface TokyoStationMapOptions {
    * オープンワールドストリーミング（`activateWorldChunk`）に応じて必要なチャンクのGLBのみを優先・遅延ロードする。
    */
   deferGlbLoads?: boolean;
+  /**
+   * true の場合、コンストラクタで全10構築ステージを同期実行せず、
+   * `buildProgressive()` / `TokyoStationMap.createProgressive()` でフレーム分割構築する。
+   */
+  deferBuildStages?: boolean;
+}
+
+export type TokyoStationMapBuildStageId =
+  | "roads"
+  | "tokyo_station"
+  | "shibuya_landmarks"
+  | "marunouchi_skyscrapers"
+  | "metropolitan_districts"
+  | "greater_tokyo"
+  | "street_props"
+  | "street_signs"
+  | "imperial_moat"
+  | "chunk_assignment";
+
+export const TOKYO_STATION_MAP_BUILD_STAGES: ReadonlyArray<TokyoStationMapBuildStageId> = [
+  "roads",
+  "tokyo_station",
+  "shibuya_landmarks",
+  "marunouchi_skyscrapers",
+  "metropolitan_districts",
+  "greater_tokyo",
+  "street_props",
+  "street_signs",
+  "imperial_moat",
+  "chunk_assignment",
+];
+
+/**
+ * メインスレッドへ 1 フレーム譲歩する。
+ * Why rAF + setTimeout(32ms) を競合させるか:
+ * ブラウザ前景時は次フレーム描画へ確実に譲歩しつつ、バックグラウンドタブ等で rAF が停止して
+ * 起動処理やチャンクコライダー構築が永久にハングするのを防ぐため。
+ */
+export function yieldToMainThread(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const isBrowser = typeof window !== "undefined" && typeof document !== "undefined";
+    const canUseRaf =
+      isBrowser && !document.hidden && typeof window.requestAnimationFrame === "function";
+    if (!canUseRaf) {
+      setTimeout(resolve, 0);
+      return;
+    }
+
+    let settled = false;
+    let rafId = 0;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (typeof window.cancelAnimationFrame === "function" && rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
+      resolve();
+    }, 32);
+
+    rafId = window.requestAnimationFrame(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      window.clearTimeout(timeoutId);
+      resolve();
+    });
+  });
 }
 
 export interface AreaSpawnTransform {
@@ -277,6 +349,7 @@ export class TokyoStationMap {
   public plateauTileMeshes: THREE.Mesh[] = [];
   public plateauDistrictRuntimes = new Map<DriveAreaId, PlateauDistrictRuntime>();
   public glbTreeTemplate: THREE.Group | null = null;
+  public enoshimaSceneBuilder: EnoshimaSceneBuilder | null = null;
   public readonly signSystem: RoadSignSystem;
   public readonly lightingSystem: RoadLightingSystem;
   public readonly barrierSystem: BarrierSystem;
@@ -351,6 +424,7 @@ export class TokyoStationMap {
   };
   private glbLoadPromises: Promise<void>[] = [];
   private readonly deferGlbLoads: boolean;
+  private hasBuiltWorldStages = false;
   private readonly chunkObjectsMap = new Map<WorldChunkId, THREE.Object3D[]>();
   private readonly objectToChunkId = new WeakMap<THREE.Object3D, WorldChunkId>();
   private readonly unloadedChunkIds = new Set<WorldChunkId>();
@@ -726,42 +800,115 @@ export class TokyoStationMap {
     this.foliageMaterials.push(this.sharedFoliageMaterial);
     this.barkMaterials.push(this.sharedBarkMaterial);
 
-    // 1. 日本の道路網（行幸通り、丸の内中央通り、日比谷通り、明治通り、国道246号、オープンデータ曲線道路）
-    this.buildJapaneseRoadNetwork(world, rapier);
-
-    // 2. 東京駅丸の内赤レンガ駅舎（GLBモデル読み込み + プロシージャル初期表示）
-    this.buildTokyoStationBuilding(world, rapier);
-
-    // 3. 渋谷ストリーム & 渋谷駅南口・渋谷川周辺街区（GLBモデル + 3Dテクスチャ + 周辺ランドマーク）
-    this.buildShibuyaStreamDistrict(world, rapier);
-
-    // 4. 周辺高層ビル群（丸ビル、新丸ビル、大手町・丸の内オフィス群）
-    this.buildSurroundingSkyscrapers(world, rapier);
-
-    // 4b. 広域マップ拡張エリアの都市街並み・ビル群（原宿、恵比寿、六本木、赤坂、銀座、新橋、神田、八重洲）
-    this.buildExpandedMetropolitanDistricts(world, rapier);
-
-    // 4c. 大東京10倍大拡張（86.0km²: 28外周チャンク・125km超幹線道路・約2,200棟ビル・東京湾/隅田川・7大象徴ランドマーク）
-    this.buildGreaterTokyoTenfoldExpansion(world, rapier);
-
-    // 5. 街灯・街路樹・環境小物
-    this.buildStreetProps(world, rapier);
-
-    // 6. 日本の道路標識（大型案内青看板、規制標識、警戒標識、指示標識、通称名標識）
-    this.buildTokyoStreetSigns(world, rapier);
-
-    // 7. 皇居のお堀（和田倉濠・日比谷濠）と水面シェーダー・石垣
-    this.buildImperialPalaceMoat(world, rapier);
-
-    // 8. シーン内の全子オブジェクトを空間チャンク（9セクター）へ割り当て
-    this.assignObjectsToWorldChunks();
-    if (this.deferGlbLoads) {
-      for (const def of WORLD_CHUNK_DEFINITIONS) {
-        this.unloadedChunkIds.add(def.id);
-        this.chunkTransitionAlphas.set(def.id, 0);
-      }
-      this.syncChunkVisibilityState();
+    const shouldBuildSync = !options?.deferBuildStages;
+    if (shouldBuildSync) {
+      this.runAllBuildStagesSync();
     }
+  }
+
+  private runBuildStage(stageId: TokyoStationMapBuildStageId): void {
+    switch (stageId) {
+      case "roads":
+        // 1. 日本の道路網（行幸通り、丸の内中央通り、日比谷通り、明治通り、国道246号、オープンデータ曲線道路）
+        this.buildJapaneseRoadNetwork(this.physicsWorld, this.rapier);
+        return;
+      case "tokyo_station":
+        // 2. 東京駅丸の内赤レンガ駅舎（GLBモデル読み込み + プロシージャル初期表示）
+        this.buildTokyoStationBuilding(this.physicsWorld, this.rapier);
+        return;
+      case "shibuya_landmarks":
+        // 3. 渋谷ストリーム & 渋谷駅南口・渋谷川周辺街区（GLBモデル + 3Dテクスチャ + 周辺ランドマーク）
+        this.buildShibuyaStreamDistrict(this.physicsWorld, this.rapier);
+        return;
+      case "marunouchi_skyscrapers":
+        // 4. 周辺高層ビル群（丸ビル、新丸ビル、大手町・丸の内オフィス群）
+        this.buildSurroundingSkyscrapers(this.physicsWorld, this.rapier);
+        return;
+      case "metropolitan_districts":
+        // 4b. 広域マップ拡張エリアの都市街並み・ビル群（原宿、恵比寿、六本木、赤坂、銀座、新橋、神田、八重洲）
+        this.buildExpandedMetropolitanDistricts(this.physicsWorld, this.rapier);
+        return;
+      case "greater_tokyo":
+        // 4c. 大東京10倍大拡張（86.0km²: 28外周チャンク・125km超幹線道路・約2,200棟ビル・東京湾/隅田川・7大象徴ランドマーク）
+        this.buildGreaterTokyoTenfoldExpansion(this.physicsWorld, this.rapier);
+        // 4d. 江ノ島・鎌倉高校前1号踏切・日坂・R134・七里ヶ浜（アンカー相対構築・浮動小数点ジッター回避）
+        this.mountEnoshimaCoastalScene();
+        return;
+      case "street_props":
+        // 5. 街灯・街路樹・環境小物
+        this.buildStreetProps(this.physicsWorld, this.rapier);
+        return;
+      case "street_signs":
+        // 6. 日本の道路標識（大型案内青看板、規制標識、警戒標識、指示標識、通称名標識）
+        this.buildTokyoStreetSigns(this.physicsWorld, this.rapier);
+        return;
+      case "imperial_moat":
+        // 7. 皇居のお堀（和田倉濠・日比谷濠）と水面シェーダー・石垣
+        this.buildImperialPalaceMoat(this.physicsWorld, this.rapier);
+        return;
+      case "chunk_assignment":
+        // 8. シーン内の全子オブジェクトを空間チャンク（48セクター）へ割り当て
+        this.assignObjectsToWorldChunks();
+        if (this.deferGlbLoads) {
+          for (const def of WORLD_CHUNK_DEFINITIONS) {
+            this.unloadedChunkIds.add(def.id);
+            this.chunkTransitionAlphas.set(def.id, 0);
+          }
+          this.syncChunkVisibilityState();
+        }
+        return;
+    }
+  }
+
+  private runAllBuildStagesSync(): void {
+    if (this.hasBuiltWorldStages) {
+      return;
+    }
+    for (let i = 0; i < TOKYO_STATION_MAP_BUILD_STAGES.length; i += 1) {
+      this.runBuildStage(TOKYO_STATION_MAP_BUILD_STAGES[i]);
+    }
+    this.hasBuiltWorldStages = true;
+  }
+
+  /**
+   * 都市構築の 10 ステージ間にフレーム譲歩を挟みながら非ブロッキングで構築を完了させる。
+   */
+  public async buildProgressive(
+    onStageProgress?: (progress01: number, stageId: TokyoStationMapBuildStageId) => void,
+  ): Promise<void> {
+    if (this.hasBuiltWorldStages) {
+      return;
+    }
+    const totalStages = TOKYO_STATION_MAP_BUILD_STAGES.length;
+    for (let i = 0; i < totalStages; i += 1) {
+      const stageId = TOKYO_STATION_MAP_BUILD_STAGES[i];
+      this.runBuildStage(stageId);
+      onStageProgress?.((i + 1) / totalStages, stageId);
+      const isNotLastStage = i < totalStages - 1;
+      if (isNotLastStage) {
+        await yieldToMainThread();
+      }
+    }
+    this.hasBuiltWorldStages = true;
+  }
+
+  /**
+   * オープンワールド起動向けに、ステージ間でメインスレッドを譲歩しつつ `TokyoStationMap` を生成する。
+   */
+  public static async createProgressive(
+    scene: THREE.Scene,
+    world: RAPIER.World,
+    rapier: typeof RAPIER,
+    options?: TokyoStationMapOptions & {
+      onBuildProgress?: (progress01: number, stageId: TokyoStationMapBuildStageId) => void;
+    },
+  ): Promise<TokyoStationMap> {
+    const map = new TokyoStationMap(scene, world, rapier, {
+      ...options,
+      deferBuildStages: true,
+    });
+    await map.buildProgressive(options?.onBuildProgress);
+    return map;
   }
 
   /**
@@ -772,13 +919,32 @@ export class TokyoStationMap {
     const def = getDriveAreaDefinition(area);
     const spawnX = def.spawnLocal.x;
     const spawnZ = def.spawnLocal.z;
-    const groundY = area === "shibuya" ? sampleShibuyaTerrainY(spawnX, spawnZ) : 0;
+    const groundY =
+      area === "shibuya"
+        ? sampleShibuyaTerrainY(spawnX, spawnZ)
+        : area === "enoshima"
+          ? sampleWorldGroundY(spawnX, spawnZ)
+          : 0;
     return {
       area: def.id,
       areaLabel: def.labelJa,
       position: new THREE.Vector3(spawnX, groundY + def.spawnGroundOffsetY, spawnZ),
       yawRadians: def.spawnYawRadians,
     };
+  }
+
+  private mountEnoshimaCoastalScene(): void {
+    if (this.enoshimaSceneBuilder) {
+      return;
+    }
+    const builder = new EnoshimaSceneBuilder({
+      deferGlbLoads: this.deferGlbLoads,
+    });
+    // Why 初期 visible = false にするか: 大東京走行中（44km 北側）に相模湾 10km 水面や踏切群を余分に描画・シャドウ収集しないため。
+    builder.group.visible = false;
+    builder.attachPhysics(this.physicsWorld, this.rapier);
+    this.enoshimaSceneBuilder = builder;
+    this.group.add(builder.group);
   }
 
   public getAreaSpawnTransform(area: DriveAreaId = "shibuya"): AreaSpawnTransform {
@@ -831,9 +997,9 @@ export class TokyoStationMap {
   }
 
   private buildJapaneseRoadNetwork(world: RAPIER.World, rapier: typeof RAPIER): void {
-    // 基礎地面（24000m × 24000m = 576 km²）- 10倍拡張大東京オープンワールド（86km²）＋外周地平線まで隙間なく網羅
+    // 基礎地面（40000m × 40000m = 1,600 km²）- 東京23区全域（東西~24km×南北~22km）＋外周地平線まで隙間なく網羅
     // How: 渋谷盆地外周のコサインテーパーと丸の内・大東京平坦面を継ぎ目なく接続し、車道領域の物理高さと完全一致させる
-    const groundGeo = new THREE.PlaneGeometry(24000, 24000, 144, 144);
+    const groundGeo = new THREE.PlaneGeometry(40000, 40000, 192, 192);
     groundGeo.rotateX(-Math.PI / 2);
     const posAttr = groundGeo.attributes.position;
     for (let i = 0; i < posAttr.count; i++) {
@@ -947,21 +1113,21 @@ export class TokyoStationMap {
     const shibuyaTerrainCollider = world.createCollider(shibuyaTrimeshDesc, shibuyaTerrainBody);
     this.registerCollider(shibuyaTerrainCollider, false, true);
 
-    // 大東京全域（24km × 24km: x,z ∈ [-12000, +12000]）の無縫平坦地面コライダー群
+    // 大東京・23区全域（40km × 40km: x,z ∈ [-20000, +20000]）の無縫平坦地面コライダー群
     // 渋谷起伏 Trimesh 領域 (x ∈ [-1944, -392], z ∈ [-680, +1360]) の周囲4象限を隙間なく囲み、
-    // 三軒茶屋・西新宿・中野・お台場・豊洲・東京スカイツリー方面のどこへ走行しても落下ゼロを保証する。
+    // 世田谷・練馬・足立・江戸川・お台場・豊洲・東京スカイツリー方面のどこへ走行しても落下ゼロを保証する。
     const groundBody = world.createRigidBody(
       rapier.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0),
     );
     const groundQuadrants: Array<{ hx: number; hz: number; cx: number; cz: number }> = [
-      // 東側全域: x ∈ [-395, +12000], z ∈ [-12000, +12000]
-      { hx: 6197.5, hz: 12000, cx: 5802.5, cz: 0 },
-      // 西側全域: x ∈ [-12000, -1940], z ∈ [-12000, +12000]
-      { hx: 5030.0, hz: 12000, cx: -6970.0, cz: 0 },
-      // 渋谷北側外帯: x ∈ [-1948, -390], z ∈ [-12000, -676]
-      { hx: 779.0, hz: 5662.0, cx: -1169.0, cz: -6338.0 },
-      // 渋谷南側外帯: x ∈ [-1948, -390], z ∈ [+1356, +12000]
-      { hx: 779.0, hz: 5322.0, cx: -1169.0, cz: 6678.0 },
+      // 東側全域: x ∈ [-395, +20000], z ∈ [-20000, +20000]
+      { hx: 10197.5, hz: 20000, cx: 9802.5, cz: 0 },
+      // 西側全域: x ∈ [-20000, -1940], z ∈ [-20000, +20000]
+      { hx: 9030.0, hz: 20000, cx: -10970.0, cz: 0 },
+      // 渋谷北側外帯: x ∈ [-1948, -390], z ∈ [-20000, -676]
+      { hx: 779.0, hz: 9662.0, cx: -1169.0, cz: -10338.0 },
+      // 渋谷南側外帯: x ∈ [-1948, -390], z ∈ [+1356, +20000]
+      { hx: 779.0, hz: 9322.0, cx: -1169.0, cz: 10678.0 },
     ];
     for (const q of groundQuadrants) {
       const desc = rapier.ColliderDesc.cuboid(q.hx, 0.5, q.hz)
@@ -3002,6 +3168,27 @@ export class TokyoStationMap {
   }
 
   /**
+   * 動的ストリーミングされた PLATEAU 3D Tiles 建物リーフの領域に対して、
+   * 重複する大東京外周プロシージャル箱建物を非表示・物理無効化する。
+   */
+  public setDynamicPlateauTileSuppression(
+    tileId: string,
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null,
+  ): void {
+    if (!this.greaterTokyoExpansion) {
+      return;
+    }
+    this.greaterTokyoExpansion.setPlateauCoverageSuppression(`stream_${tileId}`, bounds);
+  }
+
+  /**
+   * ワールド原点に配置された静的物理ボディを返す（動的 PLATEAU 建物コライダーのアタッチ先）。
+   */
+  public getWorldOriginStaticBody(): RAPIER.RigidBody {
+    return this.worldOriginStaticBody;
+  }
+
+  /**
    * 指定座標 `(x, z)` が車道・交差点・大東京幹線コリドー上（＋安全マージン `marginM`）に
    * 重なるかを判定する（街路樹・電柱・看板・自販機の車道侵入ゼロ保証用）。
    */
@@ -3194,16 +3381,27 @@ export class TokyoStationMap {
         vec4 archVolMicro = vec4(0.5);
         vec4 propVolSample = vec4(0.5);
 
-        // 3D ボリュームテクスチャ（近〜中距離サンプリング: LOD0 <= 72m, LOD1 <= 135m, LOD2 > 135m は軽量化バイパス）
+        // 3D ボリュームテクスチャ（USE_MAP 時は未使用の propVolSample を完全省略し、72..135m の不要フェッチを削減）
+        #ifdef USE_MAP
+        if (archViewDist < 72.0 || (archViewDist < 135.0 && (uArchSurfaceMode == 1 || uArchSurfaceMode == 3))) {
+          archVolMacro = texture(uArchVolumeTex, vArchWorldPos * 0.22);
+        }
+        #else
         if (archViewDist < 135.0) {
           archVolMacro = texture(uArchVolumeTex, vArchWorldPos * 0.22);
-          if (archViewDist < 30.0) {
-            archVolMicro = texture(uArchVolumeTex, vArchWorldPos * 0.65);
-            propVolSample = texture(uPropVolumeTex, vArchWorldPos * 0.48);
-          } else {
-            archVolMicro = archVolMacro;
-            propVolSample = archVolMacro;
+          if (uArchSurfaceMode >= 3 && uArchSurfaceMode <= 6) {
+            if (archViewDist < 30.0) {
+              propVolSample = texture(uPropVolumeTex, vArchWorldPos * 0.48);
+            } else {
+              propVolSample = archVolMacro;
+            }
           }
+        }
+        #endif
+        if (archViewDist < 28.0) {
+          archVolMicro = texture(uArchVolumeTex, vArchWorldPos * 0.65);
+        } else {
+          archVolMicro = archVolMacro;
         }
 
         // 壁面幾何グリッド座標（Screen-space anti-aliased procedural facade）
@@ -3433,7 +3631,7 @@ export class TokyoStationMap {
               float floorId = floor(facadeV / floorH);
               float bayId = floor(facadeU / bayW);
               vec2 roomSeed = floor(vArchWorldPos.xz * 0.02) * 17.13;
-              float roomHash = fract(sin(dot(vec2(floorId, bayId) + roomSeed, vec2(12.9898, 78.233))) * 43758.5453);
+              float roomHash = interiorHash21(vec2(floorId, bayId) + roomSeed);
 
               float litThreshold = (uArchSurfaceMode == 9) ? 0.10 : 0.40;
               if (roomHash > litThreshold) {
@@ -3480,13 +3678,14 @@ export class TokyoStationMap {
         if (archViewDist < 72.0) {
           roughnessFactor = clamp(roughnessFactor + (archVolMacro.a - 0.5) * 0.14, 0.08, 0.96);
         }
+        float archGlassMask = 0.0;
         if (isFacadeWall && (uArchSurfaceMode == 4 || uArchSurfaceMode == 8)) {
           float floorH = (uArchSurfaceMode == 8) ? 3.6 : 3.8;
           float spandrelH = (uArchSurfaceMode == 8) ? 1.55 : 1.05;
           float vInFloor = mod(facadeV, floorH);
           float isSpandrel = 1.0 - smoothstep(spandrelH - dWallV, spandrelH + dWallV, vInFloor);
-          float isGlass = 1.0 - isSpandrel;
-          roughnessFactor = mix(roughnessFactor, 0.06, isGlass * 0.7);
+          archGlassMask = 1.0 - isSpandrel;
+          roughnessFactor = mix(roughnessFactor, 0.06, archGlassMask * 0.7);
         }
         `,
       );
@@ -3494,13 +3693,8 @@ export class TokyoStationMap {
         "#include <metalnessmap_fragment>",
         /* glsl */ `
         #include <metalnessmap_fragment>
-        if (isFacadeWall && (uArchSurfaceMode == 4 || uArchSurfaceMode == 8)) {
-          float floorH = (uArchSurfaceMode == 8) ? 3.6 : 3.8;
-          float spandrelH = (uArchSurfaceMode == 8) ? 1.55 : 1.05;
-          float vInFloor = mod(facadeV, floorH);
-          float isSpandrel = 1.0 - smoothstep(spandrelH - dWallV, spandrelH + dWallV, vInFloor);
-          float isGlass = 1.0 - isSpandrel;
-          metalnessFactor = mix(metalnessFactor, 0.92, isGlass * 0.45);
+        if (archGlassMask > 0.0) {
+          metalnessFactor = mix(metalnessFactor, 0.92, archGlassMask * 0.45);
         }
         `,
       );
@@ -4423,63 +4617,78 @@ export class TokyoStationMap {
     const loadPromise = new Promise<void>((resolve) => {
       loader.load(
         modelPath,
-        (gltf) => {
-          const glbModel = gltf.scene;
-          const hasLoadedScene = Boolean(glbModel);
-          if (!hasLoadedScene) {
-            this.shibuyaStreamGlbLoadingPromise = null;
-            resolve();
-            return;
-          }
-
-          const offsetX = config?.offset[0] ?? -750.0;
-          const offsetY = config?.offset[1] ?? 0.0;
-          const offsetZ = config?.offset[2] ?? 527.6;
-          glbModel.position.set(offsetX, offsetY, offsetZ);
-          glbModel.userData.basePositionY = offsetY;
-          glbModel.userData.baseScaleY = 1;
-          // 非鏡像 1:1 座標投影 (+X=東, -Z=北) へ Blender 出力を直接整合させるため回転 0 で配置
-          glbModel.rotation.y = 0;
-
-          glbModel.traverse((child) => {
-            const isMesh = (child as THREE.Mesh).isMesh;
-            if (!isMesh) {
+        async (gltf) => {
+          try {
+            const glbModel = gltf.scene;
+            const hasLoadedScene = Boolean(glbModel);
+            if (!hasLoadedScene) {
               return;
             }
-            const mesh = child as THREE.Mesh;
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
 
-            const isMaterialArray = Array.isArray(mesh.material);
-            if (isMaterialArray) {
-              const matList = mesh.material as THREE.Material[];
-              for (let i = 0; i < matList.length; i++) {
-                this.applyShibuyaStreamGlbMaterial3DTexture(matList[i], mesh.name);
+            const offsetX = config?.offset[0] ?? -750.0;
+            const offsetY = config?.offset[1] ?? 0.0;
+            const offsetZ = config?.offset[2] ?? 527.6;
+            glbModel.position.set(offsetX, offsetY, offsetZ);
+            glbModel.userData.basePositionY = offsetY;
+            glbModel.userData.baseScaleY = 1;
+            // 非鏡像 1:1 座標投影 (+X=東, -Z=北) へ Blender 出力を直接整合させるため回転 0 で配置
+            glbModel.rotation.y = 0;
+
+            glbModel.traverse((child) => {
+              const isMesh = (child as THREE.Mesh).isMesh;
+              if (!isMesh) {
+                return;
               }
-            } else {
-              this.applyShibuyaStreamGlbMaterial3DTexture(
-                mesh.material as THREE.Material,
-                mesh.name,
-              );
+              const mesh = child as THREE.Mesh;
+              mesh.castShadow = true;
+              mesh.receiveShadow = true;
+
+              const isMaterialArray = Array.isArray(mesh.material);
+              if (isMaterialArray) {
+                const matList = mesh.material as THREE.Material[];
+                for (let i = 0; i < matList.length; i++) {
+                  this.applyShibuyaStreamGlbMaterial3DTexture(matList[i], mesh.name);
+                }
+              } else {
+                this.applyShibuyaStreamGlbMaterial3DTexture(
+                  mesh.material as THREE.Material,
+                  mesh.name,
+                );
+              }
+            });
+
+            this.glbShibuyaStreamGroup = glbModel;
+            this.group.add(glbModel);
+            this.registerObjectInChunk(glbModel, "shibuya-core");
+
+            const isShibuyaInactiveInitially = !this.hasActiveShibuyaChunk();
+            glbModel.visible = !isShibuyaInactiveInitially;
+            this.setShibuyaGlbOverlappingProceduralVisible(isShibuyaInactiveInitially);
+
+            const hasValidLastFocus = !Number.isNaN(this.lastCulledFocusPos.x);
+            if (hasValidLastFocus) {
+              const prevFocus = this.lastCulledFocusPos.clone();
+              this.updateDistanceCulling(prevFocus, 380, true);
             }
-          });
 
-          this.glbShibuyaStreamGroup = glbModel;
-          this.group.add(glbModel);
-          this.registerObjectInChunk(glbModel, "shibuya-core");
+            if (this.deferGlbLoads) {
+              // 視覚表示を先行させ、重い Trimesh スライス生成は次フレームへ分割して地区横断ヒッチを防ぐ
+              await yieldToMainThread();
+              const wasEvictedDuringYield =
+                this.isDisposed || this.glbShibuyaStreamGroup !== glbModel;
+              if (wasEvictedDuringYield) {
+                return;
+              }
+            }
 
-          const isShibuyaInactive = !this.hasActiveShibuyaChunk();
-          glbModel.visible = !isShibuyaInactive;
-          this.attachShibuyaStreamGlbColliders(glbModel, !isShibuyaInactive);
-          this.setShibuyaGlbOverlappingProceduralVisible(isShibuyaInactive);
-
-          const hasValidLastFocus = !Number.isNaN(this.lastCulledFocusPos.x);
-          if (hasValidLastFocus) {
-            const prevFocus = this.lastCulledFocusPos.clone();
-            this.updateDistanceCulling(prevFocus, 380, true);
+            const isShibuyaInactive = !this.hasActiveShibuyaChunk();
+            glbModel.visible = !isShibuyaInactive;
+            this.setShibuyaGlbOverlappingProceduralVisible(isShibuyaInactive);
+            this.attachShibuyaStreamGlbColliders(glbModel, !isShibuyaInactive);
+          } finally {
+            this.shibuyaStreamGlbLoadingPromise = null;
+            resolve();
           }
-          this.shibuyaStreamGlbLoadingPromise = null;
-          resolve();
         },
         undefined,
         (error) => {
@@ -4743,69 +4952,98 @@ export class TokyoStationMap {
     const loadPromise = new Promise<void>((resolve) => {
       loader.load(
         modelPath,
-        (gltf) => {
-          const glbModel = gltf.scene;
-          const hasLoadedScene = Boolean(glbModel);
-          if (!hasLoadedScene) {
+        async (gltf) => {
+          try {
+            const glbModel = gltf.scene;
+            const hasLoadedScene = Boolean(glbModel);
+            if (!hasLoadedScene) {
+              return;
+            }
+
+            const offsetX = config?.offset[0] ?? 0.0;
+            const offsetY = config?.offset[1] ?? 0.0;
+            const offsetZ = config?.offset[2] ?? 0.0;
+            glbModel.position.set(offsetX, offsetY, offsetZ);
+            glbModel.userData.basePositionY = offsetY;
+            glbModel.userData.baseScaleY = 1;
+            glbModel.userData.isLargeStructure = true;
+            glbModel.userData.isPlateauDistrictGroup = true;
+            glbModel.userData.plateauDistrictId = districtId;
+            glbModel.userData.maxLodDrawDistance = 800;
+
+            const tileMeshes = this.parsePlateauGlbTileMeshes(glbModel);
+            runtime.group = glbModel;
+            runtime.tileMeshes = tileMeshes;
+
+            if (districtId === "shibuya") {
+              this.glbShibuyaPlateauGroup = glbModel;
+              this.plateauTileMeshes = tileMeshes;
+            }
+
+            this.group.add(glbModel);
+            this.registerObjectInChunk(glbModel, spec.primaryChunkId);
+
+            const isDistrictActiveInitially = this.hasActivePlateauDistrictChunk(spec);
+            glbModel.visible = isDistrictActiveInitially;
+
+            if (spec.isTokyoCore && isDistrictActiveInitially) {
+              this.setTokyoPlateauOverlappingProceduralVisible(false, spec.coverageBounds);
+            }
+            if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
+              this.greaterTokyoExpansion.setPlateauCoverageSuppression(
+                districtId,
+                isDistrictActiveInitially ? spec.coverageBounds : null,
+              );
+            }
+
+            const hasValidLastFocus = !Number.isNaN(this.lastCulledFocusPos.x);
+            if (hasValidLastFocus) {
+              const prevFocus = this.lastCulledFocusPos.clone();
+              this.updateDistanceCulling(prevFocus, 380, true);
+            }
+
+            if (this.deferGlbLoads) {
+              // 視覚メッシュを先にフレームへ渡し、重い Trimesh コライダー生成を次フレームへ分割する
+              await yieldToMainThread();
+              const wasEvictedDuringYield = this.isDisposed || runtime.group !== glbModel;
+              if (wasEvictedDuringYield) {
+                return;
+              }
+            }
+
+            const isDistrictActive = this.hasActivePlateauDistrictChunk(spec);
+            glbModel.visible = isDistrictActive;
+            if (spec.isTokyoCore) {
+              this.setTokyoPlateauOverlappingProceduralVisible(
+                !isDistrictActive,
+                spec.coverageBounds,
+              );
+            }
+            if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
+              this.greaterTokyoExpansion.setPlateauCoverageSuppression(
+                districtId,
+                isDistrictActive ? spec.coverageBounds : null,
+              );
+            }
+
+            if (districtId === "shibuya") {
+              this.attachShibuyaPlateauGlbColliders(glbModel, isDistrictActive);
+            } else {
+              this.disposeGlbColliderBundle(runtime.colliders, runtime.body);
+              runtime.body = null;
+              const bundle = this.buildPlateauColliderBundle(
+                glbModel,
+                districtId,
+                isDistrictActive,
+              );
+              runtime.body = bundle.body;
+              runtime.colliders.push(...bundle.colliders);
+              this.notifyObstacleCollidersChanged();
+            }
+          } finally {
             runtime.loadingPromise = null;
             resolve();
-            return;
           }
-
-          const offsetX = config?.offset[0] ?? 0.0;
-          const offsetY = config?.offset[1] ?? 0.0;
-          const offsetZ = config?.offset[2] ?? 0.0;
-          glbModel.position.set(offsetX, offsetY, offsetZ);
-          glbModel.userData.basePositionY = offsetY;
-          glbModel.userData.baseScaleY = 1;
-          glbModel.userData.isLargeStructure = true;
-          glbModel.userData.isPlateauDistrictGroup = true;
-          glbModel.userData.plateauDistrictId = districtId;
-          glbModel.userData.maxLodDrawDistance = 800;
-
-          const tileMeshes = this.parsePlateauGlbTileMeshes(glbModel);
-          runtime.group = glbModel;
-          runtime.tileMeshes = tileMeshes;
-
-          if (districtId === "shibuya") {
-            this.glbShibuyaPlateauGroup = glbModel;
-            this.plateauTileMeshes = tileMeshes;
-          }
-
-          this.group.add(glbModel);
-          this.registerObjectInChunk(glbModel, spec.primaryChunkId);
-
-          const isDistrictActive = this.hasActivePlateauDistrictChunk(spec);
-          glbModel.visible = isDistrictActive;
-
-          if (districtId === "shibuya") {
-            this.attachShibuyaPlateauGlbColliders(glbModel, isDistrictActive);
-          } else {
-            this.disposeGlbColliderBundle(runtime.colliders, runtime.body);
-            runtime.body = null;
-            const bundle = this.buildPlateauColliderBundle(glbModel, districtId, isDistrictActive);
-            runtime.body = bundle.body;
-            runtime.colliders.push(...bundle.colliders);
-            this.notifyObstacleCollidersChanged();
-          }
-
-          if (spec.isTokyoCore && isDistrictActive) {
-            this.setTokyoPlateauOverlappingProceduralVisible(false, spec.coverageBounds);
-          }
-          if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
-            this.greaterTokyoExpansion.setPlateauCoverageSuppression(
-              districtId,
-              isDistrictActive ? spec.coverageBounds : null,
-            );
-          }
-
-          const hasValidLastFocus = !Number.isNaN(this.lastCulledFocusPos.x);
-          if (hasValidLastFocus) {
-            const prevFocus = this.lastCulledFocusPos.clone();
-            this.updateDistanceCulling(prevFocus, 380, true);
-          }
-          runtime.loadingPromise = null;
-          resolve();
         },
         undefined,
         (error) => {
@@ -6948,6 +7186,14 @@ export class TokyoStationMap {
             axisGroup: binding.axisGroup,
           },
         );
+        if (binding.intersectionId.startsWith("standalone_")) {
+          managed.handle.worldX = inter.x;
+          managed.handle.worldZ = inter.z;
+          managed.handle.worldRotationY = alignedRotY;
+          managed.handle.stopLineBeforePoleM = 6.0;
+          managed.handle.maxLateralWidthM = 12.0;
+          managed.handle.isMidblockSpatial = true;
+        }
         shibuyaSignalController.registerSignal(managed.handle, {
           isScramble: binding.isScramble,
           timing: { phaseOffsetSec: binding.phaseOffsetSec },
@@ -8077,7 +8323,10 @@ export class TokyoStationMap {
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
       const isCityGround =
-        child.name === "CityWideGroundMesh" || child.name === "ShibuyaTerrainMesh";
+        child.name === "CityWideGroundMesh" ||
+        child.name === "ShibuyaTerrainMesh" ||
+        child.name === "EnoshimaSceneRoot" ||
+        child === this.enoshimaSceneBuilder?.group;
       if (isCityGround) {
         continue;
       }
@@ -8581,6 +8830,11 @@ export class TokyoStationMap {
     if (this.glbTreeTemplate) {
       this.disposeGlbHierarchy(this.glbTreeTemplate);
       this.glbTreeTemplate = null;
+    }
+    if (this.enoshimaSceneBuilder) {
+      this.enoshimaSceneBuilder.dispose();
+      this.group.remove(this.enoshimaSceneBuilder.group);
+      this.enoshimaSceneBuilder = null;
     }
 
     this.disposeGlbHierarchy(this.group);
@@ -9166,6 +9420,18 @@ export class TokyoStationMap {
       }
       if (child.userData?.permanentlyHiddenByGlb === true) {
         child.visible = false;
+        continue;
+      }
+
+      const isEnoshimaRoot =
+        child.name === "EnoshimaSceneRoot" || child === this.enoshimaSceneBuilder?.group;
+      if (isEnoshimaRoot) {
+        const isNearEnoshima = focusPosition.x < -10000 && focusPosition.z > 25000;
+        child.visible = isNearEnoshima;
+        if (isNearEnoshima) {
+          visibleCount += 1;
+          lod0HighCount += 1;
+        }
         continue;
       }
 

@@ -456,7 +456,8 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
 
           // 扇の成長リングと先端中央の二股切れ込み (Biloba Notch) の陰影コントラスト
           float growthBand = smoothstep(0.18, 0.92, uv.y);
-          float bilobaNotch = 1.0 - 0.30 * exp(-pow((uv.x - 0.5) * 11.5, 2.0)) * smoothstep(0.45, 0.78, uv.y);
+          float notchX = (uv.x - 0.5) * 11.5;
+          float bilobaNotch = 1.0 - 0.30 * exp(-(notchX * notchX)) * smoothstep(0.45, 0.78, uv.y);
           // 葉縁（外縁・側縁）の明るい黄金リムと付け根（葉柄）の引き締め
           float marginHighlight = 1.0 + 0.16 * smoothstep(0.76, 0.98, uv.y) + 0.10 * smoothstep(0.36, 0.49, abs(uv.x - 0.5));
           float petioleShade = mix(0.68, 1.0, smoothstep(0.02, 0.22, uv.y));
@@ -473,7 +474,8 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
         /* glsl */ `
         #include <color_fragment>
         float canopyHeight = smoothstep(2.6, 8.2, vFoliageLocalPos.y);
-        float canopyOuter = smoothstep(0.30, 1.90, length(vFoliageLocalPos.xz));
+        float canopyRadius = length(vFoliageLocalPos.xz);
+        float canopyOuter = smoothstep(0.30, 1.90, canopyRadius);
         vec4 foliageVol = texture(uFoliageBarkVolumeTex, vFoliageWorldPos * 0.14);
         float treeVariation = mix(foliageNoise2D(vFoliageWorldPos.xz * 0.08), foliageVol.b, 0.45);
         float clusterNoise = mix(foliageNoise2D(vFoliageWorldPos.xy * 1.6 + vFoliageWorldPos.z * 1.2), foliageVol.r, 0.5);
@@ -508,26 +510,36 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
         "#include <metalnessmap_fragment>",
         /* glsl */ `
         #include <metalnessmap_fragment>
-        vec3 foliageViewDir = normalize(cameraPosition - vFoliageWorldPos);
-        vec3 foliageSunDir = normalize(uSunDirection);
-        vec3 foliageWorldNormal = normalize(vFoliageLocalPos - vec3(0.0, 4.8, 0.0));
-
-        // 1. 逆光サブサーフェス・スキャタリング (Translucent Backlight Subsurface Scattering)
-        // 葉の先端・扇外縁 (vFoliageUv.y が大きい部分) ほど薄く光をよく通す
-        float backLightDot = max(0.0, dot(foliageViewDir, -foliageSunDir));
-        float forwardScatter = pow(backLightDot, 3.2) * 0.75 + pow(backLightDot, 12.0) * 0.45;
-        float rimTranslucency = pow(1.0 - abs(dot(foliageViewDir, foliageWorldNormal)), 2.0);
-        float bladeTranslucency = 0.45 + 0.55 * smoothstep(0.15, 0.92, vFoliageUv.y);
-        float leafThickness = smoothstep(0.22, 1.85, length(vFoliageLocalPos.xz)) * bladeTranslucency;
-        float wrapSun = max(0.0, (dot(foliageWorldNormal, foliageSunDir) + 0.45) / 1.45);
-
-        vec3 sssColor = mix(diffuseColor.rgb, uTipColor, 0.55) * uSunColor;
         float dayVisibility = 1.0 - uNightFactor * 0.85;
-        vec3 sssContribution = sssColor * (forwardScatter * 1.15 + rimTranslucency * wrapSun * 0.55) * leafThickness * uSssIntensity * dayVisibility;
+        vec3 sssContribution = vec3(0.0);
+        if (dayVisibility > 0.01 && uSssIntensity > 0.001) {
+          vec3 foliageViewDir = normalize(cameraPosition - vFoliageWorldPos);
+          // uSunDirection は syncEnvironment で正規化済み
+          vec3 foliageSunDir = uSunDirection;
+          vec3 foliageWorldNormal = normalize(vFoliageLocalPos - vec3(0.0, 4.8, 0.0));
+
+          // 1. 逆光サブサーフェス・スキャタリング (Translucent Backlight Subsurface Scattering)
+          float backLightDot = max(0.0, dot(foliageViewDir, -foliageSunDir));
+          float bl2 = backLightDot * backLightDot;
+          float bl4 = bl2 * bl2;
+          float bl8 = bl4 * bl4;
+          float forwardScatter = pow(backLightDot, 3.2) * 0.75 + (bl8 * bl4) * 0.45;
+          float rimBase = 1.0 - abs(dot(foliageViewDir, foliageWorldNormal));
+          float rimTranslucency = rimBase * rimBase;
+          float bladeTranslucency = 0.45 + 0.55 * smoothstep(0.15, 0.92, vFoliageUv.y);
+          float leafThickness = smoothstep(0.22, 1.85, canopyRadius) * bladeTranslucency;
+          float wrapSun = max(0.0, (dot(foliageWorldNormal, foliageSunDir) + 0.45) / 1.45);
+
+          vec3 sssColor = mix(diffuseColor.rgb, uTipColor, 0.55) * uSunColor;
+          sssContribution = sssColor * (forwardScatter * 1.15 + rimTranslucency * wrapSun * 0.55) * leafThickness * uSssIntensity * dayVisibility;
+        }
 
         // 2. 夜間の行幸通り街灯・都市光による樹冠下部のウォームアップライト
-        float underCanopyFactor = smoothstep(6.2, 2.8, vFoliageLocalPos.y) * smoothstep(0.3, 1.8, length(vFoliageLocalPos.xz));
-        vec3 nightStreetlightGlow = vec3(1.0, 0.76, 0.38) * underCanopyFactor * uNightFactor * 0.36;
+        vec3 nightStreetlightGlow = vec3(0.0);
+        if (uNightFactor > 0.01) {
+          float underCanopyFactor = smoothstep(6.2, 2.8, vFoliageLocalPos.y) * smoothstep(0.3, 1.8, canopyRadius);
+          nightStreetlightGlow = vec3(1.0, 0.76, 0.38) * underCanopyFactor * uNightFactor * 0.36;
+        }
 
         // 3. 雨天時の葉面水膜によるラフネス低下と濡れツヤ反射
         roughnessFactor = mix(roughnessFactor, 0.14, uRainWetness * 0.85);
@@ -723,9 +735,8 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
         }
 
         // イチョウ樹皮の縦方向に伸びる裂け目（Anisotropic Vertical Fissures FBM + 3D Volume Texture）
-        float sampleBarkFurrows(vec3 localPos) {
-          float angle = atan(localPos.x, localPos.z);
-          vec2 uv = vec2(angle * 4.5, localPos.y * 1.35);
+        float sampleBarkFurrows(vec3 localPos, float barkAngle) {
+          vec2 uv = vec2(barkAngle * 4.5, localPos.y * 1.35);
           float warp = barkNoise2D(uv * 1.8) * 0.65;
           float ridge1 = 0.5 + 0.5 * sin(uv.x * 6.0 + warp * 4.2);
           float ridge2 = barkNoise2D(vec2(uv.x * 12.0 + warp * 2.0, uv.y * 3.5));
@@ -739,7 +750,8 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
-        float furrow = sampleBarkFurrows(vBarkLocalPos);
+        float barkAngle = atan(vBarkLocalPos.x, vBarkLocalPos.z);
+        float furrow = sampleBarkFurrows(vBarkLocalPos, barkAngle);
         vec3 barkAlbedo = mix(uBarkDarkColor, uBarkLightColor, smoothstep(0.18, 0.85, furrow));
 
         // 根張り付近のコケ（Moss）と地面からのアンビエントオクルージョン
@@ -750,10 +762,12 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
         float groundAo = mix(0.55, 1.0, smoothstep(0.0, 0.9, vBarkLocalPos.y));
         diffuseColor.rgb = barkAlbedo * groundAo;
 
-        // 雨天時は樹皮が水分を吸収して深い暗褐色になる
-        float wetStreak = barkNoise2D(vec2(atan(vBarkLocalPos.x, vBarkLocalPos.z) * 5.0, vBarkLocalPos.y * 0.8 - uTime * 0.25));
-        float barkWetFactor = clamp(uRainWetness * (0.75 + 0.25 * wetStreak), 0.0, 1.0);
-        diffuseColor.rgb *= mix(1.0, 0.48, barkWetFactor);
+        // 雨天時は樹皮が水分を吸収して深い暗褐色になる（晴天時はノイズ評価をスキップ）
+        if (uRainWetness > 0.01) {
+          float wetStreak = barkNoise2D(vec2(barkAngle * 5.0, vBarkLocalPos.y * 0.8 - uTime * 0.25));
+          float barkWetFactor = clamp(uRainWetness * (0.75 + 0.25 * wetStreak), 0.0, 1.0);
+          diffuseColor.rgb *= mix(1.0, 0.48, barkWetFactor);
+        }
         `,
       );
 

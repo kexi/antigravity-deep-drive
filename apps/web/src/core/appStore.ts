@@ -12,7 +12,7 @@ import type {
 import type { SupportedLocale } from "./i18n";
 
 /**
- * 大東京オープンワールドでサポートする全6走行エリアの単一真実情報源 (SSOT)。
+ * 大東京オープンワールドおよび江ノ島・鎌倉エリアでサポートする全7走行エリアの単一真実情報源 (SSOT)。
  */
 export const DRIVE_AREA_IDS = [
   "shibuya",
@@ -21,6 +21,7 @@ export const DRIVE_AREA_IDS = [
   "odaiba",
   "skytree",
   "sangenjaya",
+  "enoshima",
 ] as const;
 
 export const DriveAreaIdSchema = z.enum(DRIVE_AREA_IDS);
@@ -29,12 +30,40 @@ export type AppDriveAreaId = z.infer<typeof DriveAreaIdSchema>;
 export const TimeOfDaySchema = z.enum(["morning", "day", "sunset", "night"]);
 export const WeatherConditionSchema = z.enum(["clear", "cloudy", "rain"]);
 export const RoadSurfaceConditionSchema = z.enum(["dry", "wet", "puddle"]);
-export const CameraModeSchema = z.enum(["cockpit", "chase"]);
+export const CameraModeSchema = z.enum(["cockpit", "chase", "walk"]);
+export const EnoshimaViewpointIdSchema = z.enum([
+  "slope_classic",
+  "crossing_closeup",
+  "r134_enoshima",
+  "beach_lookback",
+  "station_platform",
+]);
+export type AppEnoshimaViewpointId = z.infer<typeof EnoshimaViewpointIdSchema>;
 export const WiperModeSchema = z.enum(["off", "slow", "fast"]);
 export const TurnSignalStateSchema = z.enum(["off", "left", "right", "hazard"]);
 export const GraphicsQualitySchema = z.enum(["high", "medium", "low"]);
 export const SupportedLocaleSchema = z.enum(["ja", "en", "zh"]);
 export const Plateau3DTilesModeSchema = z.enum(["off", "hybrid", "full_lod2"]);
+export const PlateauThematicModeSchema = z.enum([
+  "realistic",
+  "usage",
+  "zoning",
+  "flood_risk",
+  "height",
+  "fireproof",
+]);
+export const Plateau3DTileLayerIdSchema = z.enum([
+  "bldg_lod2",
+  "brid_lod2",
+  "veg_tree_lod3",
+  "veg_cover_lod3",
+  "frn_lod3",
+  "wtr_lod1",
+  "tran_lod3",
+  "ubld",
+  "hazard_flood",
+  "usecase",
+]);
 export const GazePresetSchema = z.enum([
   "forward",
   "right_mirror",
@@ -80,6 +109,7 @@ export const AppUrlQuerySchema = z.object({
   roadSurface: RoadSurfaceConditionSchema.optional(),
   quality: GraphicsQualitySchema.optional(),
   camera: CameraModeSchema.optional(),
+  viewpoint: EnoshimaViewpointIdSchema.optional(),
   gaze: GazePresetSchema.optional(),
   yawDeg: z.number().finite().optional(),
   pitchDeg: z.number().finite().optional(),
@@ -92,6 +122,8 @@ export const AppUrlQuerySchema = z.object({
   drivingRules: z.boolean().optional(),
   autopilot: z.boolean().optional(),
   plateau3dTiles: Plateau3DTilesModeSchema.optional(),
+  plateauTheme: PlateauThematicModeSchema.optional(),
+  plateauLayers: z.array(Plateau3DTileLayerIdSchema).optional(),
 });
 
 export type ParsedAppUrlQuery = z.infer<typeof AppUrlQuerySchema>;
@@ -144,6 +176,27 @@ export function parseAppUrlQuery(search: string): ParsedAppUrlQuery {
           ? "off"
           : rawPlateau3d;
 
+  const rawPlateauLayers = params.get("plateauLayers");
+  let parsedPlateauLayers: z.infer<typeof Plateau3DTileLayerIdSchema>[] | undefined;
+  if (rawPlateauLayers) {
+    const trimmed = rawPlateauLayers.trim().toLowerCase();
+    if (trimmed === "all") {
+      parsedPlateauLayers = [...Plateau3DTileLayerIdSchema.options];
+    } else {
+      const matched = trimmed
+        .split(",")
+        .map((s) => Plateau3DTileLayerIdSchema.safeParse(s.trim()))
+        .filter(
+          (r): r is { success: true; data: z.infer<typeof Plateau3DTileLayerIdSchema> } =>
+            r.success,
+        )
+        .map((r) => r.data);
+      if (matched.length > 0) {
+        parsedPlateauLayers = Array.from(new Set(matched));
+      }
+    }
+  }
+
   return AppUrlQuerySchema.parse({
     area: pickEnum(DriveAreaIdSchema, params.get("area")),
     lat: hasValidLatLon ? rawLat : undefined,
@@ -156,6 +209,7 @@ export function parseAppUrlQuery(search: string): ParsedAppUrlQuery {
     roadSurface: pickEnum(RoadSurfaceConditionSchema, params.get("surface") ?? params.get("road")),
     quality: pickEnum(GraphicsQualitySchema, normalizedQuality),
     camera: pickEnum(CameraModeSchema, params.get("camera")),
+    viewpoint: pickEnum(EnoshimaViewpointIdSchema, params.get("viewpoint")),
     gaze: pickEnum(GazePresetSchema, params.get("gaze")),
     yawDeg: parseOptionalFiniteNumber(params.get("yaw")),
     pitchDeg: parseOptionalFiniteNumber(params.get("pitch")),
@@ -168,6 +222,8 @@ export function parseAppUrlQuery(search: string): ParsedAppUrlQuery {
     drivingRules: parseOptionalBooleanFlag(params.get("rules") ?? params.get("drivingRules")),
     autopilot: parseOptionalBooleanFlag(params.get("autopilot") ?? params.get("auto")),
     plateau3dTiles: pickEnum(Plateau3DTilesModeSchema, normalizedPlateau3d),
+    plateauTheme: pickEnum(PlateauThematicModeSchema, params.get("plateauTheme")),
+    plateauLayers: parsedPlateauLayers,
   });
 }
 

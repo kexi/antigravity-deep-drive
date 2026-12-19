@@ -185,6 +185,62 @@ models:
       city: "SangenjayaPlateauCity"
     fallbackColor: 0x334155
 
+  - id: "enoden_300_train"
+    path: "/models/enoden_300_train.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      body: "EnodenTrain_Body"
+      trim: "EnodenTrain_Trim"
+      windows: "EnodenTrain_Windows"
+      roof: "EnodenTrain_Roof"
+      interior: "EnodenTrain_Interior"
+      interiorLight: "InteriorLight"
+      bogies: "EnodenTrain_Bogies"
+      bellows: "EnodenTrain_Bellows"
+      pantograph: "EnodenTrain_Pantograph"
+      headlightFront: "HeadlightFront"
+      headlightRear: "HeadlightRear"
+      tailLights: "EnodenTrain_TailLights"
+      rollsignFront: "EnodenRollsign_Front"
+      rollsignRear: "EnodenRollsign_Rear"
+    fallbackColor: 0x1b4d33
+
+  - id: "enoshima_crossing_props"
+    path: "/models/enoshima_crossing_props.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      warningPost: "FumikiriWarningPost"
+      lampLeft: "LampLeft"
+      lampRight: "LampRight"
+      arrowLeft: "ArrowLeft"
+      arrowRight: "ArrowRight"
+      gateUnit: "FumikiriGateUnit"
+      gateArm: "FumikiriGateArm"
+      catenaryMast: "CatenaryMast"
+      utilityPole: "UtilityPole"
+      curveMirror: "CurveMirror"
+      coastalGuardrail: "CoastalGuardrail"
+      signTomare: "SignTomare"
+      signFumikiri: "SignFumikiri"
+      signR134: "SignR134"
+      stationShelter: "StationShelter"
+      coastalStreetLamp: "CoastalStreetLamp"
+    fallbackColor: 0xeab308
+
+  - id: "enoshima_island_landmark"
+    path: "/models/enoshima_island_landmark.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      terrain: "Enoshima_IslandTerrain"
+      harbor: "Enoshima_Harbor"
+      townLights: "Enoshima_TownLights"
+      seaCandle: "Enoshima_SeaCandle"
+      seaCandleBeacon: "SeaCandleBeacon"
+    fallbackColor: 0x1e3a22
+
 textures3d:
   - id: "asphalt_3d"
     resolution: 64

@@ -927,6 +927,9 @@ const INNER_CORE_BOUNDS = {
 
 export const OUTER_GREATER_TOKYO_CHUNK_IDS: ReadonlySet<WorldChunkId> = new Set(
   WORLD_CHUNK_DEFINITIONS.filter((def) => {
+    if (def.zone === "enoshima") {
+      return false;
+    }
     const isInsideCoreX =
       def.centerX >= INNER_CORE_BOUNDS.minX && def.centerX <= INNER_CORE_BOUNDS.maxX;
     const isInsideCoreZ =
@@ -1363,10 +1366,10 @@ export function buildGreaterTokyoExpansion(params: {
         autoNormalize: true,
       });
 
-      // 渋谷起伏テーパー区間（x < -395）は 40m ごとに分割して地形標高へ滑らかに追従
+      // 渋谷起伏テーパー区間（x < -395）は 12m ごとに分割して 8m 地形メッシュへ滑らかに追従
       const needsSubdiv = a.x < -395 || b.x < -395;
       const subSteps = needsSubdiv
-        ? Math.max(1, Math.ceil(segLen / 40))
+        ? Math.max(1, Math.ceil(segLen / 12))
         : Math.max(1, Math.ceil(segLen / 220));
 
       for (let k = 0; k < subSteps; k++) {
@@ -1934,6 +1937,7 @@ export function buildGreaterTokyoExpansion(params: {
       inst: THREE.InstancedMesh;
       items: OuterBuildingBox[];
       origMatrices: THREE.Matrix4[];
+      suppressedStates: Uint8Array;
     }>
   >();
   const suppressedPlateauBounds = new Map<
@@ -2067,6 +2071,7 @@ export function buildGreaterTokyoExpansion(params: {
       inst: THREE.InstancedMesh;
       items: OuterBuildingBox[];
       origMatrices: THREE.Matrix4[];
+      suppressedStates: Uint8Array;
     }> = [];
 
     for (let bIdx = 0; bIdx < buckets.length; bIdx++) {
@@ -2096,7 +2101,12 @@ export function buildGreaterTokyoExpansion(params: {
         inst.instanceColor.needsUpdate = true;
       }
       chunkGroup.add(inst);
-      chunkInstBuckets.push({ inst, items: bucket.items, origMatrices });
+      chunkInstBuckets.push({
+        inst,
+        items: bucket.items,
+        origMatrices,
+        suppressedStates: new Uint8Array(bucket.items.length),
+      });
     }
 
     if (buildings.length > 0) {
@@ -2115,7 +2125,12 @@ export function buildGreaterTokyoExpansion(params: {
       }
       roofInst.instanceMatrix.needsUpdate = true;
       chunkGroup.add(roofInst);
-      chunkInstBuckets.push({ inst: roofInst, items: buildings, origMatrices: roofOrigMatrices });
+      chunkInstBuckets.push({
+        inst: roofInst,
+        items: buildings,
+        origMatrices: roofOrigMatrices,
+        suppressedStates: new Uint8Array(buildings.length),
+      });
     }
 
     outerChunkInstancedBuckets.set(def.id, chunkInstBuckets);
@@ -2415,12 +2430,22 @@ export function buildGreaterTokyoExpansion(params: {
         if (!bucket || bucket.items.length === 0) {
           continue;
         }
+        // Why 差分キャッシュを使うか: 動的 3D Tiles リーフの増減ごとに全インスタンス行列を再アップロードすると
+        // GPU 転送がスパイクするため、抑止状態が反転したインスタンスのみ setMatrixAt を呼ぶ。
+        let hasAnyChange = false;
         for (let i = 0; i < bucket.items.length; i++) {
           const item = bucket.items[i]!;
-          const suppressed = isBuildingSuppressedByPlateau(item.x, item.z);
-          bucket.inst.setMatrixAt(i, suppressed ? zeroScaleMatrix : bucket.origMatrices[i]!);
+          const nextState = isBuildingSuppressedByPlateau(item.x, item.z) ? 1 : 0;
+          if (bucket.suppressedStates[i] === nextState) {
+            continue;
+          }
+          bucket.suppressedStates[i] = nextState;
+          bucket.inst.setMatrixAt(i, nextState === 1 ? zeroScaleMatrix : bucket.origMatrices[i]!);
+          hasAnyChange = true;
         }
-        bucket.inst.instanceMatrix.needsUpdate = true;
+        if (hasAnyChange) {
+          bucket.inst.instanceMatrix.needsUpdate = true;
+        }
       }
     }
     for (const entries of activeOuterChunkColliders.values()) {

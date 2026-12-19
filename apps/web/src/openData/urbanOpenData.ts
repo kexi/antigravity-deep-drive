@@ -3,6 +3,12 @@ import { assetManager } from "../assets/assetManager";
 import { logger } from "../core/logger";
 import type { DriveAreaId } from "./geoCoords";
 
+export const PlateauNamedUrlSchema = z.object({
+  name: z.string(),
+  url: z.string(),
+});
+export type PlateauNamedUrl = z.infer<typeof PlateauNamedUrlSchema>;
+
 export const PlateauWardTilesetEntrySchema = z.object({
   wardCode: z.string(),
   wardName: z.string(),
@@ -11,11 +17,40 @@ export const PlateauWardTilesetEntrySchema = z.object({
   bldgLod2NoTextureUrl: z.string().nullable(),
   bldgLod1Url: z.string().nullable(),
   bridLod2Url: z.string().nullable(),
+  bridLod3Url: z.string().nullable().default(null),
   frnLod3Url: z.string().nullable(),
   vegTreeLod3Url: z.string().nullable(),
+  vegCoverLod3Url: z.string().nullable().default(null),
+  wtrLod1Url: z.string().nullable().default(null),
   tranLod3Url: z.string().nullable(),
+  tranLod1MvtUrl: z.string().nullable().default(null),
+  tranLod2MvtUrl: z.string().nullable().default(null),
+  trkLod3Url: z.string().nullable().default(null),
+  ubldLod1Url: z.string().nullable().default(null),
+  ubldLod4Url: z.string().nullable().default(null),
+  fldL2Urls: z.array(PlateauNamedUrlSchema).default([]),
+  htdUrl: z.string().nullable().default(null),
+  tnmUrl: z.string().nullable().default(null),
+  ifldUrl: z.string().nullable().default(null),
+  lsldMvtUrl: z.string().nullable().default(null),
   urfUseDistrictMvtUrl: z.string().nullable(),
+  urfFirePreventionMvtUrl: z.string().nullable().default(null),
+  urfHeightControlMvtUrl: z.string().nullable().default(null),
+  urfScenicDistrictMvtUrl: z.string().nullable().default(null),
+  urfLandscapeZoneMvtUrl: z.string().nullable().default(null),
+  urfHistoricalLandscapeMvtUrl: z.string().nullable().default(null),
   luseMvtUrl: z.string().nullable(),
+  areaMvtUrl: z.string().nullable().default(null),
+  genMvtUrls: z.array(PlateauNamedUrlSchema).default([]),
+  borderGeoJsonUrl: z.string().nullable().default(null),
+  landmarkCzmlUrl: z.string().nullable().default(null),
+  stationCzmlUrl: z.string().nullable().default(null),
+  railwayGeoJsonUrl: z.string().nullable().default(null),
+  parkGeoJsonUrl: z.string().nullable().default(null),
+  shelterGeoJsonUrl: z.string().nullable().default(null),
+  emergencyRouteGeoJsonUrl: z.string().nullable().default(null),
+  usecase3dTilesUrls: z.array(PlateauNamedUrlSchema).default([]),
+  datasetTypeCodes: z.array(z.string()).default([]),
 });
 export type PlateauWardTilesetEntry = z.infer<typeof PlateauWardTilesetEntrySchema>;
 

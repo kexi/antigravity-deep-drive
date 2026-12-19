@@ -147,6 +147,7 @@
               <button type="button" class="hud-btn" data-area="odaiba">お台場・虹橋</button>
               <button type="button" class="hud-btn" data-area="skytree">スカイツリー</button>
               <button type="button" class="hud-btn" data-area="sangenjaya">三軒茶屋</button>
+              <button type="button" class="hud-btn" data-area="enoshima">江ノ島・鎌倉高校前</button>
             </div>
           </div>
 
@@ -274,7 +275,7 @@
               </div>
             </div>
             <p id="header-subtitle-text">
-              東京都 PLATEAU (千代田区 13101・渋谷区 13113) × 国土地理院 (GSI DEM5A / 道路中心線)
+              東京23区 ＋ 鎌倉・藤沢（江ノ島）PLATEAU 2025 × 国土地理院 (GSI DEM1A/5A・空中写真)
               3Dシミュレーター
             </p>
           </div>
@@ -375,6 +376,16 @@
               <span class="gis-val" id="gis-bldg-display">渋谷ストリーム (179.95m / 35F)</span>
             </div>
             <div class="gis-row">
+              <span class="gis-label" id="gis-plateau-urban-label">都市計画 / 防災:</span>
+              <span class="gis-val" id="gis-plateau-urban-display"
+                >PLATEAU 23区データ読込待機中</span
+              >
+            </div>
+            <div class="gis-row">
+              <span class="gis-label" id="gis-plateau-poi-label">周辺施設 (PLATEAU):</span>
+              <span class="gis-val" id="gis-plateau-poi-display">—</span>
+            </div>
+            <div class="gis-row">
               <span class="gis-label" id="gis-streaming-label">空間ストリーミング:</span>
               <span class="gis-val" id="gis-streaming-display"
                 >shibuya-core [3/9 Chunks · 68.5/160 MB]</span
@@ -432,6 +443,7 @@
               <button class="hud-btn" data-area="odaiba">お台場・虹橋</button>
               <button class="hud-btn" data-area="skytree">スカイツリー</button>
               <button class="hud-btn" data-area="sangenjaya">三軒茶屋</button>
+              <button class="hud-btn" data-area="enoshima">江ノ島・鎌倉高校前</button>
             </div>
           </div>
 
@@ -475,6 +487,7 @@
             <div class="btn-group" id="camera-buttons">
               <button class="hud-btn active" data-camera="cockpit">ドライバー視点</button>
               <button class="hud-btn" data-camera="chase">追従視点</button>
+              <button class="hud-btn" data-camera="walk">🚶 歩行 (Bodycam)</button>
             </div>
           </div>
 
@@ -648,6 +661,32 @@
                 OFF (手動運転)
               </button>
             </div>
+            <div class="btn-group" id="autopilot-style-buttons" style="margin-top: 6px">
+              <button
+                type="button"
+                class="hud-btn"
+                id="autopilot-style-eco-btn"
+                data-autopilot-style="eco"
+              >
+                エコ
+              </button>
+              <button
+                type="button"
+                class="hud-btn active"
+                id="autopilot-style-normal-btn"
+                data-autopilot-style="normal"
+              >
+                標準
+              </button>
+              <button
+                type="button"
+                class="hud-btn"
+                id="autopilot-style-sport-btn"
+                data-autopilot-style="sport"
+              >
+                キビキビ
+              </button>
+            </div>
           </div>
 
           <!-- 交通ルール・安全運転評価システム [1] -->
@@ -676,6 +715,95 @@
               <button type="button" class="hud-btn" id="reset-driving-rules-btn">
                 スコア・履歴リセット
               </button>
+            </div>
+          </div>
+
+          <!-- PLATEAU 2025 全データ活用 (東京23区・鎌倉市・藤沢市) -->
+          <div class="control-panel plateau-panel">
+            <span class="panel-label" id="plateau-data-panel-label"
+              >PLATEAU 2025 全データ活用 (東京23区・鎌倉・藤沢)</span
+            >
+            <div class="plateau-subsection">
+              <span class="plateau-sub-label" id="plateau-mode-panel-label"
+                >3D表示モード・道路MVT</span
+              >
+              <div class="btn-group" id="plateau-mode-buttons">
+                <button type="button" class="hud-btn active" data-plateau-mode="hybrid">
+                  ハイブリッド
+                </button>
+                <button type="button" class="hud-btn" data-plateau-mode="full_lod2">
+                  全PLATEAU LOD2
+                </button>
+                <button type="button" class="hud-btn" data-plateau-mode="off">OFF</button>
+                <button type="button" class="hud-btn active" data-plateau-road-mvt="toggle">
+                  全道路MVT (23区・鎌倉・藤沢)
+                </button>
+              </div>
+            </div>
+            <div class="plateau-subsection">
+              <span class="plateau-sub-label" id="plateau-theme-panel-label">建物テーマ着色</span>
+              <div class="btn-group" id="plateau-theme-buttons">
+                <button type="button" class="hud-btn active" data-plateau-theme="realistic">
+                  実写
+                </button>
+                <button type="button" class="hud-btn" data-plateau-theme="usage">用途</button>
+                <button type="button" class="hud-btn" data-plateau-theme="zoning">用途地域</button>
+                <button type="button" class="hud-btn" data-plateau-theme="flood_risk">浸水</button>
+                <button type="button" class="hud-btn" data-plateau-theme="height">高さ</button>
+                <button type="button" class="hud-btn" data-plateau-theme="fireproof">防火</button>
+              </div>
+            </div>
+            <div class="plateau-subsection">
+              <span class="plateau-sub-label" id="plateau-layers-panel-label">3D空間レイヤー</span>
+              <div class="btn-group" id="plateau-3d-layer-buttons">
+                <button type="button" class="hud-btn active" data-plateau-layer="bldg_lod2">
+                  建物LOD2
+                </button>
+                <button type="button" class="hud-btn active" data-plateau-layer="wtr_lod1">
+                  水部
+                </button>
+                <button type="button" class="hud-btn active" data-plateau-layer="veg_cover_lod3">
+                  植被
+                </button>
+                <button type="button" class="hud-btn active" data-plateau-layer="frn_lod3">
+                  都市設備
+                </button>
+                <button type="button" class="hud-btn" data-plateau-layer="veg_tree_lod3">
+                  単独木LOD3
+                </button>
+                <button type="button" class="hud-btn" data-plateau-layer="brid_lod2">
+                  橋梁LOD2/3
+                </button>
+                <button type="button" class="hud-btn" data-plateau-layer="tran_lod3">
+                  道路/歩道3D
+                </button>
+                <button type="button" class="hud-btn" data-plateau-layer="ubld">地下街X-Ray</button>
+                <button type="button" class="hud-btn" data-plateau-layer="hazard_flood">
+                  洪水・高潮3D
+                </button>
+                <button type="button" class="hud-btn" data-plateau-layer="usecase">
+                  ユースケース
+                </button>
+              </div>
+            </div>
+            <div class="plateau-subsection">
+              <span class="plateau-sub-label" id="plateau-vector-panel-label"
+                >防災・都市GISオーバーレイ</span
+              >
+              <div class="btn-group" id="plateau-vector-overlay-buttons">
+                <button type="button" class="hud-btn" data-plateau-vector="emergency_routes">
+                  緊急輸送道路
+                </button>
+                <button type="button" class="hud-btn" data-plateau-vector="shelters">
+                  避難施設
+                </button>
+                <button type="button" class="hud-btn" data-plateau-vector="pois">
+                  駅/ランドマーク
+                </button>
+                <button type="button" class="hud-btn" data-plateau-vector="borders_railways">
+                  区界/鉄道
+                </button>
+              </div>
             </div>
           </div>
 
@@ -717,6 +845,39 @@
 
       <!-- リアルタイム交通ルール・安全運転評価 HUD マウント -->
       <div id="driving-rule-hud-mount"></div>
+
+      <!-- 江ノ島・鎌倉高校前 視点ショートカットバー & 歩行ヒント（江ノ島エリア時のみ表示） -->
+      <div
+        class="enoshima-viewpoint-bar interactive is-hidden"
+        id="enoshima-viewpoint-bar"
+        role="toolbar"
+        aria-label="江ノ島・鎌倉高校前 視点ショートカット"
+      >
+        <div class="enoshima-viewpoint-buttons" id="enoshima-viewpoint-buttons">
+          <button
+            type="button"
+            class="enoshima-vp-btn active"
+            data-enoshima-viewpoint="slope_classic"
+          >
+            1: 坂道定番
+          </button>
+          <button type="button" class="enoshima-vp-btn" data-enoshima-viewpoint="crossing_closeup">
+            2: 踏切至近
+          </button>
+          <button type="button" class="enoshima-vp-btn" data-enoshima-viewpoint="r134_enoshima">
+            3: R134・江の島
+          </button>
+          <button type="button" class="enoshima-vp-btn" data-enoshima-viewpoint="beach_lookback">
+            4: 七里ヶ浜海岸
+          </button>
+          <button type="button" class="enoshima-vp-btn" data-enoshima-viewpoint="station_platform">
+            5: 駅ホーム
+          </button>
+        </div>
+        <span class="enoshima-walk-hint" id="enoshima-walk-hint"
+          >WASD 歩行 · Shift 走る · ドラッグ視線 · 1-5 視点</span
+        >
+      </div>
 
       <!-- フッター -->
       <div class="hud-footer">

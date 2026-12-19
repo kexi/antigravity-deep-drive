@@ -128,10 +128,11 @@ export const CLOUD_SHADER_GLSL = /* glsl */ `
     return mix(lowMix, nimbostratus, clamp((cloudType - 0.5) * 2.0, 0.0, 1.0));
   }
 
-  // 2. Henyey-Greenstein 位相関数 & 二重ローブ散乱
+  // 2. Henyey-Greenstein 位相関数 & 二重ローブ散乱（pow(x, 1.5) を x * sqrt(x) で高速化）
   float cloudPhaseHenyeyGreenstein(float cosTheta, float g) {
     float g2 = g * g;
-    float denom = max(0.001, pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5));
+    float base = max(0.001, 1.0 + g2 - 2.0 * g * cosTheta);
+    float denom = base * sqrt(base);
     return (1.0 - g2) / (4.0 * 3.14159265 * denom);
   }
 
@@ -203,12 +204,62 @@ export const CLOUD_SHADER_GLSL = /* glsl */ `
     return clamp(finalDensity * (0.75 + uCloudDensity * 1.45), 0.0, 1.0);
   }
 
+  // 4b. ループ不変量ホイスト済み高速ボリュメトリック雲密度サンプリング（2D FBM 再評価・normalize・pow を排除）
+  float sampleVolumetricCloudDensityFast(
+    vec3 worldPos,
+    float heightFraction,
+    vec2 windDir,
+    vec3 windTimeOffset,
+    float detailTimeShift,
+    float localCoverage,
+    float erosionWeight,
+    float densityScale
+  ) {
+    vec3 samplePos = worldPos + windTimeOffset + vec3(heightFraction * windDir.x * 140.0, 0.0, heightFraction * windDir.y * 140.0);
+    vec4 volSample = texture(uCloudVolumeTex, samplePos * 0.00054);
+
+    float heightGrad = sampleCloudHeightGradient(heightFraction, uCloudType);
+    float baseCloud = volSample.r * heightGrad;
+
+    float coverageThreshold = (1.0 - localCoverage) * 0.62;
+    float baseWithCoverage = cloudRemap(baseCloud, coverageThreshold, 0.88, 0.0, 1.0);
+    if (baseWithCoverage <= 0.001) {
+      return 0.0;
+    }
+
+    vec3 detailChannels = volSample.gba;
+    if (uCloudSunSteps > 0) {
+      vec3 uvwDetail = (samplePos + vec3(detailTimeShift, 0.0, 0.0)) * 0.00195;
+      detailChannels = texture(uCloudVolumeTex, uvwDetail).gba;
+    }
+    float detailWorleyFbm = dot(detailChannels, vec3(0.625, 0.25, 0.125));
+    float detailModifier = mix(detailWorleyFbm, 1.0 - detailWorleyFbm, clamp(heightFraction * 3.5, 0.0, 1.0));
+    float finalDensity = cloudRemap(baseWithCoverage, detailModifier * erosionWeight, 1.0, 0.0, 1.0);
+    return clamp(finalDensity * densityScale, 0.0, 1.0);
+  }
+
+  // 4c. 太陽ライトマーチ専用軽量密度サンプリング（ベース 3D フェッチ 1 回のみ）
+  float sampleVolumetricCloudDensityCoarse(
+    vec3 worldPos,
+    float heightFraction,
+    vec2 windDir,
+    vec3 windTimeOffset,
+    float localCoverage,
+    float densityScale
+  ) {
+    vec3 samplePos = worldPos + windTimeOffset + vec3(heightFraction * windDir.x * 140.0, 0.0, heightFraction * windDir.y * 140.0);
+    float baseVol = texture(uCloudVolumeTex, samplePos * 0.00054).r;
+    float heightGrad = sampleCloudHeightGradient(heightFraction, uCloudType);
+    float coverageThreshold = (1.0 - localCoverage) * 0.62;
+    float baseWithCoverage = cloudRemap(baseVol * heightGrad, coverageThreshold, 0.88, 0.0, 1.0);
+    return clamp(baseWithCoverage * densityScale, 0.0, 1.0);
+  }
+
   // 5. 高層巻雲・すじ雲（Cirrus Clouds: 高度 5500m）の異方性散乱評価
-  vec4 sampleCirrusCloudLayer(vec3 rayDir, vec3 sunDir, float cosTheta) {
+  vec4 sampleCirrusCloudLayerWithWind(vec3 rayDir, vec3 sunDir, float cosTheta, vec2 windDir) {
     if (uCirrusIntensity <= 0.01 || rayDir.y <= 0.02) {
       return vec4(0.0);
     }
-    vec2 windDir = normalize(length(uWindDirection) > 0.001 ? uWindDirection : vec2(0.85, 0.52));
     float planeDist = 5500.0 / max(0.04, rayDir.y);
     vec2 cirrusPos = rayDir.xz * planeDist * 0.00024 + windDir * uTime * uCloudSpeed * 0.35;
 
@@ -222,27 +273,35 @@ export const CLOUD_SHADER_GLSL = /* glsl */ `
     float horizonFade = smoothstep(0.02, 0.12, rayDir.y);
     float alpha = clamp(cirrusMask * horizonFade * 0.68, 0.0, 0.82);
 
-    // 氷晶による強い太陽前方散乱
-    float iceForward = pow(max(0.0, cosTheta), 4.5) * 0.9;
+    // 氷晶による強い太陽前方散乱（pow(x, 4.5) を x^4 * sqrt(x) で高速化）
+    float iceForward = 0.0;
+    if (cosTheta > 0.0) {
+      float c2 = cosTheta * cosTheta;
+      iceForward = c2 * c2 * sqrt(cosTheta) * 0.9;
+    }
     vec3 cirrusColor = mix(uCloudColor, uSunColor, clamp(0.28 + iceForward, 0.0, 1.0));
     return vec4(cirrusColor, alpha);
+  }
+
+  vec4 sampleCirrusCloudLayer(vec3 rayDir, vec3 sunDir, float cosTheta) {
+    vec2 windDir = normalize(length(uWindDirection) > 0.001 ? uWindDirection : vec2(0.85, 0.52));
+    return sampleCirrusCloudLayerWithWind(rayDir, sunDir, cosTheta, windDir);
   }
 
   // 6. メイン・ボリュメトリック雲レイマーチング評価関数
   // 戻り値: rgb = 大気遠近法適用済みの雲放射輝度, a = 雲層の不透明度 (1.0 - transmittance)
   vec4 evaluateVolumetricClouds(vec3 rayDir, vec3 sunDir) {
     float cosTheta = dot(rayDir, sunDir);
-
-    // まず上空の巻雲レイヤーを評価
-    vec4 cirrus = sampleCirrusCloudLayer(rayDir, sunDir, cosTheta);
+    vec2 windDir = normalize(length(uWindDirection) > 0.001 ? uWindDirection : vec2(0.85, 0.52));
 
     if (rayDir.y <= 0.012 || (uCloudCoverage <= 0.01 && uCloudDensity <= 0.01)) {
-      return cirrus;
+      return sampleCirrusCloudLayerWithWind(rayDir, sunDir, cosTheta, windDir);
     }
 
     // 地球曲率を近似した仮想球殻レイ交差距離の算出
     float bottomAlt = max(200.0, uCloudBottomAltitude);
     float topAlt = max(bottomAlt + 400.0, uCloudTopAltitude);
+    float invThickness = 1.0 / max(1.0, topAlt - bottomAlt);
     float effectiveY = max(0.055, rayDir.y + 0.042);
     float tStart = bottomAlt / effectiveY;
     float tEnd = topAlt / effectiveY;
@@ -252,6 +311,28 @@ export const CLOUD_SHADER_GLSL = /* glsl */ `
     float stepSize = (tEnd - tStart) / float(activeMarchSteps);
     float stepScale = float(MARCH_STEPS) / float(activeMarchSteps);
 
+    // ループ不変量の事前計算（毎ステップ最大 42 回の再計算を排除）
+    float windSpeedTime = uTime * uCloudSpeed;
+    vec3 windTimeOffset = vec3(
+      windDir.x * windSpeedTime * 120.0,
+      windSpeedTime * 10.0,
+      windDir.y * windSpeedTime * 120.0
+    );
+    float detailTimeShift = windSpeedTime * 45.0;
+    float erosionWeight = 0.28 * pow(1.0 - clamp(uCloudCoverage * 0.65, 0.0, 0.82), 0.65);
+    float densityScale = 0.75 + uCloudDensity * 1.45;
+    float sunOpticalScale = 1.35 + uCloudDensity * 1.65;
+    float stepExtinctionScale = (0.68 + uCloudDensity * 1.05) * stepScale;
+
+    // 広域 2D ウェザーマップをレイ始点・終点の 2 回のみ評価して補間（最大 42 回 → 2 回へ 95% 削減）
+    vec2 weatherShift = windDir * (windSpeedTime * 0.15);
+    vec2 startPosXZ = (rayDir.xz * tStart + windTimeOffset.xz) * 0.00038 + weatherShift;
+    vec2 endPosXZ = (rayDir.xz * tEnd + windTimeOffset.xz + windDir * 140.0) * 0.00038 + weatherShift;
+    float macroContrastStart = smoothstep(0.22, 0.78, cloudFbm2D(startPosXZ));
+    float macroContrastEnd = smoothstep(0.22, 0.78, cloudFbm2D(endPosXZ));
+    float localCoverageStart = clamp(uCloudCoverage * mix(0.62, 1.38, macroContrastStart), 0.0, 0.98);
+    float localCoverageEnd = clamp(uCloudCoverage * mix(0.62, 1.38, macroContrastEnd), 0.0, 0.98);
+
     // ステップ境界のバンディングを滑らかに抑える微小ディザ（粒状ノイズを出さないよう 0.08 に制限）
     float jitter = (cloudNoise2D(rayDir.xz * 180.0) - 0.5) * 0.08;
     float tCurrent = tStart + stepSize * (0.5 + jitter);
@@ -260,7 +341,11 @@ export const CLOUD_SHADER_GLSL = /* glsl */ `
     vec3 accumulatedLight = vec3(0.0);
 
     float phaseVal = cloudDualLobePhase(cosTheta);
-    float silverBoost = pow(max(0.0, cosTheta), 5.0) * uSilverLiningIntensity;
+    float cPos = max(0.0, cosTheta);
+    float c2 = cPos * cPos;
+    float silverBoost = (c2 * c2 * cPos) * uSilverLiningIntensity;
+    float phaseScatter = min(phaseVal * 1.45, 0.85);
+    vec3 directSunScatterBase = uSunColor * (phaseScatter + silverBoost * 0.55);
 
     for (int i = 0; i < MARCH_STEPS; i++) {
       if (i >= activeMarchSteps) {
@@ -271,20 +356,46 @@ export const CLOUD_SHADER_GLSL = /* glsl */ `
       }
 
       vec3 samplePos = rayDir * tCurrent;
-      float heightFraction = clamp((samplePos.y - bottomAlt) / max(1.0, (topAlt - bottomAlt)), 0.0, 1.0);
-      float density = sampleVolumetricCloudDensity(samplePos, heightFraction);
+      float heightFraction = clamp((samplePos.y - bottomAlt) * invThickness, 0.0, 1.0);
+      float localCoverage = mix(localCoverageStart, localCoverageEnd, heightFraction);
+      float density = sampleVolumetricCloudDensityFast(
+        samplePos,
+        heightFraction,
+        windDir,
+        windTimeOffset,
+        detailTimeShift,
+        localCoverage,
+        erosionWeight,
+        densityScale
+      );
 
       if (density > 0.002) {
-        // 太陽方向へのライトマーチング（画質プリセットに応じて 2ステップ / 1ステップ / 解析的自己遮蔽を切替）
+        // 太陽方向へのライトマーチング（軽量 1 フェッチ粗密度で帯域を削減）
         float sunShadowSample = density * (1.0 - heightFraction) * 0.55;
         if (uCloudSunSteps >= 1) {
           vec3 sunSamplePos1 = samplePos + sunDir * 125.0;
-          float sunH1 = clamp((sunSamplePos1.y - bottomAlt) / max(1.0, (topAlt - bottomAlt)), 0.0, 1.0);
-          float sunDensity1 = sampleVolumetricCloudDensity(sunSamplePos1, sunH1);
+          float sunH1 = clamp((sunSamplePos1.y - bottomAlt) * invThickness, 0.0, 1.0);
+          float sunCov1 = mix(localCoverageStart, localCoverageEnd, sunH1);
+          float sunDensity1 = sampleVolumetricCloudDensityCoarse(
+            sunSamplePos1,
+            sunH1,
+            windDir,
+            windTimeOffset,
+            sunCov1,
+            densityScale
+          );
           if (uCloudSunSteps >= 2) {
             vec3 sunSamplePos2 = samplePos + sunDir * 310.0;
-            float sunH2 = clamp((sunSamplePos2.y - bottomAlt) / max(1.0, (topAlt - bottomAlt)), 0.0, 1.0);
-            float sunDensity2 = sampleVolumetricCloudDensity(sunSamplePos2, sunH2);
+            float sunH2 = clamp((sunSamplePos2.y - bottomAlt) * invThickness, 0.0, 1.0);
+            float sunCov2 = mix(localCoverageStart, localCoverageEnd, sunH2);
+            float sunDensity2 = sampleVolumetricCloudDensityCoarse(
+              sunSamplePos2,
+              sunH2,
+              windDir,
+              windTimeOffset,
+              sunCov2,
+              densityScale
+            );
             sunShadowSample = sunDensity1 * 0.55 + sunDensity2 * 0.45;
           } else {
             sunShadowSample = sunDensity1 * 0.92;
@@ -293,7 +404,7 @@ export const CLOUD_SHADER_GLSL = /* glsl */ `
 
         // 自己遮蔽に雲下部での光学厚みを加え、立体的な雲底シェーディングを形成
         float baseSelfShadow = (1.0 - heightFraction) * density * 0.45;
-        float lightOpticalDepth = (sunShadowSample + baseSelfShadow) * (1.35 + uCloudDensity * 1.65);
+        float lightOpticalDepth = (sunShadowSample + baseSelfShadow) * sunOpticalScale;
         float lightTransmittance = cloudBeerPowder(lightOpticalDepth, cosTheta, uPowderStrength);
 
         // 垂直方向の環境光バウンス + 太陽光透過によるふっくらした明暗グラデーション
@@ -301,14 +412,13 @@ export const CLOUD_SHADER_GLSL = /* glsl */ `
         float cloudLitFactor = clamp(verticalBounce * 0.62 + lightTransmittance * 0.58, 0.0, 1.0);
         vec3 ambientCloud = mix(uCloudShadowColor, uCloudColor, cloudLitFactor);
 
-        // 太陽直接散乱光（Henyey-Greenstein 位相 + シルバーライニング: 逆光時の前方散乱ピークが白飛びしないようソフト飽和）
-        float phaseScatter = min(phaseVal * 1.45, 0.85);
-        vec3 directSunScatter = uSunColor * (phaseScatter + silverBoost * 0.55) * lightTransmittance;
+        // 太陽直接散乱光（Henyey-Greenstein 位相 + シルバーライニング）
+        vec3 directSunScatter = directSunScatterBase * lightTransmittance;
 
         // ステップ内の散乱輝度積分
         vec3 stepScattering = ambientCloud * (0.82 + 0.28 * lightTransmittance) + directSunScatter;
 
-        float stepExtinction = density * (0.68 + uCloudDensity * 1.05) * stepScale;
+        float stepExtinction = density * stepExtinctionScale;
         float stepTransmittance = exp(-stepExtinction);
 
         // エネルギー保存積分: S * (1 - exp(-sigma * dt))
@@ -324,6 +434,12 @@ export const CLOUD_SHADER_GLSL = /* glsl */ `
     // 雲縁のソフトな立ち上がりと中心部の高い不透明度を両立
     cumulusAlpha = smoothstep(0.02, 0.88, cumulusAlpha);
     vec3 cumulusColor = cumulusAlpha > 0.0001 ? accumulatedLight / max(0.0001, (1.0 - transmittance)) : uCloudColor;
+
+    // 積雲が完全に不透明なピクセル（雨天・曇天）では上空の巻雲 2D FBM を完全スキップ
+    vec4 cirrus = vec4(0.0);
+    if (cumulusAlpha < 0.985) {
+      cirrus = sampleCirrusCloudLayerWithWind(rayDir, sunDir, cosTheta, windDir);
+    }
 
     // 上空の巻雲と下層の積雲を前後関係に従って合成
     vec3 combinedColor = mix(cirrus.rgb, cumulusColor, cumulusAlpha);

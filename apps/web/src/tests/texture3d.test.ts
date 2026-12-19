@@ -84,9 +84,9 @@ describe("3Dプロシージャルテクスチャ生成システムの仕様検�
     expect(mockShader.fragmentShader).toContain("mineralGrain");
     expect(mockShader.fragmentShader).toContain("tireTrackWear");
     // <metalnessmap_fragment> で計算した 4 階層ボクセル（voxelMicro..Macro）を <normal_fragment_maps> で再利用し、
-    // texture(uRoadNoise3D, ...) の総呼び出し回数が 10 回（中心4 + 近傍差分6）に抑えられていることを保証する
+    // coarse 差分フェッチも中心サンプルを再利用して texture(uRoadNoise3D, ...) の総呼び出し回数が 8 回以下（中心4 + 近傍差分4）に抑えられていることを保証する
     const sampler3DCallMatches = mockShader.fragmentShader.match(/texture\(uRoadNoise3D,/g) ?? [];
-    expect(sampler3DCallMatches.length).toBe(10);
+    expect(sampler3DCallMatches.length).toBeLessThanOrEqual(8);
     expect(mockShader.fragmentShader).not.toContain("noiseVoxelMicro");
   });
 

@@ -128,9 +128,16 @@ export const MotionBlurShader = {
       float peripheralWeight = smoothstep(0.16, 0.58, dist);
 
       // 放射方向ベクトルと進行方向ベクトルのブレンド（境界付近はマスク係数で滑らかに減衰）
+      const float INV_SAMPLES = 1.0 / float(SAMPLES);
       float effectiveStrength = uStrength * centerExteriorMask;
       vec2 blurDir = normalize(dirToCenter + vec2(0.0001)) * dist * peripheralWeight * 0.7 + uVelocity * 0.3;
-      vec2 stepVec = blurDir * effectiveStrength / float(SAMPLES);
+      vec2 stepVec = blurDir * effectiveStrength * INV_SAMPLES;
+
+      // 前方注視領域（dist <= 0.16 かつ進行ベクトル 0）では 18 回の無駄なテクスチャフェッチを完全スキップ
+      if (dot(stepVec, stepVec) < 1e-9) {
+        gl_FragColor = vec4(applyScreenOutput(baseColor.rgb), baseColor.a);
+        return;
+      }
 
       vec4 accumColor = baseColor;
       float totalWeight = 1.0;
@@ -144,10 +151,12 @@ export const MotionBlurShader = {
 
         // サンプリング先が車内インテリア（ナビ画面やピラー等）に入った場合は重みを 0 にして車外への色滲みを防止
         float sampleExteriorMask = computeExteriorMask(sampleUv);
-        float weight = (1.0 - (fi / float(SAMPLES))) * sampleExteriorMask;
-        vec4 sampleColor = clamp(texture2D(tDiffuse, sampleUv), vec4(0.0), vec4(4.0));
-        accumColor += sampleColor * weight;
-        totalWeight += weight;
+        if (sampleExteriorMask > 0.001) {
+          float weight = (1.0 - (fi * INV_SAMPLES)) * sampleExteriorMask;
+          vec4 sampleColor = clamp(texture2D(tDiffuse, sampleUv), vec4(0.0), vec4(4.0));
+          accumColor += sampleColor * weight;
+          totalWeight += weight;
+        }
       }
 
       vec4 blurred = accumColor / max(totalWeight, 0.0001);
@@ -207,6 +216,16 @@ export class MotionBlurPass {
     this.renderTarget.dispose();
     this.material.dispose();
     this.quadMesh.geometry.dispose();
+  }
+
+  /**
+   * 現在のフレームでモーションブラーが実際に適用される強度か判定する。
+   * Why: 40km/h 以下の市街地走行や停止中は uStrength が 0 のため、フルスクリーン HDR コピーパスを丸ごとスキップする。
+   */
+  public isEffectivelyActive(): boolean {
+    const isEnabled = (this.material.uniforms.uEnabled.value as number) >= 0.5;
+    const hasStrength = (this.material.uniforms.uStrength.value as number) >= 0.001;
+    return isEnabled && hasStrength;
   }
 
   public update(speedKmh: number, enabled: boolean, options?: MotionBlurUpdateOptions): void {

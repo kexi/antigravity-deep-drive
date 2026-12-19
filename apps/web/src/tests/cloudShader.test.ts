@@ -48,6 +48,10 @@ describe("VolumetricCloudDome & CLOUD_SHADER_GLSL (3D Volumetric Raymarching Clo
     expect(CLOUD_SHADER_GLSL).toContain("cloudDualLobePhase");
     expect(CLOUD_SHADER_GLSL).toContain("cloudBeerPowder");
     expect(CLOUD_SHADER_GLSL).toContain("sampleVolumetricCloudDensity");
+    expect(CLOUD_SHADER_GLSL).toContain("sampleVolumetricCloudDensityFast");
+    expect(CLOUD_SHADER_GLSL).toContain("sampleVolumetricCloudDensityCoarse");
+    expect(CLOUD_SHADER_GLSL).toContain("weatherShift");
+    expect(CLOUD_SHADER_GLSL).toContain("if (cumulusAlpha < 0.985)");
     expect(CLOUD_SHADER_GLSL).toContain("sampleCirrusCloudLayer");
     expect(CLOUD_SHADER_GLSL).toContain("evaluateVolumetricClouds");
   });

@@ -607,7 +607,7 @@ describe("東京都 Project PLATEAU (千代田区 13101) & 国土地理院 (GSI 
     }
 
     const allAreas = Object.keys(DRIVE_AREA_DEFINITIONS) as DriveAreaId[];
-    expect(allAreas).toHaveLength(6);
+    expect(allAreas).toHaveLength(7);
     for (const area of allAreas) {
       const def = DRIVE_AREA_DEFINITIONS[area];
       const nearest = findNearestPlateauBuilding(def.spawnLocal.x, def.spawnLocal.z);

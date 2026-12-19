@@ -163,6 +163,138 @@ const TIME_LIGHTING_PROFILES: Record<TimeOfDay, TimeLightingProfile> = {
 };
 
 /**
+ * 湘南・相模湾（鎌倉高校前〜江の島）向けの沿岸ライティングプロファイル。
+ * - 夕暮れ (sunset): WSW 方位角 248°・仰角 8.5° の低角太陽で相模湾グリッターと長影・逆光を演出。
+ * - 2.27km 先の江の島が濃霧に消えないよう、baseFogDensity を低めに調整する。
+ */
+const COASTAL_TIME_LIGHTING_PROFILES: Record<TimeOfDay, TimeLightingProfile> = {
+  morning: {
+    sunPosition: [199.53, 45.74, 80.61], // ESE 112°, el 12°
+    moonPosition: [-150, 72, 120],
+    moonColor: 0xe2e8f0,
+    moonIntensity: 0.22,
+    zenithColor: 0x1e40af,
+    horizonColor: 0xfde2c6,
+    fogColor: 0xf6d5b8,
+    baseFogDensity: 0.00034,
+    sunColor: 0xffe4b5,
+    sunIntensity: 3.1,
+    ambientSkyColor: 0xbad7f7,
+    ambientGroundColor: 0x4b5c6e,
+    ambientIntensity: 0.92,
+    cloudColor: 0xfff0df,
+    cloudShadowColor: 0x526582,
+    baseCloudCoverage: 0.38,
+    baseCloudDensity: 0.32,
+    starsIntensity: 0.01,
+    lensflareEnabled: true,
+    lensflareIntensity: 0.22,
+    lensflareColor: 0xffe8b6,
+  },
+  day: {
+    sunPosition: [-46.33, 173.36, 127.28], // SSW 200°, el 52°
+    moonPosition: [110, 48, -160],
+    moonColor: 0xe2e8f0,
+    moonIntensity: 0.0,
+    zenithColor: 0x0369a1,
+    horizonColor: 0xbae6fd,
+    fogColor: 0xbfdff5,
+    baseFogDensity: 0.00026,
+    sunColor: 0xfff8ea,
+    sunIntensity: 3.2,
+    ambientSkyColor: 0x9bd0fc,
+    ambientGroundColor: 0x4c6273,
+    ambientIntensity: 1.05,
+    cloudColor: 0xffffff,
+    cloudShadowColor: 0x89a1bd,
+    baseCloudCoverage: 0.36,
+    baseCloudDensity: 0.34,
+    starsIntensity: 0.0,
+    lensflareEnabled: true,
+    lensflareIntensity: 0.14,
+    lensflareColor: 0xfff7e6,
+  },
+  sunset: {
+    // WSW 248°, elevation 8.5° (radius 220m): +X=East, -Z=North => x=sin(248°)*cos(8.5°)*220, z=-cos(248°)*cos(8.5°)*220
+    sunPosition: [-201.74, 32.52, 81.51],
+    moonPosition: [140, 68, -110],
+    moonColor: 0xe2e8f0,
+    moonIntensity: 0.28,
+    // 実写 Street View (01, 06) 基準: 紫・ネオン黄を抑え、落ち着いた薄暮ブルー〜アプリコット黄金地平線へ較正
+    zenithColor: 0x3b5d8c,
+    horizonColor: 0xdca072,
+    fogColor: 0xcfb29c,
+    baseFogDensity: 0.0003,
+    sunColor: 0xffc98b,
+    sunIntensity: 2.95,
+    ambientSkyColor: 0x8ea2ba,
+    ambientGroundColor: 0x363331,
+    ambientIntensity: 0.78,
+    cloudColor: 0xecd3be,
+    cloudShadowColor: 0x5e6e8a,
+    baseCloudCoverage: 0.34,
+    baseCloudDensity: 0.3,
+    starsIntensity: 0.03,
+    lensflareEnabled: true,
+    lensflareIntensity: 0.08,
+    lensflareColor: 0xffcf96,
+  },
+  night: {
+    sunPosition: [-176.65, 82.41, 101.99], // WSW 240°, el 22° (月光方向)
+    moonPosition: [-176.65, 82.41, 101.99],
+    moonColor: 0xdbeafe,
+    moonIntensity: 1.05,
+    zenithColor: 0x050c24,
+    horizonColor: 0x1a2d52,
+    fogColor: 0x172848,
+    baseFogDensity: 0.00046,
+    sunColor: 0xb0d0ff,
+    sunIntensity: 0.78,
+    ambientSkyColor: 0x3b598a,
+    ambientGroundColor: 0x142038,
+    ambientIntensity: 0.72,
+    cloudColor: 0x455c82,
+    cloudShadowColor: 0x0d172c,
+    baseCloudCoverage: 0.3,
+    baseCloudDensity: 0.24,
+    starsIntensity: 0.96,
+    lensflareEnabled: false,
+    lensflareIntensity: 0.0,
+    lensflareColor: 0x60a5fa,
+  },
+};
+
+const COASTAL_BOUNCE_PROFILES: Record<
+  TimeOfDay,
+  { seaColor: number; seaIntensity: number; skyColor: number; skyIntensity: number }
+> = {
+  morning: {
+    seaColor: 0xffd2a0,
+    seaIntensity: 0.48,
+    skyColor: 0x93baf0,
+    skyIntensity: 0.46,
+  },
+  day: {
+    seaColor: 0x7ac3f0,
+    seaIntensity: 0.42,
+    skyColor: 0x93c5fd,
+    skyIntensity: 0.38,
+  },
+  sunset: {
+    seaColor: 0xe5a26b,
+    seaIntensity: 0.48,
+    skyColor: 0x7fa0c8,
+    skyIntensity: 0.52,
+  },
+  night: {
+    seaColor: 0x4f7bbd,
+    seaIntensity: 0.46,
+    skyColor: 0x5f85c4,
+    skyIntensity: 0.62,
+  },
+};
+
+/**
  * 動的時間帯（Time of Day）× 天候（Weather Condition）・大気ライティング・レンズフレアシステム
  * - 時間帯 (TimeOfDay): 朝 (06:30) / 昼 (12:00) / 夕暮れ (17:30) / 夜間 (21:00)
  * - 天候 (WeatherCondition): 晴天 (clear) / 曇天 (cloudy) / 雨天 (rain)
@@ -174,6 +306,7 @@ export class WeatherSystem {
   public currentRoadSurface: RoadSurfaceCondition = "dry";
   public currentWeather: WeatherType = "clear";
   public currentGraphicsQuality: GraphicsQuality = "high";
+  public isCoastalPreset = false;
   public activeRainCount = 8500;
   public activeSplashCount = 2600;
   public rainIntensity = 0.0;
@@ -189,7 +322,11 @@ export class WeatherSystem {
 
   private scene: THREE.Scene;
   public dirLight: THREE.DirectionalLight;
+  public seaBounceLight: THREE.DirectionalLight;
+  public skyFillLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
+  private readonly seaBounceOffset = new THREE.Vector3(-85, -8, 48);
+  private readonly skyFillOffset = new THREE.Vector3(18, 95, -55);
   public rainMesh: THREE.InstancedMesh;
   public rainSplashMesh: THREE.InstancedMesh;
   public rainMaterial: THREE.ShaderMaterial;
@@ -237,6 +374,23 @@ export class WeatherSystem {
     this.dirLight.shadow.radius = 2.4;
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
+
+    // 2b. 沿岸 HDR GI バウンス補助光（シャドウなし。非沿岸エリアでは intensity=0 / visible=false）
+    // - seaBounceLight: 相模湾（WSW・海面側下方）の強烈な照り返しを江ノ電床下・擁壁・遮断機へ返す暖色バウンス
+    // - skyFillLight: 天頂・北側の薄暮青空バウンスで逆光シャドウ側の黒潰れを防ぎ立体感を保つ
+    this.seaBounceLight = new THREE.DirectionalLight(0xff9a44, 0.0);
+    this.seaBounceLight.castShadow = false;
+    this.seaBounceLight.visible = false;
+    this.seaBounceLight.position.copy(this.seaBounceOffset);
+    this.scene.add(this.seaBounceLight);
+    this.scene.add(this.seaBounceLight.target);
+
+    this.skyFillLight = new THREE.DirectionalLight(0x6488d4, 0.0);
+    this.skyFillLight.castShadow = false;
+    this.skyFillLight.visible = false;
+    this.skyFillLight.position.copy(this.skyFillOffset);
+    this.scene.add(this.skyFillLight);
+    this.scene.add(this.skyFillLight.target);
 
     // 3. 物理ベース GPU 雨ストリーク＆着水クラウンスプラッシュシステム
     const { rainMesh, rainMaterial, splashMesh, splashMaterial } = this.createRainSystem();
@@ -348,6 +502,12 @@ export class WeatherSystem {
           // カメラ極近傍（0.55m以内）の巨大化ノイズも防止
           float tooCloseToCam = 1.0 - smoothstep(0.35, 0.75, distance(dropCenter, cameraPosition));
           vCabinClip = clamp(inCabinBox + tooCloseToCam, 0.0, 1.0);
+          if (vCabinClip > 0.5 || uRainIntensity <= 0.01) {
+            vDist = 0.0;
+            vHeightFade = 0.0;
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+          }
 
           vec3 toCam = cameraPosition - dropCenter;
           float dist = length(toCam);
@@ -398,7 +558,8 @@ export class WeatherSystem {
           float coreProfile = exp(-radial * radial * 4.8);
 
           // 縦断面（下端 vUv.y ≈ 0.12 に雨滴先端の明るいメニスカス凝縮核、上端 vUv.y → 1.0 へ長いモーションブラー減衰）
-          float headTip = smoothstep(0.0, 0.10, vUv.y) * exp(-pow((vUv.y - 0.12) * 3.8, 2.0));
+          float headDelta = (vUv.y - 0.12) * 3.8;
+          float headTip = smoothstep(0.0, 0.10, vUv.y) * exp(-(headDelta * headDelta));
           float tailWake = smoothstep(0.0, 0.06, vUv.y) * pow(1.0 - vUv.y, 1.45);
           float longitudinal = tailWake * 0.78 + headTip * 0.95;
 
@@ -472,8 +633,11 @@ export class WeatherSystem {
           float cycleId = floor(life);
           vPhase = fract(life);
 
-          // サイクルごとに少しずつ着水位置をずらす擬似乱数
-          vec2 jitter = fract(sin(vec2(cycleId * 12.9898, cycleId * 78.233) + aSplashSeed.xy * 43.1) * 43758.5453) - 0.5;
+          // サイクルごとに少しずつ着水位置をずらす非三角関数 ALU ハッシュ
+          vec2 jitterSeed = vec2(cycleId * 0.1031, cycleId * 0.0973) + aSplashSeed.xy * 4.31;
+          vec3 jp3 = fract(vec3(jitterSeed.xyx) * vec3(0.1031, 0.1030, 0.0973));
+          jp3 += dot(jp3, jp3.yzx + 33.33);
+          vec2 jitter = fract((jp3.xx + jp3.yz) * jp3.zy) - 0.5;
           vec2 areaSize = vec2(44.0, 56.0);
           vec2 baseXZ = (aSplashSeed.xy - 0.5) * areaSize + jitter * 2.5;
           vec2 wrappedXZ = mod(baseXZ - uCarPos.xz + areaSize * 0.5, areaSize) - areaSize * 0.5;
@@ -493,6 +657,10 @@ export class WeatherSystem {
 
           float dist = distance(splashCenter, cameraPosition);
           vDistFade = (1.0 - smoothstep(6.0, 32.0, dist)) * (1.0 - underCar);
+          if (vDistFade <= 0.001 || uRainIntensity <= 0.01) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+          }
 
           // カメラへ向く微小クラウンビルボード（拡大しながら弾ける）
           vec3 toCam = normalize(cameraPosition - splashCenter);
@@ -601,6 +769,41 @@ export class WeatherSystem {
   }
 
   /**
+   * 沿岸（鎌倉高校前〜七里ヶ浜〜江の島）ライティングプリセットを有効/無効化する。
+   * 時間帯 (`TimeOfDay`) × 天候 (`WeatherCondition`) の直交分離は完全に維持したまま再適用する。
+   */
+  public setCoastalPreset(enabled: boolean): void {
+    const isUnchanged = this.isCoastalPreset === enabled;
+    this.isCoastalPreset = enabled;
+    this.applyShadowFrustumForPreset();
+    if (isUnchanged && this.seaBounceLight.visible === enabled) {
+      return;
+    }
+    this.setEnvironment(
+      this.currentTimeOfDay,
+      this.currentWeatherCondition,
+      this.currentRoadSurface,
+    );
+  }
+
+  public isCoastalPresetActive(): boolean {
+    return this.isCoastalPreset;
+  }
+
+  private applyShadowFrustumForPreset(): void {
+    const shadowCam = this.dirLight.shadow.camera;
+    const halfSpan = this.isCoastalPreset ? 75 : 80;
+    shadowCam.left = -halfSpan;
+    shadowCam.right = halfSpan;
+    shadowCam.top = halfSpan;
+    shadowCam.bottom = -halfSpan;
+    shadowCam.updateProjectionMatrix();
+    this.dirLight.shadow.bias = this.isCoastalPreset ? -0.00025 : -0.00035;
+    this.dirLight.shadow.normalBias = this.isCoastalPreset ? 0.028 : 0.035;
+    this.dirLight.shadow.radius = this.isCoastalPreset ? 2.0 : 2.4;
+  }
+
+  /**
    * 時間帯（TimeOfDay）を変更し、現在の天候（WeatherCondition）および路面状態（RoadSurfaceCondition）と合成してシーンへ反映する。
    */
   public setTimeOfDay(timeOfDay: TimeOfDay): void {
@@ -676,7 +879,9 @@ export class WeatherSystem {
       this.currentRoadSurface = "dry";
     }
 
-    const base = TIME_LIGHTING_PROFILES[timeOfDay];
+    const base = this.isCoastalPreset
+      ? COASTAL_TIME_LIGHTING_PROFILES[timeOfDay]
+      : TIME_LIGHTING_PROFILES[timeOfDay];
     const isNight = timeOfDay === "night";
     const isCloudy = weather === "cloudy";
     const isRain = weather === "rain";
@@ -701,7 +906,17 @@ export class WeatherSystem {
       weatherBlend * 0.65,
     );
 
-    const fogMultiplier = isRain ? 2.6 : isCloudy ? 1.55 : 1.0;
+    const fogMultiplier = this.isCoastalPreset
+      ? isRain
+        ? 2.3
+        : isCloudy
+          ? 1.45
+          : 1.0
+      : isRain
+        ? 2.6
+        : isCloudy
+          ? 1.55
+          : 1.0;
     const sunIntensityMultiplier = isRain ? 0.32 : isCloudy ? 0.58 : 1.0;
     const ambientMultiplier = isRain ? 0.68 : isCloudy ? 0.84 : 1.0;
 
@@ -715,7 +930,7 @@ export class WeatherSystem {
     this.baseSunPosition.set(base.sunPosition[0], base.sunPosition[1], base.sunPosition[2]);
     this.dirLight.position.set(
       this.lastTargetCarPos.x + this.baseSunPosition.x,
-      this.baseSunPosition.y,
+      this.lastTargetCarPos.y + this.baseSunPosition.y,
       this.lastTargetCarPos.z + this.baseSunPosition.z,
     );
     this.dirLight.intensity = base.sunIntensity * sunIntensityMultiplier;
@@ -723,14 +938,49 @@ export class WeatherSystem {
     this.hemiLight.color.setHex(ambientSkyColor);
     this.hemiLight.groundColor.setHex(base.ambientGroundColor);
     this.hemiLight.intensity = base.ambientIntensity * ambientMultiplier;
+
+    // 沿岸 HDR GI バウンス光の同期（東京モードでは無効化し既存見た目を完全維持）
+    if (this.isCoastalPreset) {
+      const bounce = COASTAL_BOUNCE_PROFILES[timeOfDay];
+      const bounceWeatherScale = isRain ? 0.3 : isCloudy ? 0.45 : 1.0;
+      this.seaBounceLight.color.setHex(bounce.seaColor);
+      this.seaBounceLight.intensity = bounce.seaIntensity * bounceWeatherScale;
+      this.seaBounceLight.visible = this.seaBounceLight.intensity > 0.001;
+      this.skyFillLight.color.setHex(bounce.skyColor);
+      this.skyFillLight.intensity = bounce.skyIntensity * ambientMultiplier;
+      this.skyFillLight.visible = this.skyFillLight.intensity > 0.001;
+      this.syncBounceLightPositions(
+        this.lastTargetCarPos.x,
+        this.lastTargetCarPos.y,
+        this.lastTargetCarPos.z,
+      );
+    } else {
+      this.seaBounceLight.intensity = 0.0;
+      this.seaBounceLight.visible = false;
+      this.skyFillLight.intensity = 0.0;
+      this.skyFillLight.visible = false;
+    }
+
     if (this.scene.environment) {
-      this.scene.environmentIntensity = isNight
-        ? 0.14
-        : timeOfDay === "sunset"
-          ? 0.48
-          : timeOfDay === "morning"
-            ? 0.62
-            : 0.78;
+      if (this.isCoastalPreset) {
+        const coastalEnvBase = isNight
+          ? 0.68
+          : timeOfDay === "sunset"
+            ? 0.88
+            : timeOfDay === "morning"
+              ? 0.92
+              : 1.02;
+        const weatherEnvMult = isRain ? 0.65 : isCloudy ? 0.78 : 1.0;
+        this.scene.environmentIntensity = coastalEnvBase * weatherEnvMult;
+      } else {
+        this.scene.environmentIntensity = isNight
+          ? 0.14
+          : timeOfDay === "sunset"
+            ? 0.48
+            : timeOfDay === "morning"
+              ? 0.62
+              : 0.78;
+      }
     }
 
     const flareAllowed = base.lensflareEnabled && !isRain && !isCloudy;
@@ -777,7 +1027,9 @@ export class WeatherSystem {
         : isNight
           ? 0.25
           : timeOfDay === "sunset"
-            ? 0.72
+            ? this.isCoastalPreset
+              ? 0.38
+              : 0.72
             : 0.45;
     const starsIntensity = isRain
       ? 0.0
@@ -1055,6 +1307,10 @@ export class WeatherSystem {
     );
     this.dirLight.target.updateMatrixWorld();
 
+    if (this.isCoastalPreset) {
+      this.syncBounceLightPositions(snappedX, targetY, snappedZ);
+    }
+
     const isRainWeather = this.currentWeatherCondition === "rain";
 
     const targetRain = isRainWeather ? 1.0 : 0.0;
@@ -1113,16 +1369,40 @@ export class WeatherSystem {
     splashU.uCarYaw.value = this.lastCarYaw;
   }
 
+  private syncBounceLightPositions(targetX: number, targetY: number, targetZ: number): void {
+    this.seaBounceLight.target.position.set(targetX, targetY, targetZ);
+    this.seaBounceLight.position.set(
+      targetX + this.seaBounceOffset.x,
+      targetY + this.seaBounceOffset.y,
+      targetZ + this.seaBounceOffset.z,
+    );
+    this.seaBounceLight.target.updateMatrixWorld();
+
+    this.skyFillLight.target.position.set(targetX, targetY, targetZ);
+    this.skyFillLight.position.set(
+      targetX + this.skyFillOffset.x,
+      targetY + this.skyFillOffset.y,
+      targetZ + this.skyFillOffset.z,
+    );
+    this.skyFillLight.target.updateMatrixWorld();
+  }
+
   public dispose(): void {
     this.scene.remove(this.hemiLight);
     this.scene.remove(this.dirLight);
     this.scene.remove(this.dirLight.target);
+    this.scene.remove(this.seaBounceLight);
+    this.scene.remove(this.seaBounceLight.target);
+    this.scene.remove(this.skyFillLight);
+    this.scene.remove(this.skyFillLight.target);
     this.scene.remove(this.rainMesh);
     this.scene.remove(this.rainSplashMesh);
     this.scene.remove(this.sky.mesh);
 
     this.dirLight.shadow.map?.dispose();
     this.dirLight.dispose();
+    this.seaBounceLight.dispose();
+    this.skyFillLight.dispose();
     this.hemiLight.dispose();
     this.rainMesh.geometry.dispose();
     this.rainMaterial.dispose();

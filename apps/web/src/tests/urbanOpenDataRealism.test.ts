@@ -1,9 +1,11 @@
 import * as THREE from "three";
+import RAPIER from "@dimforge/rapier3d-compat";
 import { describe, expect, it } from "vitest";
 import publicAssetsYaml from "../../public/config/assets.yml?raw";
 import urbanOpenDataRaw from "../../public/data/tokyo_urban_opendata.json?raw";
 import {
   buildLiveAerialTileGeometry,
+  computeAerialPrefetchTileCoords,
   GsiAerialGroundSystem,
   isTileEntirelyInMarunouchiRotated,
 } from "../city/gsiAerialGroundSystem";
@@ -14,12 +16,19 @@ import { parseAppUrlQuery } from "../core/appStore";
 import { GIS_ANCHOR_LOCAL, GIS_ANCHOR_WGS84 } from "../openData/geoCoords";
 import {
   computeShibuyaVisualTerrainOffset,
+  resolveVehicleSpawnY,
   sampleShibuyaTerrainY,
+  sampleWorldGroundY,
+  SHIBUYA_TERRAIN_BOUNDS,
 } from "../openData/gsiPlateauLoader";
+import { VehiclePhysics } from "../physics/vehicle";
 import {
   computeB3dmLocalTransformMatrix,
+  computeEmergeOffsetY,
+  computeLeafTilePriorityDistance,
   ecefToWgs84,
   groundB3dmSceneToWorldTerrain,
+  LEAF_EMERGE_DEPTH_M,
   parseB3dmPacket,
   Plateau3DTilesStreamer,
 } from "../openData/plateau3dTilesStreamer";
@@ -502,6 +511,90 @@ describe("大東京実測オープンデータ統合・街並みリアル化・3
     setUrbanOpenDataForTest(FALLBACK_URBAN_OPEN_DATA);
   });
 
+  it("渋谷外周テーパー帯（北側 x=-623.25, z=-566.33 等）で sampleWorldGroundY と車両スポーン高さが Trimesh 地表へ正しく接地し奈落落下しないことを保証する", async () => {
+    const northX = -623.25;
+    const northZ = -566.33;
+    const northY = sampleWorldGroundY(northX, northZ);
+    expect(northY).toBe(sampleShibuyaTerrainY(northX, northZ));
+    expect(northY).toBeGreaterThan(1.5);
+
+    const southY = sampleWorldGroundY(-800, 1180);
+    expect(southY).toBe(sampleShibuyaTerrainY(-800, 1180));
+    expect(southY).toBeGreaterThan(0);
+
+    const westY = sampleWorldGroundY(-1780, 300);
+    expect(westY).toBe(sampleShibuyaTerrainY(-1780, 300));
+    expect(westY).toBeGreaterThan(0);
+
+    expect(sampleWorldGroundY(0, 0)).toBe(0);
+    expect(sampleWorldGroundY(northX, -700)).toBe(0);
+
+    for (let x = SHIBUYA_TERRAIN_BOUNDS.xMin; x <= SHIBUYA_TERRAIN_BOUNDS.xMax; x += 120) {
+      for (let z = SHIBUYA_TERRAIN_BOUNDS.zMin; z <= SHIBUYA_TERRAIN_BOUNDS.zMax; z += 120) {
+        expect(resolveVehicleSpawnY(x, z)).toBeGreaterThanOrEqual(
+          sampleShibuyaTerrainY(x, z) + 0.65,
+        );
+      }
+    }
+
+    await RAPIER.init();
+    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
+    const step = 8;
+    const xMin = -664;
+    const xMax = -584;
+    const zMin = -608;
+    const zMax = -528;
+    const cols = (xMax - xMin) / step + 1;
+    const rows = (zMax - zMin) / step + 1;
+    const verts = new Float32Array(cols * rows * 3);
+    const indices = new Uint32Array((rows - 1) * (cols - 1) * 6);
+    for (let r = 0; r < rows; r++) {
+      const z = zMin + r * step;
+      for (let c = 0; c < cols; c++) {
+        const x = xMin + c * step;
+        const idx3 = (r * cols + c) * 3;
+        verts[idx3] = x;
+        verts[idx3 + 1] = sampleShibuyaTerrainY(x, z);
+        verts[idx3 + 2] = z;
+      }
+    }
+    let cursor = 0;
+    for (let r = 0; r < rows - 1; r++) {
+      for (let c = 0; c < cols - 1; c++) {
+        const i00 = r * cols + c;
+        const i10 = i00 + 1;
+        const i01 = (r + 1) * cols + c;
+        const i11 = i01 + 1;
+        indices[cursor++] = i00;
+        indices[cursor++] = i01;
+        indices[cursor++] = i10;
+        indices[cursor++] = i10;
+        indices[cursor++] = i01;
+        indices[cursor++] = i11;
+      }
+    }
+    const terrainBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    const terrainCollider = world.createCollider(
+      RAPIER.ColliderDesc.trimesh(verts, indices).setFriction(0.9),
+      terrainBody,
+    );
+
+    const spawnY = resolveVehicleSpawnY(northX, northZ);
+    const vehicle = new VehiclePhysics(world, RAPIER, new THREE.Vector3(northX, spawnY, northZ));
+    vehicle.setDrivableColliderHandles([terrainCollider.handle]);
+
+    const dt = 1 / 60;
+    for (let i = 0; i < 180; i++) {
+      vehicle.update(dt, { throttle: 0, brake: 1, steer: 0, handbrake: true });
+      world.step();
+    }
+
+    const pos = vehicle.rigidBody.translation();
+    expect(pos.y).toBeGreaterThan(northY);
+    expect(Math.abs(pos.y - (northY + 0.622))).toBeLessThan(0.4);
+    expect(Math.hypot(pos.x - northX, pos.z - northZ)).toBeLessThan(2.0);
+  });
+
   it("UrbanTransitSystem が全鉄道路線へ1:1高架橋・接地橋脚・レール・地上道床を構築して宙浮きゼロを保証し、NpcTrafficSystem が道路交通センサス連動の多車種構成で稼働することを保証する", () => {
     setUrbanOpenDataForTest(parsedBundle);
     // 三軒茶屋の東急世田谷線レコードが light_rail 誤分類で高架ゆりかもめ化していないことを保証
@@ -712,5 +805,72 @@ describe("大東京実測オープンデータ統合・街並みリアル化・3
     }
     transit.dispose();
     setUrbanOpenDataForTest(FALLBACK_URBAN_OPEN_DATA);
+  });
+
+  it("PLATEAU 3D Tiles の進行方向優先スコア・出現トランジション補間・GSI 空中写真タイル前方先読みが仕様通り動作することを保証する", () => {
+    const aheadPriority = computeLeafTilePriorityDistance({
+      tileCenterX: 300,
+      tileCenterZ: 0,
+      tileRadiusM: 50,
+      playerX: 0,
+      playerZ: 0,
+      forwardX: 1,
+      forwardZ: 0,
+      lookaheadM: 180,
+    });
+    const behindPriority = computeLeafTilePriorityDistance({
+      tileCenterX: -300,
+      tileCenterZ: 0,
+      tileRadiusM: 50,
+      playerX: 0,
+      playerZ: 0,
+      forwardX: 1,
+      forwardZ: 0,
+      lookaheadM: 180,
+    });
+    expect(aheadPriority.effectivePriorityDistM).toBeLessThan(
+      behindPriority.effectivePriorityDistM,
+    );
+
+    expect(computeEmergeOffsetY(0)).toBeCloseTo(-LEAF_EMERGE_DEPTH_M, 5);
+    expect(computeEmergeOffsetY(0.5)).toBeGreaterThan(-LEAF_EMERGE_DEPTH_M);
+    expect(computeEmergeOffsetY(0.5)).toBeLessThan(0);
+    expect(computeEmergeOffsetY(1)).toBe(0);
+
+    const streamer = new Plateau3DTilesStreamer({ mode: "hybrid", networkEnabled: false });
+    streamer.prewarmAround(-750, 527.6, Math.PI / 2);
+    streamer.advanceTransitions(0.16);
+    expect(streamer.getStats().activeTransitionCount).toBe(0);
+    expect(streamer.getStats().indexedLeafTiles).toBe(0);
+    streamer.dispose();
+
+    const aerialCoordsStationary = computeAerialPrefetchTileCoords({
+      playerX: -2600,
+      playerZ: 400,
+      quality: "high",
+    });
+    expect(aerialCoordsStationary.length).toBe(9);
+    expect(aerialCoordsStationary[0]!.priority).toBe(0);
+
+    const aerialCoordsMovingEast = computeAerialPrefetchTileCoords({
+      playerX: -2600,
+      playerZ: 400,
+      quality: "high",
+      velocityX: 30,
+      velocityZ: 0,
+      speedKmh: 108,
+    });
+    expect(aerialCoordsMovingEast[0]!.priority).toBe(0);
+    expect(aerialCoordsMovingEast.length).toBeGreaterThanOrEqual(aerialCoordsStationary.length);
+    const maxTxMovingEast = Math.max(...aerialCoordsMovingEast.map((c) => c.tx));
+    const maxTxStationary = Math.max(...aerialCoordsStationary.map((c) => c.tx));
+    expect(maxTxMovingEast).toBeGreaterThanOrEqual(maxTxStationary);
+    expect(
+      computeAerialPrefetchTileCoords({
+        playerX: -2600,
+        playerZ: 400,
+        quality: "low",
+      }),
+    ).toEqual([]);
   });
 });

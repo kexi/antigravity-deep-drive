@@ -89,10 +89,7 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
       value: Procedural3DTextureGenerator.getSharedAsphalt3DTexture(),
     };
     this.uSidewalkPavingMode = { value: pavingModeMap[pavingStyle] };
-    this.customProgramCacheKey = () =>
-      pavingStyle === "none"
-        ? "puddle-planar-mirror-shader-v4"
-        : `puddle-sidewalk-paving-v5-${pavingStyle}`;
+    this.customProgramCacheKey = () => "puddle-planar-mirror-unified-v6";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uRainWetness = this.uRainWetness;
@@ -147,10 +144,11 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
         varying vec3 vWorldPosition;
         varying vec2 vPavingUv;
 
-        // 擬似乱数ハッシュ
+        // 非三角関数 ALU ハッシュ（40km 座標系での浮動小数点精度バンディング解消＋sin 撤廃による高速化）
         vec2 puddleHash2D(vec2 p) {
-          p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-          return fract(sin(p) * 43758.5453123);
+          vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.xx + p3.yz) * p3.zy);
         }
 
         // 水たまり分布用2D低周波Perlinノイズ
@@ -167,12 +165,12 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           return 0.5 + 0.5 * mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y);
         }
 
-        // マルチオクターブ FBM ノイズ（水たまりの有機的な輪郭生成）
+        // マルチオクターブ FBM ノイズ（水たまりの有機的な輪郭生成: 3オクターブ最適化版）
         float puddleFbm(vec2 p) {
           float v = 0.0;
           float a = 0.5;
           mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
-          for (int i = 0; i < 4; i++) {
+          for (int i = 0; i < 3; i++) {
             v += a * puddlePerlinNoise(p);
             p = rot * p * 2.07 + vec2(1.7, 9.2);
             a *= 0.5;
@@ -180,17 +178,29 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           return v;
         }
 
-        // 道路・広場の水たまり盆地ハイトフィールド（低周波FBM + 3D ボリュームテクスチャ盆地マスク）
+        float puddleFbm2(vec2 p) {
+          mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+          float v = 0.6 * puddlePerlinNoise(p);
+          p = rot * p * 2.07 + vec2(1.7, 9.2);
+          v += 0.3 * puddlePerlinNoise(p);
+          return v;
+        }
+
+        // 道路・広場の水たまり盆地ハイトフィールド（低周波FBM + 3D ボリュームテクスチャ盆地マスク + 距離 LOD）
         // Why not: sin(worldXZ.x) * cos(worldXZ.y) のような周期三角関数を混ぜると、歩道や広場に規則的な水玉格子模様が並ぶため、
         // 非共役回転をかけた2層のマルチオクターブFBMと3DボリュームノイズにS字コントラスト伸長をかけて有機的な水たまり輪郭を作る
-        float samplePuddleBasin(vec2 worldXZ) {
+        float samplePuddleBasin(vec2 worldXZ, float camDist) {
           float rawMacro = puddleFbm(worldXZ * 0.048);
-          float rawMeso = puddlePerlinNoise(worldXZ * 0.13 + vec2(4.7, -3.1));
-          vec2 rotatedXZ = vec2(worldXZ.x * 0.032 - worldXZ.y * 0.021, worldXZ.x * 0.021 + worldXZ.y * 0.032);
-          float rawSecondary = puddleFbm(rotatedXZ + vec2(11.3, 5.9));
           float macroFbm = smoothstep(0.32, 0.68, rawMacro);
-          float mesoFbm = smoothstep(0.30, 0.70, rawMeso);
-          float secondaryBasin = smoothstep(0.34, 0.66, rawSecondary);
+          float mesoFbm = macroFbm;
+          float secondaryBasin = macroFbm;
+          if (camDist <= 85.0) {
+            float rawMeso = puddlePerlinNoise(worldXZ * 0.13 + vec2(4.7, -3.1));
+            vec2 rotatedXZ = vec2(worldXZ.x * 0.032 - worldXZ.y * 0.021, worldXZ.x * 0.021 + worldXZ.y * 0.032);
+            float rawSecondary = puddleFbm2(rotatedXZ + vec2(11.3, 5.9));
+            mesoFbm = smoothstep(0.30, 0.70, rawMeso);
+            secondaryBasin = smoothstep(0.34, 0.66, rawSecondary);
+          }
           vec4 volSample = texture(uRoadVolumeTex, vec3(worldXZ.x * 0.035, 0.25, worldXZ.y * 0.035));
           return clamp(macroFbm * 0.52 + mesoFbm * 0.22 + secondaryBasin * 0.20 + (volSample.a - 0.5) * 0.14, 0.0, 1.0);
         }
@@ -250,21 +260,24 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           vec3 R = reflect(-V, N);
           R.y = max(R.y, 0.015);
 
-          // 1. 水の物理フレネル反射率 (Schlick近似: 水の屈折率 IOR = 1.333, F0 = 0.0204)
+          // 1. 水の物理フレネル反射率 (Schlick近似: 自乗連鎖で pow 回避)
           float NoV = max(dot(N, V), 0.0);
-          float fresnel = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
+          float omv = 1.0 - NoV;
+          float omv2 = omv * omv;
+          float fresnel = 0.02 + 0.98 * (omv2 * omv2 * omv);
 
           // 2. 大気スカイドーム反射（地平線〜天頂のグラデーション + 立体雲レイヤー + 太陽方向のグロー）
-          float skyElev = pow(clamp(R.y, 0.0, 1.0), 0.50);
+          float skyElev = sqrt(clamp(R.y, 0.0, 1.0));
           vec3 skyGrad = mix(uSkyHorizonColor, uSkyZenithColor, skyElev);
-          vec3 sunDir = normalize(uSunDirection + vec3(0.0, 0.0001, 0.0));
+          vec3 sunDir = uSunDirection;
           vec3 flatR = vec3(R.x, R.y * 0.35 + 0.001, R.z);
           vec3 flatSun = vec3(sunDir.x, sunDir.y * 0.35 + 0.001, sunDir.z);
-          float sunAzimuthGlow = pow(max(dot(flatR / max(length(flatR), 0.001), flatSun / max(length(flatSun), 0.001)), 0.0), 3.0);
+          float azDot = max(dot(flatR / max(length(flatR), 0.001), flatSun / max(length(flatSun), 0.001)), 0.0);
+          float sunAzimuthGlow = azDot * azDot * azDot;
           skyGrad += uSunColor * sunAzimuthGlow * (0.32 * (1.0 - uNightFactor * 0.45));
 
           vec2 skyCloudUv = R.xz / (R.y + 0.38) * 0.36 + vec2(uTime * 0.006, -uTime * 0.004);
-          float cloudReflNoise = puddleFbm(skyCloudUv);
+          float cloudReflNoise = puddleFbm2(skyCloudUv);
           float cloudReflMask = smoothstep(0.44, 0.72, cloudReflNoise) * smoothstep(0.03, 0.35, R.y);
           vec3 cloudHighlightColor = mix(
             mix(vec3(0.96, 0.98, 1.0), uSunColor * 1.15, 0.45),
@@ -273,21 +286,22 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           );
           skyGrad = mix(skyGrad, cloudHighlightColor, cloudReflMask * 0.55);
 
-          // 3. 丸の内高層ビル群＆東京駅赤レンガ駅舎のシルエット＆アンチエイリアス窓明かり反射
+          // 3. 丸の内高層ビル群＆東京駅赤レンガ駅舎のシルエット＆アンチエイリアス窓明かり反射（非ビル領域では atan/sin をスキップ）
           // Why not: worldPos.z の周期サイン波で窓柱を作ると路面上に等間隔の横縞模様が現れるため、
           // 視線反射ベクトル R の方位角と仰角のみに基づく環境反射として評価する
           float lateralAngle = abs(R.x) / (abs(R.z) + 0.45);
           float buildingHeightMask = smoothstep(0.40, 0.10, R.y) * smoothstep(0.22, 0.62, lateralAngle);
-          vec3 buildingFacadeColor = mix(vec3(0.06, 0.09, 0.15), vec3(0.015, 0.03, 0.06), uNightFactor);
-
-          float floorBands = smoothstep(0.32, 0.78, sin(R.y * 30.0) * 0.5 + 0.5);
-          float bayPillars = smoothstep(0.28, 0.75, sin(atan(R.x, R.z) * 20.0) * 0.5 + 0.5);
-          float windowGlowMask = floorBands * bayPillars * smoothstep(0.02, 0.28, R.y);
-          float windowLightStrength = mix(0.24, 0.80, max(uNightFactor, uRainWetness * 0.60));
-          vec3 windowColor = mix(vec3(1.0, 0.80, 0.46), vec3(0.45, 0.82, 1.0), clamp(R.z * 0.5 + 0.5, 0.0, 1.0));
-          vec3 cityReflection = buildingFacadeColor + windowColor * windowGlowMask * windowLightStrength;
-
-          vec3 envColor = mix(skyGrad, cityReflection, buildingHeightMask * 0.64);
+          vec3 envColor = skyGrad;
+          if (buildingHeightMask > 0.005) {
+            vec3 buildingFacadeColor = mix(vec3(0.06, 0.09, 0.15), vec3(0.015, 0.03, 0.06), uNightFactor);
+            float floorBands = smoothstep(0.32, 0.78, sin(R.y * 30.0) * 0.5 + 0.5);
+            float bayPillars = smoothstep(0.28, 0.75, sin(atan(R.x, R.z) * 20.0) * 0.5 + 0.5);
+            float windowGlowMask = floorBands * bayPillars * smoothstep(0.02, 0.28, R.y);
+            float windowLightStrength = mix(0.24, 0.80, max(uNightFactor, uRainWetness * 0.60));
+            vec3 windowColor = mix(vec3(1.0, 0.80, 0.46), vec3(0.45, 0.82, 1.0), clamp(R.z * 0.5 + 0.5, 0.0, 1.0));
+            vec3 cityReflection = buildingFacadeColor + windowColor * windowGlowMask * windowLightStrength;
+            envColor = mix(skyGrad, cityReflection, buildingHeightMask * 0.64);
+          }
 
           // 4. 街灯（アンバー）＆都市ネオンの滑らかな水面反射グロー（座標非依存：86km² 全域で機能する方位角ベース反射）
           // Why not exp(-abs(abs(worldPos.x) - 11.5) * 0.10):
@@ -299,9 +313,18 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
 
           envColor += lampGlowColor;
 
-          // 5. 太陽・月光の補助水面ハイライト（PBR直接光スペキュラとの二重加算白飛びを抑制）
-          float sunSpecCore = pow(max(dot(R, sunDir), 0.0), 64.0);
-          vec3 sunSpecular = uSunColor * (sunSpecCore * 0.15) * (1.0 - uNightFactor * 0.35);
+          // 5. 太陽・月光の補助水面ハイライト（角度ガード + 自乗連鎖で pow 回避）
+          float sunDot = dot(R, sunDir);
+          vec3 sunSpecular = vec3(0.0);
+          if (sunDot > 0.70) {
+            float sc2 = sunDot * sunDot;
+            float sc4 = sc2 * sc2;
+            float sc8 = sc4 * sc4;
+            float sc16 = sc8 * sc8;
+            float sc32 = sc16 * sc16;
+            float sunSpecCore = sc32 * sc32;
+            sunSpecular = uSunColor * (sunSpecCore * 0.15) * (1.0 - uNightFactor * 0.35);
+          }
 
           // 6. 波紋リングの繊細なハイライト
           float rippleTilt = length(N.xz);
@@ -313,8 +336,9 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           return mix(waterTint, reflectedRadiance, fresnel) * (0.85 + 0.15 * puddleDepth);
         }
 
-        // 歩道舗装パターン評価: x=タイル明暗, y=目地溝マスク, z=横断勾配dH/du, w=縦断勾配dH/dv
-        vec4 evaluateSidewalkPaving(vec2 uvMeters, float camDist) {
+        // 歩道舗装パターン評価: x=タイル明暗, y=目地溝マスク, z=横断勾配dH/du, w=縦断勾配dH/dv（brickHue も同時返却）
+        vec4 evaluateSidewalkPaving(vec2 uvMeters, float camDist, out float outBrickHue) {
+          outBrickHue = 0.5;
           if (uSidewalkPavingMode == 0 || camDist > 58.0) {
             return vec4(1.0, 0.0, 0.0, 0.0);
           }
@@ -352,6 +376,7 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           vec2 cellFrac = fract(cellUv);
 
           vec2 rand2 = puddleHash2D(cellId);
+          outBrickHue = rand2.y;
           float edgeDistX = min(cellFrac.x, 1.0 - cellFrac.x);
           float edgeDistY = min(cellFrac.y, 1.0 - cellFrac.y);
           float edgeDist = min(edgeDistX, edgeDistY);
@@ -377,13 +402,12 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
         /* glsl */ `
         #include <color_fragment>
         float pavingCamDist = length(cameraPosition - vWorldPosition);
-        vec4 sidewalkPaving = evaluateSidewalkPaving(vPavingUv, pavingCamDist);
+        float sidewalkBrickHue = 0.5;
+        vec4 sidewalkPaving = evaluateSidewalkPaving(vPavingUv, pavingCamDist, sidewalkBrickHue);
         if (uSidewalkPavingMode > 0) {
           diffuseColor.rgb *= sidewalkPaving.x;
           if (uSidewalkPavingMode == 2) {
-            vec2 brickCell = floor(vec2(vPavingUv.x / 0.10, vPavingUv.y / 0.20 + mod(abs(floor(vPavingUv.x / 0.10)), 2.0) * 0.5));
-            float brickHue = puddleHash2D(brickCell).y;
-            vec3 brickTint = mix(vec3(0.95, 0.96, 1.0), vec3(1.05, 0.98, 0.92), brickHue);
+            vec3 brickTint = mix(vec3(0.95, 0.96, 1.0), vec3(1.05, 0.98, 0.92), sidewalkBrickHue);
             diffuseColor.rgb *= mix(vec3(1.0), brickTint, 1.0 - smoothstep(30.0, 50.0, pavingCamDist));
           }
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.52, sidewalkPaving.y);
@@ -411,7 +435,7 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
         }
         if (uRainWetness > 0.01 && pavingCamDist < 175.0) {
           float puddleDistFade = 1.0 - smoothstep(125.0, 175.0, pavingCamDist);
-          float pNoise = samplePuddleBasin(vWorldPosition.xz);
+          float pNoise = samplePuddleBasin(vWorldPosition.xz, pavingCamDist);
           float effectiveThreshold = uPuddleThreshold - uRainWetness * 0.08;
 
           // 濡れ縁（水たまり周囲のアスファルト・石畳浸透湿潤帯）

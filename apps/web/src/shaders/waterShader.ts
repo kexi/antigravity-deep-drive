@@ -89,24 +89,26 @@ export class WaterSurfaceMaterial extends THREE.MeshStandardMaterial {
           float c = sqrt(9.8 / k);
           vec2 d = normalize(dir);
           float f = k * (dot(d, p.xz) - c * uTime * uWaveSpeed);
+          float sinF = sin(f);
+          float cosF = cos(f);
           float effectiveSteepness = steepness * uWaveHeight;
           float a = effectiveSteepness / k;
 
           tangent += vec3(
-            -d.x * d.x * (effectiveSteepness * sin(f)),
-            d.x * (effectiveSteepness * cos(f)),
-            -d.x * d.y * (effectiveSteepness * sin(f))
+            -d.x * d.x * (effectiveSteepness * sinF),
+            d.x * (effectiveSteepness * cosF),
+            -d.x * d.y * (effectiveSteepness * sinF)
           );
           binormal += vec3(
-            -d.x * d.y * (effectiveSteepness * sin(f)),
-            d.y * (effectiveSteepness * cos(f)),
-            -d.y * d.y * (effectiveSteepness * sin(f))
+            -d.x * d.y * (effectiveSteepness * sinF),
+            d.y * (effectiveSteepness * cosF),
+            -d.y * d.y * (effectiveSteepness * sinF)
           );
 
           return vec3(
-            d.x * (a * cos(f)),
-            a * sin(f),
-            d.y * (a * cos(f))
+            d.x * (a * cosF),
+            a * sinF,
+            d.y * (a * cosF)
           );
         }
         `,
@@ -149,10 +151,11 @@ export class WaterSurfaceMaterial extends THREE.MeshStandardMaterial {
         varying vec3 vWorldPosition;
         varying vec3 vWaveNormal;
 
-        // 水面用ハッシュ
+        // 非三角関数 ALU 水面ハッシュ
         vec2 waterHash2D(vec2 p) {
-          p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-          return fract(sin(p) * 43758.5453123);
+          vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.xx + p3.yz) * p3.zy);
         }
 
         // 雨滴リップル法線
@@ -189,11 +192,11 @@ export class WaterSurfaceMaterial extends THREE.MeshStandardMaterial {
         /* glsl */ `
         #include <normal_fragment_maps>
 
+        // How: Three.js PBR では metalnessmap_fragment が先に実行されるため、
+        // そこで取得済みの waterVol1.g / waterVol2.g を再利用して 3D テクスチャフェッチを 4 回 → 2 回へ半減する
         vec3 vWorldPos = vWorldPosition;
-        vec3 capCoordA = vWorldPos * vec3(0.18, 0.36, 0.18) + vec3(uTime * 0.045, uTime * 0.02, -uTime * 0.035);
-        vec3 capCoordB = vWorldPos * vec3(0.42, 0.68, 0.42) + vec3(-uTime * 0.06, -uTime * 0.025, uTime * 0.05);
-        float capSampleA = texture(uWaterVolumeTex, capCoordA).g;
-        float capSampleB = texture(uWaterVolumeTex, capCoordB).g;
+        float capSampleA = waterVol1.g;
+        float capSampleB = waterVol2.g;
 
         // Gチャンネルの3Dマイクロ毛細管波紋で法線 N に繊細な高周波3Dゆらぎを加える
         float capPerturbX = (capSampleA - 0.5) * 0.14 + (capSampleB - 0.5) * 0.09;

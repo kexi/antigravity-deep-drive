@@ -522,9 +522,9 @@ describe("Multi-language i18n & Browser Default Locale", () => {
     }
   });
 
-  it("全6ドライブエリアの PLATEAU 区コードヘッダーおよび複数区 PLATEAU 建築物名が日・英・中でローカライズされることを保証する", () => {
+  it("全7ドライブエリアの PLATEAU 区/市コードヘッダーおよび複数区 PLATEAU 建築物名が日・英・中でローカライズされることを保証する", () => {
     const areas = Object.keys(DRIVE_AREA_DEFINITIONS) as DriveAreaId[];
-    expect(areas).toHaveLength(6);
+    expect(areas).toHaveLength(7);
 
     for (const locale of SUPPORTED_LOCALES) {
       const headers = new Set<string>();
@@ -535,8 +535,19 @@ describe("Multi-language i18n & Browser Default Locale", () => {
         expect(headerText).toContain("PLATEAU");
         headers.add(headerText);
       }
-      expect(headers.size).toBe(6);
+      expect(headers.size).toBe(7);
+      const dict = getUiTranslations(locale);
+      expect(dict.cameraWalkBtn.length).toBeGreaterThan(0);
+      expect(dict.enoshimaWalkHint.length).toBeGreaterThan(0);
+      expect(dict.enoshimaViewpointSlopeClassic.length).toBeGreaterThan(0);
     }
+
+    expect(localizeGisAreaHeader("enoshima", "ja")).toContain("14204");
+    expect(localizeGisAreaHeader("enoshima", "en")).toContain("Enoshima");
+    expect(localizeGisAreaHeader("enoshima", "zh")).toContain("江之岛");
+    expect(indexHtml).toContain('data-area="enoshima"');
+    expect(indexHtml).toContain('data-camera="walk"');
+    expect(indexHtml).toContain('id="enoshima-viewpoint-bar"');
 
     expect(
       localizeBuildingName(

@@ -16,6 +16,7 @@ export interface DebugBridgeApis {
   roadSystems?: unknown;
   drivingRules?: unknown;
   autopilot?: unknown;
+  enoshima?: unknown;
   dev?: unknown;
 }
 
@@ -28,6 +29,7 @@ const DEBUG_GLOBAL_KEYS = [
   "__DEEP_DRIVE_ROAD_SYSTEMS__",
   "__DEEP_DRIVE_RULES__",
   "__DEEP_DRIVE_AUTOPILOT__",
+  "__DEEP_DRIVE_ENOSHIMA__",
   "__DEEP_DRIVE_DEV__",
 ] as const;
 
@@ -78,6 +80,9 @@ export function installDebugBridge(apis: DebugBridgeApis, search?: string): bool
   }
   if (apis.autopilot !== undefined) {
     win.__DEEP_DRIVE_AUTOPILOT__ = apis.autopilot;
+  }
+  if (apis.enoshima !== undefined) {
+    win.__DEEP_DRIVE_ENOSHIMA__ = apis.enoshima;
   }
   if (apis.dev !== undefined) {
     win.__DEEP_DRIVE_DEV__ = apis.dev;

@@ -137,20 +137,33 @@ AREA_SPECS: list[dict[str, Any]] = [
     },
 ]
 
-# 大東京 12 区コード（PLATEAU 2025 3D Tiles ストリーミング対象）
+# 東京特別区 23 区 + 鎌倉市 (14204) + 藤沢市 (14205) = 計 25 自治体（PLATEAU 2024/2025 統合対象）
 PLATEAU_WARD_CODES = [
     "13101",  # 千代田区
     "13102",  # 中央区
     "13103",  # 港区
     "13104",  # 新宿区
+    "13105",  # 文京区
     "13106",  # 台東区
     "13107",  # 墨田区
     "13108",  # 江東区
     "13109",  # 品川区
     "13110",  # 目黒区
+    "13111",  # 大田区
     "13112",  # 世田谷区
     "13113",  # 渋谷区
     "13114",  # 中野区
+    "13115",  # 杉並区
+    "13116",  # 豊島区
+    "13117",  # 北区
+    "13118",  # 荒川区
+    "13119",  # 板橋区
+    "13120",  # 練馬区
+    "13121",  # 足立区
+    "13122",  # 葛飾区
+    "13123",  # 江戸川区
+    "14204",  # 鎌倉市
+    "14205",  # 藤沢市（江ノ島含む）
 ]
 
 
@@ -224,14 +237,15 @@ def http_get_bytes(
 # 1. PLATEAU 2025 Data Catalog GraphQL API
 # ---------------------------------------------------------------------------
 def fetch_plateau_3dtiles_catalog() -> list[dict[str, Any]]:
-    print("[1/5] Fetching PLATEAU 2025 3D Tiles catalog for 12 Tokyo wards...")
+    print(
+        f"[1/5] Fetching PLATEAU catalog ({len(PLATEAU_WARD_CODES)} municipalities incl. Kamakura 14204 / Fujisawa 14205)..."
+    )
     catalog: list[dict[str, Any]] = []
     for code in PLATEAU_WARD_CODES:
         query = (
-            '{ area(code: "'
-            + code
-            + '") { name datasets { type { code } year ... on PlateauDataset '
-            "{ items { name url format lod texture } } } } }"
+            '{ area(code: "' + code + '") { name datasets { name type { code } year '
+            "items { name url format } "
+            "... on PlateauDataset { plateauItems: items { name url format lod texture } } } } }"
         )
         try:
             raw = http_get_bytes(
@@ -239,7 +253,7 @@ def fetch_plateau_3dtiles_catalog() -> list[dict[str, Any]]:
                 method="POST",
                 data=json.dumps({"query": query}).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
-                timeout=20.0,
+                timeout=25.0,
             )
             area = json.loads(raw)["data"]["area"]
         except Exception as exc:
@@ -254,25 +268,69 @@ def fetch_plateau_3dtiles_catalog() -> list[dict[str, Any]]:
             "bldgLod2NoTextureUrl": None,
             "bldgLod1Url": None,
             "bridLod2Url": None,
+            "bridLod3Url": None,
             "frnLod3Url": None,
             "vegTreeLod3Url": None,
+            "vegCoverLod3Url": None,
+            "wtrLod1Url": None,
             "tranLod3Url": None,
+            "tranLod1MvtUrl": None,
+            "tranLod2MvtUrl": None,
+            "trkLod3Url": None,
+            "ubldLod1Url": None,
+            "ubldLod4Url": None,
+            "fldL2Urls": [],
+            "htdUrl": None,
+            "tnmUrl": None,
+            "ifldUrl": None,
+            "lsldMvtUrl": None,
             "urfUseDistrictMvtUrl": None,
+            "urfFirePreventionMvtUrl": None,
+            "urfHeightControlMvtUrl": None,
+            "urfScenicDistrictMvtUrl": None,
+            "urfLandscapeZoneMvtUrl": None,
+            "urfHistoricalLandscapeMvtUrl": None,
             "luseMvtUrl": None,
+            "areaMvtUrl": None,
+            "genMvtUrls": [],
+            "borderGeoJsonUrl": None,
+            "landmarkCzmlUrl": None,
+            "stationCzmlUrl": None,
+            "railwayGeoJsonUrl": None,
+            "parkGeoJsonUrl": None,
+            "shelterGeoJsonUrl": None,
+            "emergencyRouteGeoJsonUrl": None,
+            "usecase3dTilesUrls": [],
+            "datasetTypeCodes": [],
         }
+        seen_types: set[str] = set()
+        seen_fld_urls: set[str] = set()
+        seen_gen_urls: set[str] = set()
+        seen_usecase_urls: set[str] = set()
+        veg_cover_lod1_fallback: str | None = None
+        veg_tree_lod1_fallback: str | None = None
+        fld_candidates: list[dict[str, str]] = []
+        gen_candidates: list[dict[str, str]] = []
+        usecase_candidates: list[dict[str, str]] = []
+
         for ds in area.get("datasets") or []:
-            tc = (ds.get("type") or {}).get("code")
+            tc = str((ds.get("type") or {}).get("code") or "")
+            if tc:
+                seen_types.add(tc)
+            ds_name = str(ds.get("name") or "")
             yr = ds.get("year")
             if isinstance(yr, int) and yr > entry["year"]:
                 entry["year"] = yr
-            for item in ds.get("items") or []:
-                fmt = item.get("format")
+            items = ds.get("plateauItems") or ds.get("items") or []
+            for item in items:
+                fmt = str(item.get("format") or "")
                 lod = item.get("lod")
                 tex = item.get("texture")
                 name = str(item.get("name") or "")
-                url = item.get("url")
+                url = str(item.get("url") or "")
                 if not url:
                     continue
+
                 if tc == "bldg" and fmt == "CESIUM3DTILES":
                     if lod == 2 and tex == "TEXTURE" and not entry["bldgLod2TextureUrl"]:
                         entry["bldgLod2TextureUrl"] = url
@@ -281,27 +339,133 @@ def fetch_plateau_3dtiles_catalog() -> list[dict[str, Any]]:
                     elif lod == 1 and not entry["bldgLod1Url"]:
                         entry["bldgLod1Url"] = url
                 elif tc == "brid" and fmt == "CESIUM3DTILES":
-                    if lod == 2 and not entry["bridLod2Url"]:
+                    if lod == 3 and not entry["bridLod3Url"]:
+                        entry["bridLod3Url"] = url
+                    elif lod == 2 and not entry["bridLod2Url"]:
                         entry["bridLod2Url"] = url
                 elif tc == "frn" and fmt == "CESIUM3DTILES":
                     if lod == 3 and not entry["frnLod3Url"]:
                         entry["frnLod3Url"] = url
                 elif tc == "veg" and fmt == "CESIUM3DTILES":
-                    if lod == 3 and "単独木" in name and not entry["vegTreeLod3Url"]:
-                        entry["vegTreeLod3Url"] = url
-                elif tc == "tran" and fmt == "CESIUM3DTILES":
-                    if lod == 3 and not entry["tranLod3Url"]:
+                    is_solitary = "単独木" in name or "単独木" in ds_name
+                    is_cover = "植被" in name or "植被" in ds_name or "PlantCover" in url
+                    if is_solitary:
+                        if lod == 3 and not entry["vegTreeLod3Url"]:
+                            entry["vegTreeLod3Url"] = url
+                        elif lod == 1 and not veg_tree_lod1_fallback:
+                            veg_tree_lod1_fallback = url
+                    elif is_cover:
+                        if lod == 3 and not entry["vegCoverLod3Url"]:
+                            entry["vegCoverLod3Url"] = url
+                        elif lod == 1 and not veg_cover_lod1_fallback:
+                            veg_cover_lod1_fallback = url
+                elif tc == "wtr" and fmt == "CESIUM3DTILES":
+                    if not entry["wtrLod1Url"]:
+                        entry["wtrLod1Url"] = url
+                elif tc == "tran":
+                    if fmt == "CESIUM3DTILES" and lod == 3 and not entry["tranLod3Url"]:
                         entry["tranLod3Url"] = url
-                elif tc == "urf" and fmt == "MVT" and "用途地域" in name:
-                    entry["urfUseDistrictMvtUrl"] = url
+                    elif fmt == "MVT" and lod == 1 and not entry["tranLod1MvtUrl"]:
+                        entry["tranLod1MvtUrl"] = url
+                    elif fmt == "MVT" and lod == 2 and not entry["tranLod2MvtUrl"]:
+                        entry["tranLod2MvtUrl"] = url
+                elif tc == "trk" and fmt == "CESIUM3DTILES":
+                    if not entry["trkLod3Url"]:
+                        entry["trkLod3Url"] = url
+                elif tc == "ubld" and fmt == "CESIUM3DTILES":
+                    if lod == 1 and not entry["ubldLod1Url"]:
+                        entry["ubldLod1Url"] = url
+                    elif lod == 4 and not entry["ubldLod4Url"]:
+                        entry["ubldLod4Url"] = url
+                elif tc == "fld" and fmt == "CESIUM3DTILES":
+                    is_l2 = "想定最大規模" in name or "_l2_" in url
+                    if is_l2 and url not in seen_fld_urls:
+                        seen_fld_urls.add(url)
+                        clean_name = ds_name.replace("洪水浸水想定区域モデル", "").strip()
+                        fld_candidates.append({"name": clean_name or name, "url": url})
+                elif tc == "htd" and fmt == "CESIUM3DTILES":
+                    if not entry["htdUrl"]:
+                        entry["htdUrl"] = url
+                elif tc == "tnm" and fmt == "CESIUM3DTILES":
+                    if not entry["tnmUrl"]:
+                        entry["tnmUrl"] = url
+                elif tc == "ifld" and fmt == "CESIUM3DTILES":
+                    if not entry["ifldUrl"]:
+                        entry["ifldUrl"] = url
+                elif tc == "lsld" and fmt == "MVT":
+                    if not entry["lsldMvtUrl"]:
+                        entry["lsldMvtUrl"] = url
+                elif tc == "urf" and fmt == "MVT":
+                    if "用途地域" in name or "UseDistrict" in url:
+                        entry["urfUseDistrictMvtUrl"] = entry["urfUseDistrictMvtUrl"] or url
+                    elif "防火" in name or "FirePreventionDistrict" in url:
+                        entry["urfFirePreventionMvtUrl"] = entry["urfFirePreventionMvtUrl"] or url
+                    elif "高度地区" in name or "HeightControlDistrict" in url:
+                        entry["urfHeightControlMvtUrl"] = entry["urfHeightControlMvtUrl"] or url
+                    elif "風致地区" in name or "ScenicDistrict" in url:
+                        entry["urfScenicDistrictMvtUrl"] = entry["urfScenicDistrictMvtUrl"] or url
+                    elif "景観地区" in name or "LandscapeZone" in url:
+                        entry["urfLandscapeZoneMvtUrl"] = entry["urfLandscapeZoneMvtUrl"] or url
+                    elif (
+                        "歴史的風土" in name
+                        or "HistoricalLandscape" in url
+                        or "SpecialZoneForPreservationOfHistoricalLandscape" in url
+                    ):
+                        entry["urfHistoricalLandscapeMvtUrl"] = (
+                            entry["urfHistoricalLandscapeMvtUrl"] or url
+                        )
                 elif tc == "luse" and fmt == "MVT":
-                    entry["luseMvtUrl"] = url
+                    if not entry["luseMvtUrl"]:
+                        entry["luseMvtUrl"] = url
+                elif tc == "area" and fmt == "MVT":
+                    if not entry["areaMvtUrl"]:
+                        entry["areaMvtUrl"] = url
+                elif tc == "gen" and fmt == "MVT" and url not in seen_gen_urls:
+                    seen_gen_urls.add(url)
+                    clean_gen_name = ds_name.replace("汎用都市オブジェクトモデル", "").strip()
+                    gen_candidates.append({"name": clean_gen_name or name, "url": url})
+                elif tc == "border" and fmt == "GEOJSON":
+                    entry["borderGeoJsonUrl"] = entry["borderGeoJsonUrl"] or url
+                elif tc == "landmark" and fmt == "CZML":
+                    entry["landmarkCzmlUrl"] = entry["landmarkCzmlUrl"] or url
+                elif tc == "station" and fmt == "CZML":
+                    entry["stationCzmlUrl"] = entry["stationCzmlUrl"] or url
+                elif tc == "railway" and fmt == "GEOJSON":
+                    entry["railwayGeoJsonUrl"] = entry["railwayGeoJsonUrl"] or url
+                elif tc == "park" and fmt == "GEOJSON":
+                    entry["parkGeoJsonUrl"] = entry["parkGeoJsonUrl"] or url
+                elif tc == "shelter" and fmt == "GEOJSON":
+                    entry["shelterGeoJsonUrl"] = entry["shelterGeoJsonUrl"] or url
+                elif tc == "emergency_route" and fmt == "GEOJSON":
+                    entry["emergencyRouteGeoJsonUrl"] = entry["emergencyRouteGeoJsonUrl"] or url
+                elif tc == "usecase" and fmt == "CESIUM3DTILES" and url not in seen_usecase_urls:
+                    seen_usecase_urls.add(url)
+                    usecase_candidates.append({"name": ds_name or name, "url": url})
+
+        if not entry["vegCoverLod3Url"] and veg_cover_lod1_fallback:
+            entry["vegCoverLod3Url"] = veg_cover_lod1_fallback
+        if not entry["vegTreeLod3Url"] and veg_tree_lod1_fallback:
+            entry["vegTreeLod3Url"] = veg_tree_lod1_fallback
+        entry["fldL2Urls"] = fld_candidates[:4]
+        entry["genMvtUrls"] = gen_candidates[:8]
+        entry["usecase3dTilesUrls"] = usecase_candidates[:3]
+        entry["datasetTypeCodes"] = sorted(seen_types)
+
         catalog.append(entry)
         print(
-            f"  {code} {entry['wardName']}: bldgLOD2={'OK' if entry['bldgLod2TextureUrl'] else '-'} "
-            f"brid={'OK' if entry['bridLod2Url'] else '-'} "
-            f"vegLOD3={'OK' if entry['vegTreeLod3Url'] else '-'} "
-            f"frnLOD3={'OK' if entry['frnLod3Url'] else '-'}"
+            f"  {code} {entry['wardName']}: types={len(seen_types)} "
+            f"bldg2={'OK' if entry['bldgLod2TextureUrl'] else '-'} "
+            f"brid={'3' if entry['bridLod3Url'] else ('2' if entry['bridLod2Url'] else '-')} "
+            f"frn={'OK' if entry['frnLod3Url'] else '-'} "
+            f"vegC={'OK' if entry['vegCoverLod3Url'] else '-'} "
+            f"wtr={'OK' if entry['wtrLod1Url'] else '-'} "
+            f"ubld={'OK' if entry['ubldLod1Url'] or entry['ubldLod4Url'] else '-'} "
+            f"fld={len(entry['fldL2Urls'])} "
+            f"htd={'OK' if entry['htdUrl'] else '-'} "
+            f"tnm={'OK' if entry['tnmUrl'] else '-'} "
+            f"ifld={'OK' if entry['ifldUrl'] else '-'} "
+            f"gen={len(entry['genMvtUrls'])} "
+            f"uc={len(entry['usecase3dTilesUrls'])}"
         )
     return catalog
 
@@ -906,7 +1070,26 @@ def main() -> None:
         action="store_true",
         help="Keep existing bundle and backfill only areas missing OSM POIs.",
     )
+    parser.add_argument(
+        "--plateau-only",
+        action="store_true",
+        help="Keep existing bundle and refresh only the 25-municipality PLATEAU catalog.",
+    )
     args = parser.parse_args()
+
+    if args.plateau_only and DATA_OUT_PATH.exists():
+        bundle = json.loads(DATA_OUT_PATH.read_text(encoding="utf-8"))
+        bundle["plateau3dTilesCatalog"] = fetch_plateau_3dtiles_catalog()
+        bundle["schemaVersion"] = "2.0.0"
+        bundle["generatedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with open(DATA_OUT_PATH, "w", encoding="utf-8") as fh:
+            json.dump(bundle, fh, ensure_ascii=False, separators=(",", ":"))
+        size_kb = DATA_OUT_PATH.stat().st_size / 1024.0
+        print(
+            f"Updated PLATEAU catalog ({len(bundle['plateau3dTilesCatalog'])} wards) in "
+            f"{DATA_OUT_PATH.relative_to(REPO_ROOT)} ({size_kb:.1f} KB)"
+        )
+        return
 
     if args.osm_missing_only and DATA_OUT_PATH.exists():
         bundle = json.loads(DATA_OUT_PATH.read_text(encoding="utf-8"))
@@ -1034,7 +1217,7 @@ def main() -> None:
     ]
 
     bundle = {
-        "schemaVersion": "1.0.0",
+        "schemaVersion": "2.0.0",
         "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "attributions": [
             "国土交通省 Project PLATEAU (2025年度版, CC BY 4.0)",

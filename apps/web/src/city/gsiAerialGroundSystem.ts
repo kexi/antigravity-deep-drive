@@ -2,6 +2,13 @@ import * as THREE from "three";
 import { assetManager } from "../assets/assetManager";
 import { localToWgs84, wgs84ToLocal } from "../openData/geoCoords";
 import {
+  ENOSHIMA_CROSSING_LOCAL,
+  ENOSHIMA_TERRAIN_BOUNDS,
+  isInsideEnoshimaHeroBox,
+  isInsideEnoshimaRegion,
+  sampleEnoshimaTerrainY,
+} from "../openData/enoshimaTerrain";
+import {
   computeShibuyaVisualTerrainOffset,
   sampleShibuyaTerrainY,
   SHIBUYA_TERRAIN_BOUNDS,
@@ -45,7 +52,13 @@ export function buildLiveAerialTileGeometry(bounds: {
   maxX: number;
   minZ: number;
   maxZ: number;
-}): { geometry: THREE.PlaneGeometry; overlapsShibuya: boolean; cx: number; cz: number } {
+}): {
+  geometry: THREE.PlaneGeometry;
+  overlapsShibuya: boolean;
+  overlapsEnoshima: boolean;
+  cx: number;
+  cz: number;
+} {
   const w = Math.max(10, bounds.maxX - bounds.minX);
   const d = Math.max(10, bounds.maxZ - bounds.minZ);
   const cx = (bounds.minX + bounds.maxX) * 0.5;
@@ -56,11 +69,17 @@ export function buildLiveAerialTileGeometry(bounds: {
     bounds.minX <= SHIBUYA_TERRAIN_BOUNDS.xMax &&
     bounds.maxZ >= SHIBUYA_TERRAIN_BOUNDS.zMin &&
     bounds.minZ <= SHIBUYA_TERRAIN_BOUNDS.zMax;
-  const segs = overlapsShibuya ? 64 : 1;
+  const overlapsEnoshima =
+    bounds.maxX >= ENOSHIMA_TERRAIN_BOUNDS.xMin &&
+    bounds.minX <= ENOSHIMA_TERRAIN_BOUNDS.xMax &&
+    bounds.maxZ >= ENOSHIMA_TERRAIN_BOUNDS.zMin &&
+    bounds.minZ <= ENOSHIMA_TERRAIN_BOUNDS.zMax;
+  const overlapsTerrain = overlapsShibuya || overlapsEnoshima;
+  const segs = overlapsTerrain ? 64 : 1;
   const geometry = new THREE.PlaneGeometry(w, d, segs, segs);
   geometry.rotateX(-Math.PI / 2);
 
-  if (overlapsShibuya) {
+  if (overlapsTerrain) {
     const pos = geometry.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const wx = pos.getX(i) + cx;
@@ -80,14 +99,25 @@ export function buildLiveAerialTileGeometry(bounds: {
       } else if (isInsideShibuya) {
         const y = sampleShibuyaTerrainY(wx, wz) + computeShibuyaVisualTerrainOffset(wx, wz) + 0.015;
         pos.setY(i, y);
+      } else if (overlapsEnoshima && isInsideEnoshimaRegion(wx, wz)) {
+        // Why 海面 (y <= 0.1m) と鎌倉高校前〜七里ヶ浜〜駅の全クラフト領域 (x_rel ∈ [-240, 240], z_rel ∈ [-150, 65]) で -0.25m へ沈めるか:
+        // zoom=16 空中写真の平坦タイルが相模湾の波シェーダー・七里ヶ浜砂浜・駅ホーム・日坂/踏切/R134精密路面を突き抜けてグレー帯を出すのを防ぐため。
+        const relX = wx - ENOSHIMA_CROSSING_LOCAL.x;
+        const relZ = wz - ENOSHIMA_CROSSING_LOCAL.z;
+        const inCraftedCorridor =
+          isInsideEnoshimaHeroBox(wx, wz) ||
+          (relX >= -240 && relX <= 240 && relZ >= -150 && relZ <= 65);
+        const terrainY = inCraftedCorridor ? -0.25 : sampleEnoshimaTerrainY(wx, wz);
+        const isOpenSeaOrCrafted = inCraftedCorridor || terrainY <= 0.1;
+        pos.setY(i, isOpenSeaOrCrafted ? -0.25 : terrainY + 0.02);
       } else {
-        pos.setY(i, -0.005);
+        pos.setY(i, overlapsEnoshima ? -0.25 : -0.005);
       }
     }
     geometry.computeVertexNormals();
   }
 
-  return { geometry, overlapsShibuya, cx, cz };
+  return { geometry, overlapsShibuya, overlapsEnoshima, cx, cz };
 }
 import { getUrbanOpenData } from "../openData/urbanOpenData";
 import type { GraphicsQuality } from "../types";
@@ -95,6 +125,22 @@ import type { GraphicsQuality } from "../types";
 export interface GsiAerialGroundOptions {
   readonly quality?: GraphicsQuality;
   readonly enableLiveTiles?: boolean;
+}
+
+export interface GsiAerialUpdateOptions {
+  readonly velocityX?: number;
+  readonly velocityZ?: number;
+  readonly headingAngleRad?: number;
+  readonly speedKmh?: number;
+  readonly forceScan?: boolean;
+}
+
+export interface GsiAerialGroundStats {
+  readonly loadedLiveTiles: number;
+  readonly loadingLiveTiles: number;
+  readonly failedLiveTiles: number;
+  readonly maxLiveTiles: number;
+  readonly currentTileKey: string | null;
 }
 
 interface LiveAerialTileEntry {
@@ -131,6 +177,92 @@ function tileIndexToWgs84Bounds(
 }
 
 /**
+ * プレイヤー現在地・進行方向・速度に基づき、取得すべき GSI zoom=16 空中写真タイル座標を
+ * 優先度順（現在タイル最優先 → 前方先読みタイル → 近傍タイル）で返す。
+ */
+export function computeAerialPrefetchTileCoords(params: {
+  playerX: number;
+  playerZ: number;
+  quality: GraphicsQuality;
+  zoom?: number;
+  velocityX?: number;
+  velocityZ?: number;
+  headingAngleRad?: number;
+  speedKmh?: number;
+}): Array<{ tx: number; ty: number; priority: number }> {
+  if (params.quality === "low") {
+    return [];
+  }
+  const zoom = params.zoom ?? 16;
+  const centerWgs = localToWgs84(params.playerX, params.playerZ);
+  const center = wgs84ToTileIndex(centerWgs.lat, centerWgs.lon, zoom);
+  const radius = params.quality === "high" ? 1 : 0;
+
+  const velocityX = params.velocityX ?? 0;
+  const velocityZ = params.velocityZ ?? 0;
+  const speedMs = Math.hypot(velocityX, velocityZ);
+  const hasVelocity = speedMs > 1.2;
+  const hasHeading = params.headingAngleRad !== undefined;
+  const dirX = hasVelocity
+    ? velocityX / speedMs
+    : hasHeading
+      ? Math.sin(params.headingAngleRad!)
+      : 0;
+  const dirZ = hasVelocity
+    ? velocityZ / speedMs
+    : hasHeading
+      ? Math.cos(params.headingAngleRad!)
+      : 0;
+  const hasForward = hasVelocity || hasHeading;
+
+  const candidateMap = new Map<string, { tx: number; ty: number; priority: number }>();
+  const registerCandidate = (tx: number, ty: number): void => {
+    const key = `${tx}/${ty}`;
+    if (candidateMap.has(key)) {
+      return;
+    }
+    const isCenterTile = tx === center.tx && ty === center.ty;
+    if (isCenterTile) {
+      candidateMap.set(key, { tx, ty, priority: 0 });
+      return;
+    }
+    const bounds = tileIndexToWgs84Bounds(tx, ty, zoom);
+    const tileCenterLocal = wgs84ToLocal(
+      (bounds.north + bounds.south) * 0.5,
+      (bounds.west + bounds.east) * 0.5,
+    );
+    const toTileX = tileCenterLocal.x - params.playerX;
+    const toTileZ = tileCenterLocal.z - params.playerZ;
+    const dist = Math.hypot(toTileX, toTileZ);
+    const alignment = hasForward && dist > 1e-3 ? (toTileX * dirX + toTileZ * dirZ) / dist : 0;
+    const priority = Math.max(1, dist - Math.max(0, alignment) * 280);
+    candidateMap.set(key, { tx, ty, priority });
+  };
+
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      registerCandidate(center.tx + dx, center.ty + dy);
+    }
+  }
+
+  if (hasForward) {
+    const speedFromKmh = params.speedKmh !== undefined ? params.speedKmh / 3.6 : 0;
+    const effectiveSpeedMs = Math.max(speedMs, speedFromKmh);
+    const leadM = Math.min(520, Math.max(220, effectiveSpeedMs * 5.0 + 220));
+    for (const factor of [0.55, 1.0]) {
+      const lookWgs = localToWgs84(
+        params.playerX + dirX * leadM * factor,
+        params.playerZ + dirZ * leadM * factor,
+      );
+      const lookTile = wgs84ToTileIndex(lookWgs.lat, lookWgs.lon, zoom);
+      registerCandidate(lookTile.tx, lookTile.ty);
+    }
+  }
+
+  return Array.from(candidateMap.values()).sort((a, b) => a.priority - b.priority);
+}
+
+/**
  * 国土地理院 (GSI) 全国最新空中写真 (`seamlessphoto`) を都市地面へ重畳する二段ハイブリッドシステム。
  *
  * - Layer 1 (オフライン保証): 事前合成済みの `tokyo_aerial_base.jpg`（大東京全域）および
@@ -152,8 +284,10 @@ export class GsiAerialGroundSystem {
   private readonly liveTiles = new Map<string, LiveAerialTileEntry>();
   private readonly loadingKeys = new Set<string>();
   private readonly failedKeys = new Set<string>();
+  private readonly maxConcurrentLiveDownloads = 4;
   private readonly textureLoader = new THREE.TextureLoader();
   private lastScanMs = 0;
+  private lastPlayerTileKey: string | null = null;
   private disposed = false;
 
   constructor(options: GsiAerialGroundOptions = {}) {
@@ -305,9 +439,16 @@ export class GsiAerialGroundSystem {
   }
 
   /**
-   * カメラ近傍の GSI `seamlessphoto` zoom=16 高精細タイルを動的に重畳する（グローバル座標系エリア対象）。
+   * 起動直後やワープ・画質変更直後にクールダウンを無視して即時プリウォームする。
    */
-  public update(playerX: number, playerZ: number): void {
+  public prewarmAround(playerX: number, playerZ: number, headingAngleRad?: number): void {
+    this.update(playerX, playerZ, { headingAngleRad, forceScan: true });
+  }
+
+  /**
+   * カメラ近傍および進行方向前方の GSI `seamlessphoto` zoom=16 高精細タイルを動的に重畳する（グローバル座標系エリア対象）。
+   */
+  public update(playerX: number, playerZ: number, options?: GsiAerialUpdateOptions): void {
     if (this.disposed || !this.enableLiveTiles || this.quality === "low") {
       return;
     }
@@ -318,33 +459,50 @@ export class GsiAerialGroundSystem {
       return;
     }
 
-    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
-    if (nowMs - this.lastScanMs < 750) {
-      return;
-    }
-    this.lastScanMs = nowMs;
-
     const zoom = 16;
     const wgs = localToWgs84(playerX, playerZ);
     const center = wgs84ToTileIndex(wgs.lat, wgs.lon, zoom);
-    const radius = this.quality === "high" ? 1 : 0;
+    const currentTileKey = `${zoom}/${center.tx}/${center.ty}`;
+    const hasCrossedTile = currentTileKey !== this.lastPlayerTileKey;
 
-    for (let dy = -radius; dy <= radius; dy++) {
-      for (let dx = -radius; dx <= radius; dx++) {
-        const tx = center.tx + dx;
-        const ty = center.ty + dy;
-        const key = `${zoom}/${tx}/${ty}`;
-        const existing = this.liveTiles.get(key);
-        if (existing) {
-          existing.lastUsedMs = nowMs;
-          existing.mesh.visible = true;
-          continue;
-        }
-        if (this.loadingKeys.has(key) || this.failedKeys.has(key)) {
-          continue;
-        }
-        this.loadLiveTile(zoom, tx, ty, key, nowMs);
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const isCooldownActive =
+      !options?.forceScan && !hasCrossedTile && nowMs - this.lastScanMs < 350;
+    if (isCooldownActive) {
+      return;
+    }
+    this.lastScanMs = nowMs;
+    this.lastPlayerTileKey = currentTileKey;
+
+    const coords = computeAerialPrefetchTileCoords({
+      playerX,
+      playerZ,
+      quality: this.quality,
+      zoom,
+      velocityX: options?.velocityX,
+      velocityZ: options?.velocityZ,
+      headingAngleRad: options?.headingAngleRad,
+      speedKmh: options?.speedKmh,
+    });
+
+    for (let i = 0; i < coords.length; i++) {
+      const { tx, ty } = coords[i];
+      const key = `${zoom}/${tx}/${ty}`;
+      const existing = this.liveTiles.get(key);
+      if (existing) {
+        existing.lastUsedMs = nowMs;
+        existing.mesh.visible = true;
+        continue;
       }
+      const isAlreadyHandled = this.loadingKeys.has(key) || this.failedKeys.has(key);
+      if (isAlreadyHandled) {
+        continue;
+      }
+      const reachedConcurrency = this.loadingKeys.size >= this.maxConcurrentLiveDownloads;
+      if (reachedConcurrency) {
+        continue;
+      }
+      this.loadLiveTile(zoom, tx, ty, key, nowMs);
     }
     this.enforceTileBudget();
   }
@@ -384,7 +542,13 @@ export class GsiAerialGroundSystem {
         texture.wrapS = THREE.ClampToEdgeWrapping;
         texture.wrapT = THREE.ClampToEdgeWrapping;
 
-        const { geometry: geo, overlapsShibuya, cx, cz } = buildLiveAerialTileGeometry(tileBounds);
+        const {
+          geometry: geo,
+          overlapsShibuya,
+          overlapsEnoshima,
+          cx,
+          cz,
+        } = buildLiveAerialTileGeometry(tileBounds);
 
         const mat = new THREE.MeshStandardMaterial({
           map: texture,
@@ -398,7 +562,7 @@ export class GsiAerialGroundSystem {
         });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.name = `GsiAerialLiveTile_${zoom}_${tx}_${ty}`;
-        mesh.position.set(cx, overlapsShibuya ? 0 : -0.005, cz);
+        mesh.position.set(cx, overlapsShibuya || overlapsEnoshima ? 0 : -0.005, cz);
         mesh.receiveShadow = true;
         mesh.userData.isRoadInfrastructure = true;
         this.group.add(mesh);
@@ -414,8 +578,12 @@ export class GsiAerialGroundSystem {
     );
   }
 
+  private getMaxLiveTileBudget(): number {
+    return this.quality === "high" ? 20 : this.quality === "medium" ? 10 : 0;
+  }
+
   private enforceTileBudget(): void {
-    const maxLive = this.quality === "high" ? 16 : this.quality === "medium" ? 9 : 0;
+    const maxLive = this.getMaxLiveTileBudget();
     if (this.liveTiles.size <= maxLive) {
       return;
     }
@@ -433,6 +601,16 @@ export class GsiAerialGroundSystem {
 
   public getLoadedLiveTileCount(): number {
     return this.liveTiles.size;
+  }
+
+  public getStats(): GsiAerialGroundStats {
+    return {
+      loadedLiveTiles: this.liveTiles.size,
+      loadingLiveTiles: this.loadingKeys.size,
+      failedLiveTiles: this.failedKeys.size,
+      maxLiveTiles: this.getMaxLiveTileBudget(),
+      currentTileKey: this.lastPlayerTileKey,
+    };
   }
 
   public dispose(): void {
