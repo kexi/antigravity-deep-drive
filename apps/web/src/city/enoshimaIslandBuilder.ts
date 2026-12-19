@@ -3929,11 +3929,11 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       "drivable",
     );
 
-    // 4. 国道134号西延長（xRel = -170m から開始して鎌倉高校前 Trimesh と 10m 重複）＋ 海側ガードレール
+    // 4. 国道134号西延長（xRel = -170m から開始して鎌倉高校前 Trimesh と 10m 重複）＋ 両側ガードレール
     const addRoadRibbonColliders = (
       pts: ReadonlyArray<readonly [number, number, number]>,
       halfWidthM: number,
-      guardLateralOffsetM: number | null,
+      guardLateralOffsetsM: readonly number[],
       skipGuardPredicate?: (segIdx: number, midX: number, midZ: number) => boolean,
     ): void => {
       for (let i = 0; i < pts.length - 1; i += 1) {
@@ -3963,26 +3963,27 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
         );
         registerCol(world.createCollider(roadDesc.setFriction(0.85), body), "drivable");
 
-        const shouldAddGuard =
-          guardLateralOffsetM !== null &&
-          !(skipGuardPredicate && skipGuardPredicate(i, midX, midZ));
-        if (shouldAddGuard && guardLateralOffsetM !== null) {
+        const shouldSkipGuard = Boolean(skipGuardPredicate && skipGuardPredicate(i, midX, midZ));
+        const shouldAddGuard = !shouldSkipGuard && guardLateralOffsetsM.length > 0;
+        if (shouldAddGuard) {
           const lx = dz / len;
           const lz = -dx / len;
-          const guardDesc = applyQuatIfSupported(
-            rapier.ColliderDesc.cuboid(0.28, 0.75, len * 0.51).setTranslation(
-              midX + lx * guardLateralOffsetM,
-              midY + 0.75,
-              midZ + lz * guardLateralOffsetM,
-            ),
-            quat,
-          );
-          registerCol(world.createCollider(guardDesc.setFriction(0.35), body), "obstacle");
+          for (const latOffset of guardLateralOffsetsM) {
+            const guardDesc = applyQuatIfSupported(
+              rapier.ColliderDesc.cuboid(0.28, 0.75, len * 0.51).setTranslation(
+                midX + lx * latOffset,
+                midY + 0.75,
+                midZ + lz * latOffset,
+              ),
+              quat,
+            );
+            registerCol(world.createCollider(guardDesc.setFriction(0.35), body), "obstacle");
+          }
         }
       }
     };
 
-    addRoadRibbonColliders(ENOSHIMA_R134_WEST_POINTS, 7.2, 6.95, (_segIdx, mx, mz) => {
+    addRoadRibbonColliders(ENOSHIMA_R134_WEST_POINTS, 7.2, [6.95, -6.95], (_segIdx, mx, mz) => {
       const distToJunction = Math.hypot(mx - junctionDeck.cx, mz - junctionDeck.cz);
       return distToJunction < 42.0;
     });
@@ -3991,7 +3992,7 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     addRoadRibbonColliders(
       ENOSHIMA_ISLAND_DRIVE_POINTS,
       6.2,
-      5.8,
+      [5.8],
       (segIdx) => segIdx === 4 || segIdx === 7,
     );
 

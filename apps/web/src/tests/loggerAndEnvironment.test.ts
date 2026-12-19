@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import * as THREE from "three";
+import mainSource from "../main.ts?raw";
 import { StructuredLogger, StructuredLogEntrySchema } from "../core/logger";
 import { WeatherSystem } from "../weather/weatherSystem";
 import { CarModel } from "../vehicle/carModel";
@@ -411,6 +412,83 @@ describe("StructuredLogger (Zod Schema) & TimeOfDay × WeatherCondition 直交�
     expect(stoppedChaseRelZ).toBeCloseTo(-6.5, 5);
     expect(highSpeedChaseRelZ).toBeCloseTo(-6.5, 5);
     expect(cameraController.camera.fov).toBeCloseTo(60, 5);
+  });
+
+  it("carModel.update 未実行状態でもコックピットカメラが現フレーム姿勢へ同期され、高速走行時に運転席シート後方へめり込まないことを保証する", () => {
+    const carModel = new CarModel();
+    const cameraController = new CameraController(16 / 9);
+    cameraController.setMode("cockpit");
+    const dt = 1 / 30;
+
+    // 前フレーム位置に carModel.group を据え置いた状態で 120 km/h 前進した次フレームの state を渡す
+    const prevPos = { x: 0, y: 0.48, z: 100.0 };
+    carModel.group.position.set(prevPos.x, prevPos.y, prevPos.z);
+    carModel.group.updateMatrixWorld(true);
+
+    const nextState = {
+      speedKmh: 120,
+      engineRpm: 4200,
+      gear: "D 5",
+      position: { x: 0, y: 0.48, z: 101.11 }, // 120 km/h × (1/30s) = +1.11m 前進
+      quaternion: { x: 0, y: 0, z: 0, w: 1 },
+      velocity: { x: 0, y: 0, z: 33.33 },
+      headingAngle: 0,
+      steeringAngle: 0,
+      pitchAngle: 0,
+      rollAngle: 0,
+      wheels: [],
+    };
+
+    // carModel.update より先に cameraController.update を呼んでも 1 フレーム遅延ゼロで運転席アイポイント (+0.06m) に一致する
+    cameraController.update(dt, nextState, carModel.group);
+    expect(cameraController.camera.position.x - nextState.position.x).toBeCloseTo(-0.38, 5);
+    expect(cameraController.camera.position.y - nextState.position.y).toBeCloseTo(1.13, 5);
+    expect(cameraController.camera.position.z - nextState.position.z).toBeCloseTo(0.06, 5);
+
+    // main.ts の描画ループでも carModel.update が cameraController.update より先に呼ばれることを機械検証
+    const carUpdateIdx = mainSource.indexOf("carModel.update(dt, vehicleState,");
+    const camUpdateIdx = mainSource.indexOf(
+      "cameraController.update(dt, vehicleState, carModel.group)",
+    );
+    expect(carUpdateIdx).toBeGreaterThan(-1);
+    expect(camUpdateIdx).toBeGreaterThan(-1);
+    expect(carUpdateIdx).toBeLessThan(camUpdateIdx);
+  });
+
+  it("InputManager の初回フリーマウス pointermove で movementX 非ゼロかつ clientX 大きな値でも clientX-0 暴発で視線が飛ばないことを保証する", () => {
+    const listeners = new Map<string, (ev: Event) => void>();
+    const fakeCanvas = {
+      style: { cursor: "" },
+      addEventListener: (type: string, fn: (ev: Event) => void) => {
+        listeners.set(type, fn);
+      },
+      removeEventListener: (type: string) => {
+        listeners.delete(type);
+      },
+    } as unknown as HTMLElement;
+
+    const input = new InputManager(fakeCanvas);
+    const deltas: Array<{ yaw: number; pitch: number }> = [];
+    input.onGazeDragDelta = (yaw, pitch) => {
+      deltas.push({ yaw, pitch });
+    };
+
+    const pointerMove = listeners.get("pointermove");
+    expect(pointerMove).toBeDefined();
+    // タイトル・同意画面解除後の初回移動: clientX=640, clientY=420 だが実移動量は movementX=2, movementY=-1
+    pointerMove?.({
+      pointerType: "mouse",
+      clientX: 640,
+      clientY: 420,
+      movementX: 2,
+      movementY: -1,
+    } as unknown as Event);
+
+    expect(deltas).toHaveLength(1);
+    // 640px ではなく 2px 分の微小変化のみ（|-2 * 0.0032| ≈ 0.0064 rad）であること
+    expect(Math.abs(deltas[0]!.yaw)).toBeLessThan(0.02);
+    expect(Math.abs(deltas[0]!.pitch)).toBeLessThan(0.02);
+    input.dispose();
   });
 
   it("モバイル縦持ち (Portrait: aspect < 1.0) では水平視野角狭窄を防ぐため垂直 FOV が自動拡大され、横持ち・PC (aspect >= 1.0) では 60° が厳密に維持されることを保証する", () => {

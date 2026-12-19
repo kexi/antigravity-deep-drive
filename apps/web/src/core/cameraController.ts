@@ -341,7 +341,22 @@ export class CameraController {
    *      人間の前庭動眼反射（VOR: Vestibulo-Ocular Reflex）を模した緩やかな視線安定化とスムーズなステアリング視線追従を行う。
    */
   private updateCockpitCamera(dt: number, state: VehicleState, carGroup: THREE.Group): void {
-    // 1. 現フレームの車体ワールド行列を即座に確定させ、車内パーツとの1フレーム遅延ジッターを根絶
+    // 1. 現フレームの車両物理姿勢を carGroup へ確実に同期してワールド行列を確定させる
+    // Why carGroup.position/quaternion も同期するか:
+    // 呼び出し側が誤って carModel.update() より前に cameraController.update() を呼んでも、
+    // 1フレーム前の古い車体位置にカメラが置かれて運転席シート・ヘッドレスト裏へめり込むのを構造的に防ぐため。
+    carGroup.position.set(state.position.x, state.position.y, state.position.z);
+    const hasQuaternion = state.quaternion !== undefined;
+    if (hasQuaternion && state.quaternion) {
+      carGroup.quaternion.set(
+        state.quaternion.x,
+        state.quaternion.y,
+        state.quaternion.z,
+        state.quaternion.w,
+      );
+    } else {
+      carGroup.rotation.set(0, state.headingAngle, 0);
+    }
     carGroup.updateMatrixWorld(true);
 
     // 2. ドライバー視点のアイポイント（日本の右ハンドル運転席の実寸位置 + 頭部・体幹回旋オフセット）

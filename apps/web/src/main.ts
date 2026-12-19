@@ -2972,6 +2972,9 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       );
       vehiclePhysics.resetPosition(activeSpawnTransform.position, activeSpawnTransform.yawRadians);
       carPos.copy(activeSpawnTransform.position);
+      vehicleState.position.x = activeSpawnTransform.position.x;
+      vehicleState.position.y = activeSpawnTransform.position.y;
+      vehicleState.position.z = activeSpawnTransform.position.z;
       carVelocity.set(0, 0, 0);
     }
 
@@ -2995,6 +2998,10 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
         cameraController.camera,
       );
     } else {
+      // Why cameraController.update より必ず先に carModel.update を実行するか:
+      // 先にカメラを更新すると 1 フレーム前の車体位置にカメラが配置され、走行速度に比例して
+      // カメラが運転席背もたれ・ヘッドレスト (z=-0.44..-0.515m) の後方へめり込み視界を塞ぐため。
+      carModel.update(dt, vehicleState, weatherSystem.rainIntensity);
       if (Math.abs(gazePan.deltaYawRad) > 1e-6 || Math.abs(gazePan.deltaPitchRad) > 1e-6) {
         cameraController.addGazeDelta(gazePan.deltaYawRad, gazePan.deltaPitchRad);
       }
@@ -3050,7 +3057,6 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
 
     if (!isWalkMode) {
       carModel.setWindshieldEnvironment(puddleEnvParams);
-      carModel.update(dt, vehicleState, weatherSystem.rainIntensity);
     }
 
     const fwdX = Math.sin(activeFocusYaw);

@@ -15,7 +15,7 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 70本）
+## 現行アーキテクチャ SSOT（Active: 71本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
 - [092-startup-large-data-consent-gate.md](./092-startup-large-data-consent-gate.md): 起動前 大容量データ通信確認ダイアログと超軽量エントリ分離（同意前 0 バイト遮断・3言語対応・次回省略保存）
@@ -61,6 +61,7 @@ trust_signals:
 - [064-intersection-sidewalk-continuity-and-arbitrary-angle-connectors.md](./064-intersection-sidewalk-continuity-and-arbitrary-angle-connectors.md): 交差点歩道の完全連続化・L字外周歩道・T字端キャップクリッピング・任意角度歩道コネクタ設計
 
 ### 車両・物理・当たり判定・コックピット
+- [093-cockpit-camera-one-frame-lag-seat-clipping-fix.md](./093-cockpit-camera-one-frame-lag-seat-clipping-fix.md): 走行中コックピット視点の 1 フレーム遅延による運転席シート・ヘッドレストめり込み修正（更新順序是正＋CameraController 構造的同期ガード）
 - [087-ai-traffic-rule-strict-compliance.md](./087-ai-traffic-rule-strict-compliance.md): AI（自動運転 & NPC 交通車両）交通規則完全遵守修正（赤停止線誤発進根絶・途中3D信号空間連携・事前合図・標識323/330先読み・停車TTC）
 - [085-autonomous-driving-ai-v2-stanley-ttc-rule-compliance.md](./085-autonomous-driving-ai-v2-stanley-ttc-rule-compliance.md): 自動運転AI v2（Stanley×Pure Pursuit×曲率FF・予測TTC/AEB・完全法規準拠・勾配/路面適応・走行スタイル）
 - [080-npc-vehicle-physical-collision-system.md](./080-npc-vehicle-physical-collision-system.md): NPC 交通車両との Rapier 3D 物理衝突判定システム（キネマティックコライダー・ルーフ乗り上げ防止・ハザード停止・衝撃音連携）

@@ -366,6 +366,9 @@ export class InputManager {
         return;
       }
 
+      let dx = 0;
+      let dy = 0;
+
       if (isTouchPointer) {
         const isNotTrackingThisTouch = !(
           this.isPointerLooking &&
@@ -374,6 +377,8 @@ export class InputManager {
         if (isNotTrackingThisTouch) {
           return;
         }
+        dx = e.clientX - this.lastPointerX;
+        dy = e.clientY - this.lastPointerY;
       } else {
         // Escape キーでフリーマウス視線追従が一時停止されている場合は、ボタン押下なしのカーソル移動で視線を変えない
         const isFreeMouseBlockedByEscape = this.isFreeMouseLookPaused && !this.isPointerLooking;
@@ -387,25 +392,30 @@ export class InputManager {
           typeof e.movementX === "number" &&
           typeof e.movementY === "number" &&
           (e.movementX !== 0 || e.movementY !== 0);
-        const needsBaselineInit =
-          !this.isPointerLooking && !this.hasFreeMouseBaseline && !hasNativeMovement;
-        if (needsBaselineInit) {
-          // Why not 初回 pointermove からいきなり clientX - 0 を計算しないか:
-          // HUDボタン等からキャンバスへマウスが入った最初の1フレーム目で基準座標が (0, 0) だと視線が大きく飛ぶため
+        const isFirstFreeMouseEvent = !this.isPointerLooking && !this.hasFreeMouseBaseline;
+        if (isFirstFreeMouseEvent) {
+          // Why not 初回 pointermove で clientX - lastPointerX (= clientX - 0) を使わないか:
+          // HUD/タイトル/確認ダイアログ解除直後の初回 pointermove で基準座標が (0, 0) のままだと、
+          // movementX が非ゼロでも rawDx = clientX (例: +640px) が優先されて視線が後方へ大きく飛ぶため、
+          // 初回は基準座標を確定しつつ native movementX/Y のみ採用する。
           this.lastPointerX = e.clientX;
           this.lastPointerY = e.clientY;
           this.hasFreeMouseBaseline = true;
-          return;
+          if (!hasNativeMovement) {
+            return;
+          }
+          dx = e.movementX;
+          dy = e.movementY;
+        } else {
+          const rawDx = e.clientX - this.lastPointerX;
+          const rawDy = e.clientY - this.lastPointerY;
+          const hasClientDelta = rawDx !== 0 || rawDy !== 0;
+          const fallbackMoveX = typeof e.movementX === "number" ? e.movementX : 0;
+          const fallbackMoveY = typeof e.movementY === "number" ? e.movementY : 0;
+          dx = hasClientDelta ? rawDx : fallbackMoveX;
+          dy = hasClientDelta ? rawDy : fallbackMoveY;
         }
       }
-
-      const rawDx = e.clientX - this.lastPointerX;
-      const rawDy = e.clientY - this.lastPointerY;
-      const hasClientDelta = rawDx !== 0 || rawDy !== 0;
-      const fallbackMoveX = typeof e.movementX === "number" ? e.movementX : 0;
-      const fallbackMoveY = typeof e.movementY === "number" ? e.movementY : 0;
-      const dx = hasClientDelta ? rawDx : fallbackMoveX;
-      const dy = hasClientDelta ? rawDy : fallbackMoveY;
 
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
@@ -779,7 +789,10 @@ export class InputManager {
     if (isMissingDoc) {
       return false;
     }
-    return document.querySelector("#title-screen-overlay:not(.is-hidden)") !== null;
+    return (
+      document.querySelector("#title-screen-overlay:not(.is-hidden)") !== null ||
+      document.querySelector("#data-consent-overlay:not(.is-hidden)") !== null
+    );
   }
 
   /**
