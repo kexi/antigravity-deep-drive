@@ -132,9 +132,12 @@ export interface UiTranslationDictionary {
   enoshimaViewpointSeaCandleSummit: string;
   enoshimaViewpointChigogafuchiIwaya: string;
   enoshimaViewpointYachtHarbor: string;
+  enoshimaDriveR134Kamakura: string;
   enoshimaDriveR134Koshigoe: string;
   enoshimaDriveOhashi: string;
   enoshimaDriveParking: string;
+  enoshimaDriveHarbor: string;
+  enoshimaDriveHint: string;
   enoshimaWalkHint: string;
   plateauRoadMvtBtn: string;
   panelGazePrefix: string;
@@ -1248,10 +1251,13 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     enoshimaViewpointSeaCandleSummit: "9: シーキャンドル",
     enoshimaViewpointChigogafuchiIwaya: "0: 稚児ヶ淵",
     enoshimaViewpointYachtHarbor: "-: ヨット港",
+    enoshimaDriveR134Kamakura: "🚗 鎌倉高校前",
     enoshimaDriveR134Koshigoe: "🚗 R134腰越",
     enoshimaDriveOhashi: "🚗 江の島大橋",
     enoshimaDriveParking: "🚗 島駐車場",
-    enoshimaWalkHint: "WASD 移動 · Shift 走る · 1-0/- 視点",
+    enoshimaDriveHarbor: "🚗 湘南ヨット港",
+    enoshimaDriveHint: "WASD 運転 · C 視点/歩行",
+    enoshimaWalkHint: "WASD 移動 · Shift 走る · 1-0/- 視点 · C 運転",
     plateauRoadMvtBtn: "全道路MVT (23区・鎌倉・藤沢)",
     panelGazePrefix: "視線 (Gaze) [マウス移動 / L·Rスティック / V] — ",
     gazeForwardBtn: "正面 [V]",
@@ -1512,10 +1518,13 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     enoshimaViewpointSeaCandleSummit: "9: Sea Candle",
     enoshimaViewpointChigogafuchiIwaya: "0: Chigogafuchi",
     enoshimaViewpointYachtHarbor: "-: Yacht Harbor",
+    enoshimaDriveR134Kamakura: "🚗 Kamakura R134",
     enoshimaDriveR134Koshigoe: "🚗 R134 Koshigoe",
     enoshimaDriveOhashi: "🚗 Ohashi Bridge",
     enoshimaDriveParking: "🚗 Island Lot",
-    enoshimaWalkHint: "WASD Walk · Shift Sprint · 1-0/- Views",
+    enoshimaDriveHarbor: "🚗 Yacht Harbor",
+    enoshimaDriveHint: "WASD Drive · C View/Walk",
+    enoshimaWalkHint: "WASD Walk · Shift Sprint · 1-0/- Views · C Drive",
     plateauRoadMvtBtn: "All Roads MVT (23W · Kamakura · Fujisawa)",
     panelGazePrefix: "Driver Gaze [Mouse / L·R-Stick / V] — ",
     gazeForwardBtn: "Front [V]",
@@ -1776,10 +1785,13 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     enoshimaViewpointSeaCandleSummit: "9: 海烛展望塔",
     enoshimaViewpointChigogafuchiIwaya: "0: 稚儿渊",
     enoshimaViewpointYachtHarbor: "-: 游艇港",
+    enoshimaDriveR134Kamakura: "🚗 镰仓高校前",
     enoshimaDriveR134Koshigoe: "🚗 R134腰越",
     enoshimaDriveOhashi: "🚗 江之岛大桥",
     enoshimaDriveParking: "🚗 岛停车场",
-    enoshimaWalkHint: "WASD 移动 · Shift 奔跑 · 1-0/- 视角",
+    enoshimaDriveHarbor: "🚗 湘南游艇港",
+    enoshimaDriveHint: "WASD 驾驶 · C 视角/步行",
+    enoshimaWalkHint: "WASD 移动 · Shift 奔跑 · 1-0/- 视角 · C 驾驶",
     plateauRoadMvtBtn: "全道路MVT (23区・镰仓・藤泽)",
     panelGazePrefix: "视线 (Gaze) [鼠标移动 / 左右摇杆 / V] — ",
     gazeForwardBtn: "正前 [V]",
@@ -2655,6 +2667,10 @@ export function applyDocumentTranslations(
     dict.enoshimaViewpointYachtHarbor,
   );
   setText(
+    '#enoshima-drive-warp-buttons [data-enoshima-drive="r134_kamakura"]',
+    dict.enoshimaDriveR134Kamakura,
+  );
+  setText(
     '#enoshima-drive-warp-buttons [data-enoshima-drive="r134_koshigoe"]',
     dict.enoshimaDriveR134Koshigoe,
   );
@@ -2666,7 +2682,11 @@ export function applyDocumentTranslations(
     '#enoshima-drive-warp-buttons [data-enoshima-drive="enoshima_parking"]',
     dict.enoshimaDriveParking,
   );
-  setText("#enoshima-walk-hint", dict.enoshimaWalkHint);
+  setText(
+    '#enoshima-drive-warp-buttons [data-enoshima-drive="enoshima_harbor"]',
+    dict.enoshimaDriveHarbor,
+  );
+  setText("#enoshima-walk-hint", dict.enoshimaDriveHint);
   setText('#plateau-mode-buttons button[data-plateau-road-mvt="toggle"]', dict.plateauRoadMvtBtn);
 
   setText("#gaze-panel-prefix", dict.panelGazePrefix);

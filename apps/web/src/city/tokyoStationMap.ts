@@ -61,8 +61,8 @@ import {
   getPlateauBuildingsForMap,
   getPlateauWaterBodies,
   getRelativeTerrainDisplacement,
+  resolveVehicleSpawnY,
   sampleShibuyaTerrainY,
-  sampleWorldGroundY,
   SHIBUYA_PLATEAU_BUILDINGS,
 } from "../openData/gsiPlateauLoader";
 import { EnoshimaSceneBuilder } from "./enoshimaSceneBuilder";
@@ -919,16 +919,16 @@ export class TokyoStationMap {
     const def = getDriveAreaDefinition(area);
     const spawnX = def.spawnLocal.x;
     const spawnZ = def.spawnLocal.z;
-    const groundY =
+    const spawnY =
       area === "shibuya"
-        ? sampleShibuyaTerrainY(spawnX, spawnZ)
+        ? sampleShibuyaTerrainY(spawnX, spawnZ) + def.spawnGroundOffsetY
         : area === "enoshima"
-          ? sampleWorldGroundY(spawnX, spawnZ)
-          : 0;
+          ? resolveVehicleSpawnY(spawnX, spawnZ, def.spawnGroundOffsetY)
+          : def.spawnGroundOffsetY;
     return {
       area: def.id,
       areaLabel: def.labelJa,
-      position: new THREE.Vector3(spawnX, groundY + def.spawnGroundOffsetY, spawnZ),
+      position: new THREE.Vector3(spawnX, spawnY, spawnZ),
       yawRadians: def.spawnYawRadians,
     };
   }
@@ -943,6 +943,16 @@ export class TokyoStationMap {
     // Why 初期 visible = false にするか: 大東京走行中（44km 北側）に相模湾 10km 水面や踏切群を余分に描画・シャドウ収集しないため。
     builder.group.visible = false;
     builder.attachPhysics(this.physicsWorld, this.rapier);
+    // Why drivable/obstacle ハンドルを登録するか:
+    // VehiclePhysics.wheelRaycastFilter は未登録の y > 0.2m コライダーを垂直構造物とみなして除外するため、
+    // 標高 y=2.1..10.2m の R134・江の島大橋・駐車場・湘南港岸壁を走行可能面へ明示登録し、ガードレールを障害物へ分離する。
+    for (const handle of builder.getDrivableColliderHandles()) {
+      this.drivableColliderHandles.push(handle);
+    }
+    for (const handle of builder.getObstacleColliderHandles()) {
+      this.obstacleColliderHandles.push(handle);
+    }
+    this.notifyObstacleCollidersChanged();
     this.enoshimaSceneBuilder = builder;
     this.group.add(builder.group);
   }

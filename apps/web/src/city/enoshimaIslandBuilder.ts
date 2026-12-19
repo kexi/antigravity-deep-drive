@@ -7,6 +7,9 @@ import {
   ENOSHIMA_BRIDGE_SPEC,
   ENOSHIMA_COASTAL_FLOORS,
   ENOSHIMA_CROSSING_LOCAL,
+  ENOSHIMA_DRIVE_DECK_PLATFORMS_REL,
+  ENOSHIMA_ISLAND_DRIVE_POINTS,
+  ENOSHIMA_R134_WEST_POINTS,
   getEnoshimaOpenData,
   sampleEnoshimaBridgeY,
   sampleEnoshimaTerrainY,
@@ -79,41 +82,58 @@ function makeSpawn(
 }
 
 /**
- * ドライブモード用ワープ・スポーン地点 SSOT（アンカー相対 & ワールド座標）。
+ * ドライブモード用ワープ・スポーン地点 SSOT（アンカー相対 & ワールド座標、日本の左側通行準拠）。
  */
 export const ENOSHIMA_PHASE2_SPAWNS: Readonly<Record<string, EnoshimaSpawnTransform>> = {
+  r134_kamakura: makeSpawn(
+    "r134_kamakura",
+    "国道134号・鎌倉高校前",
+    45.0,
+    10.2,
+    14.0,
+    -Math.PI * 0.5,
+  ),
   r134_koshigoe: makeSpawn(
     "r134_koshigoe",
     "国道134号・腰越",
-    -810.0,
-    5.2,
-    -143.0,
-    Math.atan2(-912, -44),
+    -729.3,
+    5.8,
+    79.4,
+    Math.atan2(-180, 50),
   ),
   bridge_north_approach: makeSpawn(
     "bridge_north_approach",
     "江の島大橋 北詰",
-    BRIDGE_NORTH_REL.x + BRIDGE_EAST_X * 6.5,
-    3.6,
-    BRIDGE_NORTH_REL.y + BRIDGE_EAST_Z * 6.5,
+    BRIDGE_NORTH_REL.x + BRIDGE_EAST_X * 4.1,
+    3.55,
+    BRIDGE_NORTH_REL.y + BRIDGE_EAST_Z * 4.1,
     BRIDGE_YAW_RAD,
   ),
   enoshima_ohashi_mid: makeSpawn(
     "enoshima_ohashi_mid",
     "江の島大橋 中央",
-    (BRIDGE_NORTH_REL.x + BRIDGE_SOUTH_REL.x) * 0.5 + BRIDGE_EAST_X * 6.5,
-    ENOSHIMA_BRIDGE_SPEC.crestElevationM + 0.1,
-    (BRIDGE_NORTH_REL.y + BRIDGE_SOUTH_REL.y) * 0.5 + BRIDGE_EAST_Z * 6.5,
+    (BRIDGE_NORTH_REL.x + BRIDGE_SOUTH_REL.x) * 0.5 + BRIDGE_EAST_X * 4.1,
+    ENOSHIMA_BRIDGE_SPEC.crestElevationM + 0.05,
+    (BRIDGE_NORTH_REL.y + BRIDGE_SOUTH_REL.y) * 0.5 + BRIDGE_EAST_Z * 4.1,
     BRIDGE_YAW_RAD,
   ),
   enoshima_spa_parking: makeSpawn(
     "enoshima_spa_parking",
     "えのすぱ駐車場",
-    -1767.5,
-    3.0,
-    578.1,
-    // 北北東（双子橋・片瀬湾・湘南海岸側）へ向ける（#54）
-    BRIDGE_YAW_RAD + Math.PI,
+    -1782.0,
+    2.92,
+    575.6,
+    // 駐車場中央メインドライブウェイ東行き左車線（前方に湘南港ヨットハーバーへのシーサイド道路）
+    Math.PI * 0.5,
+  ),
+  enoshima_harbor: makeSpawn(
+    "enoshima_harbor",
+    "湘南港ヨットハーバー",
+    -1535.0,
+    2.1,
+    793.0,
+    // 北岸壁プロムナード東向き（すぐ右手に係留ヨット群・赤白防波堤灯台・相模湾）
+    Math.PI * 0.5,
   ),
 };
 
@@ -150,24 +170,81 @@ const COORDS = {
   koshigoeWest: [-810.0, -143.0] as const,
 };
 
-const R134_WEST_POINTS: ReadonlyArray<readonly [number, number, number]> = [
-  [-240.0, 10.2, 11.4],
-  [-460.0, 7.6, -32.0],
-  [-650.0, 5.8, -86.0],
-  [-810.0, 5.0, -143.0],
-  [-1080.0, 4.4, -188.0],
-  [-1360.0, 3.9, -180.0],
-  [-1580.0, 3.6, -138.0],
-  [BRIDGE_NORTH_REL.x, 3.5, BRIDGE_NORTH_REL.y],
-  [-1950.0, 3.2, -135.0],
-  [-2220.0, 3.0, -210.0],
-];
-
 interface BobbingYachtSlot {
   readonly group: THREE.Group;
   readonly baseY: number;
   readonly phase: number;
   readonly baseRoll: number;
+}
+
+interface CoastalTrafficCarSlot {
+  readonly group: THREE.Group;
+  readonly paint: number;
+  readonly useVan: boolean;
+  readonly route: ReadonlyArray<readonly [number, number, number]>;
+  readonly cumulativeLens: readonly number[];
+  readonly totalLen: number;
+  readonly direction: 1 | -1;
+  readonly laneOffsetM: number;
+  readonly speedMps: number;
+  readonly phaseOffsetM: number;
+}
+
+function buildPolylineCumulativeLengths(points: ReadonlyArray<readonly [number, number, number]>): {
+  cumulativeLens: number[];
+  totalLen: number;
+} {
+  const cumulativeLens: number[] = [0];
+  let totalLen = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1]!;
+    const curr = points[i]!;
+    totalLen += Math.hypot(curr[0] - prev[0], curr[2] - prev[2]);
+    cumulativeLens.push(totalLen);
+  }
+  return { cumulativeLens, totalLen };
+}
+
+function sampleCoastalTrafficPose(
+  slot: CoastalTrafficCarSlot,
+  elapsedSec: number,
+): { x: number; y: number; z: number; yaw: number; pitch: number } {
+  const rawDist = (slot.phaseOffsetM + elapsedSec * slot.speedMps) % slot.totalLen;
+  const routeDist = slot.direction === 1 ? rawDist : slot.totalLen - rawDist;
+  let segIdx = 0;
+  for (let i = 0; i < slot.cumulativeLens.length - 1; i += 1) {
+    if (routeDist >= slot.cumulativeLens[i]! && routeDist <= slot.cumulativeLens[i + 1]!) {
+      segIdx = i;
+      break;
+    }
+  }
+  const a = slot.route[segIdx]!;
+  const b = slot.route[segIdx + 1]!;
+  const segStart = slot.cumulativeLens[segIdx]!;
+  const segLen = Math.max(1e-4, slot.cumulativeLens[segIdx + 1]! - segStart);
+  const t = Math.max(0, Math.min(1, (routeDist - segStart) / segLen));
+
+  const cx = a[0] + (b[0] - a[0]) * t;
+  const cy = a[1] + (b[1] - a[1]) * t;
+  const cz = a[2] + (b[2] - a[2]) * t;
+
+  const dx = (b[0] - a[0]) * slot.direction;
+  const dy = (b[1] - a[1]) * slot.direction;
+  const dz = (b[2] - a[2]) * slot.direction;
+  const invLen = 1 / Math.max(1e-4, Math.hypot(dx, dz));
+  const tx = dx * invLen;
+  const tz = dz * invLen;
+  // 右手系 (+X=東, +Y=上, +Z=南) で進行方向 (tx, tz) に対する左側ベクトル = (tz, -tx)
+  const leftX = tz;
+  const leftZ = -tx;
+
+  return {
+    x: cx + leftX * slot.laneOffsetM,
+    y: cy,
+    z: cz + leftZ * slot.laneOffsetM,
+    yaw: Math.atan2(tx, tz),
+    pitch: -Math.atan2(dy, segLen),
+  };
 }
 
 interface LandmarkPlacement {
@@ -386,6 +463,7 @@ export class EnoshimaIslandBuilder {
   private readonly fallbackForestGroup = new THREE.Group();
   private readonly archKitGroup = new THREE.Group();
   private readonly parkedCarsGroup = new THREE.Group();
+  private readonly coastalTrafficGroup = new THREE.Group();
   private readonly bobbingYachts: BobbingYachtSlot[] = [];
   private readonly lampEmissiveMats: THREE.MeshStandardMaterial[] = [];
   private readonly shopEmissiveMats: THREE.MeshStandardMaterial[] = [];
@@ -423,6 +501,8 @@ export class EnoshimaIslandBuilder {
   private readonly marinaLampAnchors: Array<{ x: number; y: number; z: number; yaw: number }> = [];
   private readonly parkedCarSlots: Array<{ group: THREE.Group; paint: number; useVan: boolean }> =
     [];
+  private readonly coastalTrafficSlots: CoastalTrafficCarSlot[] = [];
+  private ohashiRoutePoints: Array<readonly [number, number, number]> = [];
   private readonly forestEvergreenMatrices: THREE.Matrix4[] = [];
   private readonly forestPineMatrices: THREE.Matrix4[] = [];
   private demDetailTexture: THREE.CanvasTexture | null = null;
@@ -442,6 +522,8 @@ export class EnoshimaIslandBuilder {
   private physicsWorldRef: RAPIER.World | null = null;
   private physicsBody: RAPIER.RigidBody | null = null;
   private physicsColliders: RAPIER.Collider[] = [];
+  private drivableColliderHandles: number[] = [];
+  private obstacleColliderHandles: number[] = [];
 
   constructor(options: EnoshimaIslandBuilderOptions = {}) {
     this.group = new THREE.Group();
@@ -456,6 +538,7 @@ export class EnoshimaIslandBuilder {
     this.fallbackForestGroup.name = "EnoshimaFallbackForest";
     this.archKitGroup.name = "EnoshimaArchitectureKitGroup";
     this.parkedCarsGroup.name = "EnoshimaSpaParkedCars";
+    this.coastalTrafficGroup.name = "EnoshimaCoastalTraffic";
 
     this.group.add(this.demTerrainGroup);
     this.group.add(this.fallbackLandmarksGroup);
@@ -465,10 +548,12 @@ export class EnoshimaIslandBuilder {
     this.group.add(this.fallbackForestGroup);
     this.group.add(this.archKitGroup);
     this.group.add(this.parkedCarsGroup);
+    this.group.add(this.coastalTrafficGroup);
 
     this.buildDemTerrain();
     this.buildRoute134Extension();
     this.buildTwinSeaBridges();
+    this.buildCoastalTraffic();
     this.buildKataseGatewayAndSubana();
     this.buildNakamiseAndShrinePaths();
     this.buildSeaCandleGardenTerrace();
@@ -738,11 +823,35 @@ export class EnoshimaIslandBuilder {
         y = Math.min(y, 1.35);
       }
 
-      // えのすぱ駐車場
+      // えのすぱ駐車場・片瀬大橋北詰ジャンクション広場
       const inSpaParking =
         Math.abs(xRel - COORDS.spaParking[0]) < 50 && Math.abs(zRel - COORDS.spaParking[1]) < 34;
       if (inSpaParking) {
         y = Math.min(y, 1.35);
+      }
+      const junctionDeck = ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction;
+      const inKataseJunction =
+        Math.abs(xRel - junctionDeck.cx) < junctionDeck.halfX + 6 &&
+        Math.abs(zRel - junctionDeck.cz) < junctionDeck.halfZ + 6;
+      if (inKataseJunction) {
+        y = Math.min(y, junctionDeck.topY - 1.0);
+      }
+
+      // 国道134号西延長・島内シーサイドドライブ道路下の DEM 突き抜け防止
+      for (const roadPts of [ENOSHIMA_R134_WEST_POINTS, ENOSHIMA_ISLAND_DRIVE_POINTS]) {
+        for (let rIdx = 0; rIdx < roadPts.length - 1; rIdx += 1) {
+          const rA = roadPts[rIdx]!;
+          const rB = roadPts[rIdx + 1]!;
+          const { dist, t } = distToSegment2D(xRel, zRel, rA[0], rA[2], rB[0], rB[2]);
+          if (dist < 16) {
+            const roadY = rA[1] + (rB[1] - rA[1]) * t;
+            const carveY = roadY - 0.85;
+            if (y > carveY) {
+              const blend = smoothstepRange(8, 16, dist);
+              y = carveY + (y - carveY) * blend;
+            }
+          }
+        }
       }
 
       // 湘南港マリーナ水面（浮き桟橋と係留ヨットの間へ海面を通す）
@@ -977,7 +1086,9 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
   }
 
   private buildRoute134Extension(): void {
-    const roadGeo = this.trackGeo(buildRibbonGeometry(R134_WEST_POINTS, 6.2, 0.08));
+    // 視覚メッシュは xRel = -245.0（Route134Carriageway 西端）から開始して Z-fighting 無しでシームレス接続
+    const r134VisualPts = ENOSHIMA_R134_WEST_POINTS.slice(1);
+    const roadGeo = this.trackGeo(buildRibbonGeometry(r134VisualPts, 6.4, 0.08));
     const roadMat = this.trackMat(
       createEnoshimaStandardMaterial(this.textures.asphalt, {
         repeatX: 1,
@@ -994,7 +1105,7 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     // オレンジ中央線
     const centerGeo = this.trackGeo(
       buildRibbonGeometry(
-        R134_WEST_POINTS.map(([x, y, z]) => [x, y + 0.025, z] as const),
+        r134VisualPts.map(([x, y, z]) => [x, y + 0.025, z] as const),
         0.13,
         0.2,
       ),
@@ -1005,6 +1116,156 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       }),
     );
     this.group.add(new THREE.Mesh(centerGeo, centerMat));
+
+    // R134 西延長の両路肩白線
+    const shoulderWhiteMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd8dad6,
+        roughness: 0.84,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+    const buildOffsetPolyline = (
+      pts: ReadonlyArray<readonly [number, number, number]>,
+      lateralOffsetM: number,
+      yOffsetM: number,
+    ): Array<readonly [number, number, number]> =>
+      pts.map(([cx, cy, cz], idx) => {
+        const prev = pts[Math.max(0, idx - 1)]!;
+        const next = pts[Math.min(pts.length - 1, idx + 1)]!;
+        const tx = next[0] - prev[0];
+        const tz = next[2] - prev[2];
+        const len = Math.max(1e-4, Math.hypot(tx, tz));
+        // 進行方向に対する左側ベクトル = (tz/len, -tx/len)
+        const lx = tz / len;
+        const lz = -tx / len;
+        return [cx + lx * lateralOffsetM, cy + yOffsetM, cz + lz * lateralOffsetM] as const;
+      });
+
+    for (const sideOffset of [-5.2, 5.2]) {
+      const shoulderMesh = new THREE.Mesh(
+        this.trackGeo(
+          buildRibbonGeometry(buildOffsetPolyline(r134VisualPts, sideOffset, 0.022), 0.1, 0.12),
+        ),
+        shoulderWhiteMat,
+      );
+      this.group.add(shoulderMesh);
+    }
+
+    // 片瀬・江の島大橋北詰ジャンクション広場（R134 西延長 ↔ 江の島大橋の広幅接続面）
+    const junctionDeck = ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction;
+    const junctionGeo = this.trackGeo(
+      new THREE.BoxGeometry(junctionDeck.halfX * 2, 1.4, junctionDeck.halfZ * 2),
+    );
+    const junctionApron = new THREE.Mesh(junctionGeo, roadMat);
+    junctionApron.name = "KataseBridgeJunctionApron";
+    junctionApron.position.set(junctionDeck.cx, junctionDeck.topY - 0.7, junctionDeck.cz);
+    junctionApron.receiveShadow = true;
+    this.group.add(junctionApron);
+
+    // 島内連続シーサイドドライブ道路（江の島大橋南詰 → えのすぱ駐車場 → 湘南港ヨットハーバー北岸壁）
+    const islandRoadGeo = this.trackGeo(
+      buildRibbonGeometry(ENOSHIMA_ISLAND_DRIVE_POINTS, 5.4, 0.08),
+    );
+    const islandRoad = new THREE.Mesh(islandRoadGeo, roadMat);
+    islandRoad.name = "EnoshimaIslandSeasideDrive";
+    islandRoad.receiveShadow = true;
+    this.group.add(islandRoad);
+
+    const islandCenter = new THREE.Mesh(
+      this.trackGeo(
+        buildRibbonGeometry(
+          ENOSHIMA_ISLAND_DRIVE_POINTS.map(([x, y, z]) => [x, y + 0.024, z] as const),
+          0.11,
+          0.2,
+        ),
+      ),
+      centerMat,
+    );
+    this.group.add(islandCenter);
+
+    for (const sideOffset of [-4.4, 4.4]) {
+      const islandShoulder = new THREE.Mesh(
+        this.trackGeo(
+          buildRibbonGeometry(
+            buildOffsetPolyline(ENOSHIMA_ISLAND_DRIVE_POINTS, sideOffset, 0.02),
+            0.09,
+            0.12,
+          ),
+        ),
+        shoulderWhiteMat,
+      );
+      this.group.add(islandShoulder);
+    }
+
+    // 島内シーサイド道路の海側（北東側）ガードレール視覚メッシュ（駐車場横断区間は開放）
+    const guardrailMat = this.trackMat(
+      createEnoshimaStandardMaterial(this.textures.galvanizedMetal, {
+        colorOverride: 0xd0d4d8,
+        roughnessOverride: 0.52,
+        metalnessOverride: 0.42,
+      }),
+    );
+    const addSeaGuardrailForPoints = (
+      pts: ReadonlyArray<readonly [number, number, number]>,
+      lateralOffsetM: number,
+      skipSegmentPredicate: (segIdx: number, midX: number, midZ: number) => boolean,
+    ): void => {
+      const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.055, 0.06, 0.92, 6));
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const a = pts[i]!;
+        const b = pts[i + 1]!;
+        const midX = (a[0] + b[0]) * 0.5;
+        const midZ = (a[2] + b[2]) * 0.5;
+        if (skipSegmentPredicate(i, midX, midZ)) {
+          continue;
+        }
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const dz = b[2] - a[2];
+        const len = Math.hypot(dx, dz);
+        if (len < 2.0) {
+          continue;
+        }
+        const lx = dz / len;
+        const lz = -dx / len;
+        const yaw = Math.atan2(dx, dz);
+        const pitch = Math.atan2(dy, len);
+        const railGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.28, len));
+        const rail = new THREE.Mesh(railGeo, guardrailMat);
+        rail.position.set(
+          midX + lx * lateralOffsetM,
+          (a[1] + b[1]) * 0.5 + 0.64,
+          midZ + lz * lateralOffsetM,
+        );
+        rail.rotation.order = "YXZ";
+        rail.rotation.set(-pitch, yaw, 0);
+        this.group.add(rail);
+
+        const postCount = Math.max(2, Math.floor(len / 8));
+        for (let k = 0; k <= postCount; k += 1) {
+          const u = k / postCount;
+          const post = new THREE.Mesh(postGeo, guardrailMat);
+          post.position.set(
+            a[0] + dx * u + lx * lateralOffsetM,
+            a[1] + dy * u + 0.46,
+            a[2] + dz * u + lz * lateralOffsetM,
+          );
+          this.group.add(post);
+        }
+      }
+    };
+    addSeaGuardrailForPoints(r134VisualPts, 6.25, (_segIdx, mx, mz) => {
+      const distToJunction = Math.hypot(mx - junctionDeck.cx, mz - junctionDeck.cz);
+      return distToJunction < 42.0;
+    });
+    addSeaGuardrailForPoints(
+      ENOSHIMA_ISLAND_DRIVE_POINTS,
+      5.25,
+      (segIdx) => segIdx === 4 || segIdx === 7,
+    );
 
     // 片瀬東浜・西浜の連続砂浜ゾーン（ジオメトリに水平回転を焼き込み +Y 法線保証）
     const sandMat = this.trackMat(
@@ -1053,6 +1314,7 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       ohashiPts.push([cx + BRIDGE_EAST_X * 6.5, archY, cz + BRIDGE_EAST_Z * 6.5]);
       bentenPts.push([cx - BRIDGE_EAST_X * 7.8, archY + 0.08, cz - BRIDGE_EAST_Z * 7.8]);
     }
+    this.ohashiRoutePoints = ohashiPts;
 
     // 江の島大橋（車道）
     const ohashiMat = this.trackMat(
@@ -2584,7 +2846,7 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       }
     }
 
-    // 駐車場照明ポール & ヤシプランター
+    // 駐車場照明ポールを駐車枠外縁（北側・南側）へ配置し中央 28m ドライブウェイを完全開放
     const poleMat = this.trackMat(
       createEnoshimaStandardMaterial(this.textures.galvanizedMetal, {
         colorOverride: 0xc2c8ce,
@@ -2600,16 +2862,18 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       }),
     );
     this.lampEmissiveMats.push(pGlobeMat);
-    for (const px of [-24, 0, 24]) {
-      const pole = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.08, 0.12, 6.2, 8)),
-        poleMat,
-      );
-      pole.position.set(COORDS.spaParking[0] + px, 6.0, COORDS.spaParking[1]);
-      this.group.add(pole);
-      const lamp = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.26, 8, 8)), pGlobeMat);
-      lamp.position.set(COORDS.spaParking[0] + px, 9.1, COORDS.spaParking[1]);
-      this.group.add(lamp);
+    for (const pzOffset of [-25.5, 25.5]) {
+      for (const px of [-24, 0, 24]) {
+        const pole = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(0.08, 0.12, 6.2, 8)),
+          poleMat,
+        );
+        pole.position.set(COORDS.spaParking[0] + px, 6.0, COORDS.spaParking[1] + pzOffset);
+        this.group.add(pole);
+        const lamp = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.26, 8, 8)), pGlobeMat);
+        lamp.position.set(COORDS.spaParking[0] + px, 9.1, COORDS.spaParking[1] + pzOffset);
+        this.group.add(lamp);
+      }
     }
     this.palmAnchors.push({
       x: COORDS.spaParking[0] - 38,
@@ -2664,7 +2928,16 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
         const nearZuishin = Math.hypot(x - COORDS.zuishinmon[0], z - COORDS.zuishinmon[1]) < 28;
         const nearHetsu = Math.hypot(x - COORDS.hetsumiya[0], z - COORDS.hetsumiya[1]) < 26;
         const nearNakatsu = Math.hypot(x - COORDS.nakatsumiya[0], z - COORDS.nakatsumiya[1]) < 24;
-        if (nearSeaCandle || nearZuishin || nearHetsu || nearNakatsu) {
+        let nearIslandDrive = false;
+        for (let rIdx = 0; rIdx < ENOSHIMA_ISLAND_DRIVE_POINTS.length - 1; rIdx += 1) {
+          const rA = ENOSHIMA_ISLAND_DRIVE_POINTS[rIdx]!;
+          const rB = ENOSHIMA_ISLAND_DRIVE_POINTS[rIdx + 1]!;
+          if (distToSegment2D(x, z, rA[0], rA[2], rB[0], rB[2]).dist < 18) {
+            nearIslandDrive = true;
+            break;
+          }
+        }
+        if (nearSeaCandle || nearZuishin || nearHetsu || nearNakatsu || nearIslandDrive) {
           continue;
         }
         if (rng() < 0.25) {
@@ -3239,12 +3512,108 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     }
   }
 
+  private buildCoastalTraffic(): void {
+    const r134Route = ENOSHIMA_R134_WEST_POINTS.slice(1);
+    const r134Meta = buildPolylineCumulativeLengths(r134Route);
+    const ohashiMeta = buildPolylineCumulativeLengths(this.ohashiRoutePoints);
+
+    const paints = [
+      0xf1f5f9, 0x1f2937, 0xb8c0c8, 0x8b2c22, 0x1e4e6e, 0xd8cdb8, 0x2f3b4a, 0xe2e8f0, 0x5c3b2e,
+      0x34495e,
+    ];
+    const fallbackBodyGeo = this.trackGeo(new THREE.BoxGeometry(1.78, 0.72, 4.35));
+    const fallbackCabinGeo = this.trackGeo(new THREE.BoxGeometry(1.62, 0.62, 2.2));
+    const fallbackGlassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.14, metalness: 0.72 }),
+    );
+
+    const spawnTrafficSlot = (
+      route: ReadonlyArray<readonly [number, number, number]>,
+      meta: { cumulativeLens: number[]; totalLen: number },
+      direction: 1 | -1,
+      laneOffsetM: number,
+      speedMps: number,
+      phaseRatio: number,
+      index: number,
+    ): void => {
+      if (meta.totalLen < 20) {
+        return;
+      }
+      const paint = paints[index % paints.length]!;
+      const group = new THREE.Group();
+      const bodyMat = this.trackMat(
+        new THREE.MeshStandardMaterial({ color: paint, roughness: 0.28, metalness: 0.42 }),
+      );
+      const body = new THREE.Mesh(fallbackBodyGeo, bodyMat);
+      body.position.y = 0.68;
+      body.castShadow = true;
+      group.add(body);
+      const cabin = new THREE.Mesh(fallbackCabinGeo, fallbackGlassMat);
+      cabin.position.set(0, 1.32, -0.18);
+      group.add(cabin);
+      this.coastalTrafficGroup.add(group);
+
+      const slot: CoastalTrafficCarSlot = {
+        group,
+        paint,
+        useVan: index % 3 === 1,
+        route,
+        cumulativeLens: meta.cumulativeLens,
+        totalLen: meta.totalLen,
+        direction,
+        laneOffsetM,
+        speedMps,
+        phaseOffsetM: meta.totalLen * phaseRatio,
+      };
+      const pose = sampleCoastalTrafficPose(slot, 0);
+      group.position.set(pose.x, pose.y, pose.z);
+      group.rotation.order = "YXZ";
+      group.rotation.set(pose.pitch, pose.yaw, 0);
+      this.coastalTrafficSlots.push(slot);
+    };
+
+    // 国道134号西延長（腰越〜片瀬）: 西行き 3台（海側左車線）＋ 東行き 3台（山側左車線）
+    const r134Specs: ReadonlyArray<{ dir: 1 | -1; speed: number; phase: number }> = [
+      { dir: 1, speed: 12.2, phase: 0.14 },
+      { dir: 1, speed: 13.4, phase: 0.48 },
+      { dir: 1, speed: 11.6, phase: 0.79 },
+      { dir: -1, speed: 12.6, phase: 0.08 },
+      { dir: -1, speed: 11.8, phase: 0.42 },
+      { dir: -1, speed: 13.0, phase: 0.74 },
+    ];
+    for (let i = 0; i < r134Specs.length; i += 1) {
+      const s = r134Specs[i]!;
+      spawnTrafficSlot(r134Route, r134Meta, s.dir, 2.55, s.speed, s.phase, i);
+    }
+
+    // 江の島大橋: 南行き（片瀬→島）2台 ＋ 北行き（島→片瀬）2台（各左側車線）
+    const bridgeSpecs: ReadonlyArray<{ dir: 1 | -1; speed: number; phase: number }> = [
+      { dir: 1, speed: 10.6, phase: 0.18 },
+      { dir: 1, speed: 11.2, phase: 0.72 },
+      { dir: -1, speed: 10.8, phase: 0.28 },
+      { dir: -1, speed: 11.4, phase: 0.78 },
+    ];
+    for (let i = 0; i < bridgeSpecs.length; i += 1) {
+      const s = bridgeSpecs[i]!;
+      spawnTrafficSlot(
+        this.ohashiRoutePoints,
+        ohashiMeta,
+        s.dir,
+        2.4,
+        s.speed,
+        s.phase,
+        r134Specs.length + i,
+      );
+    }
+  }
+
   private async loadParkedCarsGlb(): Promise<void> {
     try {
       const loader = createGltfLoader({ withDraco: true });
       const url = assetManager.resolveAssetUrl(NPC_VEHICLES_MODEL_URL);
       const gltf = await loader.loadAsync(url);
-      if (this.disposed || this.parkedCarSlots.length === 0) {
+      const totalCarSlots = this.parkedCarSlots.length + this.coastalTrafficSlots.length;
+      if (this.disposed || totalCarSlots === 0) {
         return;
       }
       const sedanParts: THREE.Mesh[] = [];
@@ -3262,7 +3631,10 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       if (sedanParts.length === 0) {
         return;
       }
-      for (const slot of this.parkedCarSlots) {
+      const applyCarParts = (
+        slot: { readonly group: THREE.Group; readonly paint: number; readonly useVan: boolean },
+        enableLights: boolean,
+      ): void => {
         const parts = slot.useVan && vanParts.length > 0 ? vanParts : sedanParts;
         slot.group.clear();
         for (const src of parts) {
@@ -3280,16 +3652,45 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
             m.color.setHex(slot.paint);
             clone.material = m;
             this.ownedMaterials.push(m);
+          } else if (
+            enableLights &&
+            clone.name.includes("_Headlight") &&
+            clone.material instanceof THREE.MeshStandardMaterial
+          ) {
+            const hl = clone.material.clone();
+            hl.emissive = new THREE.Color(0xffe6b0);
+            clone.material = hl;
+            this.ownedMaterials.push(hl);
+            this.lampEmissiveMats.push(hl);
+          } else if (
+            enableLights &&
+            clone.name.includes("_Taillight") &&
+            clone.material instanceof THREE.MeshStandardMaterial
+          ) {
+            const tl = clone.material.clone();
+            tl.emissive = new THREE.Color(0xff2e20);
+            tl.emissiveIntensity = 1.6;
+            clone.material = tl;
+            this.ownedMaterials.push(tl);
+            this.lampEmissiveMats.push(tl);
           }
           slot.group.add(clone);
         }
+      };
+      for (const slot of this.parkedCarSlots) {
+        applyCarParts(slot, false);
       }
+      for (const slot of this.coastalTrafficSlots) {
+        applyCarParts(slot, true);
+      }
+      this.applyEnvironmentVisuals();
       logger.info(
         "enoshimaIsland",
         "glb.parked_cars_loaded",
-        "Loaded parked cars for Spa Parking",
+        "Loaded Blender npc_vehicles.glb for Spa Parking and coastal traffic",
         {
-          count: this.parkedCarSlots.length,
+          parkedCount: this.parkedCarSlots.length,
+          trafficCount: this.coastalTrafficSlots.length,
         },
       );
     } catch (err) {
@@ -3409,6 +3810,19 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       ),
     );
     const created: RAPIER.Collider[] = [];
+    const drivableHandles: number[] = [];
+    const obstacleHandles: number[] = [];
+    const registerCol = (col: RAPIER.Collider, kind: "drivable" | "obstacle"): void => {
+      created.push(col);
+      if (typeof col?.handle !== "number") {
+        return;
+      }
+      if (kind === "drivable") {
+        drivableHandles.push(col.handle);
+      } else {
+        obstacleHandles.push(col.handle);
+      }
+    };
 
     // 1. 島地形 Trimesh（48x48 軽量・連続）
     const xMin = -21900 - ENOSHIMA_CROSSING_LOCAL.x;
@@ -3438,18 +3852,29 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
         indices.push(a, c, b, b, c, d);
       }
     }
-    created.push(
+    registerCol(
       world.createCollider(
         rapier.ColliderDesc.trimesh(verts, new Uint32Array(indices)).setFriction(0.85),
         body,
       ),
+      "drivable",
     );
 
-    // 2. 双子橋車両/歩行デッキ + 両側転落防止ガード（車両が連続走行可能）
-    const deckSegs = 12;
+    // 2. 双子橋車両/歩行デッキ（24分割滑らかアーチ）＋ 江の島大橋の両側転落防止ガードレールコライダー
+    const deckSegs = 24;
     const segLen = BRIDGE_LEN_M / deckSegs;
     const quat = new THREE.Quaternion();
     const euler = new THREE.Euler();
+    const applyQuatIfSupported = (
+      desc: RAPIER.ColliderDesc,
+      q: THREE.Quaternion,
+    ): RAPIER.ColliderDesc => {
+      if (typeof desc.setRotation === "function") {
+        desc.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
+      }
+      return desc;
+    };
+
     for (let i = 0; i < deckSegs; i += 1) {
       const t0 = i / deckSegs;
       const t1 = (i + 1) / deckSegs;
@@ -3468,57 +3893,216 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       const cz = BRIDGE_NORTH_REL.y + BRIDGE_VEC_Z * tMid;
       euler.set(-pitch, BRIDGE_YAW_RAD, 0, "YXZ");
       quat.setFromEuler(euler);
-      const slabDesc = rapier.ColliderDesc.cuboid(14.5, 0.25, segLen * 0.52).setTranslation(
-        cx - BRIDGE_EAST_X * 0.65,
-        yMid - 0.25,
-        cz - BRIDGE_EAST_Z * 0.65,
+      const slabDesc = applyQuatIfSupported(
+        rapier.ColliderDesc.cuboid(14.5, 0.3, segLen * 0.53).setTranslation(
+          cx - BRIDGE_EAST_X * 0.65,
+          yMid - 0.3,
+          cz - BRIDGE_EAST_Z * 0.65,
+        ),
+        quat,
       );
-      if (typeof slabDesc.setRotation === "function") {
-        slabDesc.setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w });
+      registerCol(world.createCollider(slabDesc.setFriction(0.85), body), "drivable");
+
+      // 江の島大橋（車道中心 +6.5m, 幅 ±5.8m → +0.7m..+12.3m）両側の転落防止ガード（弁天橋歩行者通路 -12.6m..-3.0m は開放）
+      for (const railLatOffset of [0.85, 12.15]) {
+        const railDesc = applyQuatIfSupported(
+          rapier.ColliderDesc.cuboid(0.25, 0.75, segLen * 0.54).setTranslation(
+            cx + BRIDGE_EAST_X * railLatOffset,
+            yMid + 0.75,
+            cz + BRIDGE_EAST_Z * railLatOffset,
+          ),
+          quat,
+        );
+        registerCol(world.createCollider(railDesc.setFriction(0.35), body), "obstacle");
       }
-      const slab = world.createCollider(slabDesc.setFriction(0.85), body);
-      created.push(slab);
     }
 
-    // 3. 国道134号西延長 + えのすぱ駐車場スラブ
-    for (let i = 0; i < R134_WEST_POINTS.length - 1; i += 1) {
-      const a = R134_WEST_POINTS[i]!;
-      const b = R134_WEST_POINTS[i + 1]!;
-      const dx = b[0] - a[0];
-      const dz = b[2] - a[2];
-      const len = Math.hypot(dx, dz);
-      const yaw = Math.atan2(dx, dz);
-      const pitch = Math.atan2(b[1] - a[1], len);
-      euler.set(-pitch, yaw, 0, "YXZ");
-      quat.setFromEuler(euler);
-      const roadDesc = rapier.ColliderDesc.cuboid(6.4, 0.25, len * 0.52).setTranslation(
-        (a[0] + b[0]) * 0.5,
-        (a[1] + b[1]) * 0.5 - 0.25,
-        (a[2] + b[2]) * 0.5,
-      );
-      if (typeof roadDesc.setRotation === "function") {
-        roadDesc.setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w });
-      }
-      created.push(world.createCollider(roadDesc.setFriction(0.85), body));
-    }
-    created.push(
+    // 3. 片瀬・江の島大橋北詰ジャンクション広場スラブ（R134 ↔ 江の島大橋を段差ゼロで接続）
+    const junctionDeck = ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction;
+    registerCol(
       world.createCollider(
-        rapier.ColliderDesc.cuboid(46, 0.5, 30)
-          .setTranslation(COORDS.spaParking[0], 2.4, COORDS.spaParking[1])
+        rapier.ColliderDesc.cuboid(junctionDeck.halfX, 0.5, junctionDeck.halfZ)
+          .setTranslation(junctionDeck.cx, junctionDeck.topY - 0.5, junctionDeck.cz)
           .setFriction(0.85),
         body,
       ),
+      "drivable",
+    );
+
+    // 4. 国道134号西延長（xRel = -170m から開始して鎌倉高校前 Trimesh と 10m 重複）＋ 海側ガードレール
+    const addRoadRibbonColliders = (
+      pts: ReadonlyArray<readonly [number, number, number]>,
+      halfWidthM: number,
+      guardLateralOffsetM: number | null,
+      skipGuardPredicate?: (segIdx: number, midX: number, midZ: number) => boolean,
+    ): void => {
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const a = pts[i]!;
+        const b = pts[i + 1]!;
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const dz = b[2] - a[2];
+        const len = Math.hypot(dx, dz);
+        if (len < 1e-3) {
+          continue;
+        }
+        const yaw = Math.atan2(dx, dz);
+        const pitch = Math.atan2(dy, len);
+        euler.set(-pitch, yaw, 0, "YXZ");
+        quat.setFromEuler(euler);
+        const midX = (a[0] + b[0]) * 0.5;
+        const midY = (a[1] + b[1]) * 0.5;
+        const midZ = (a[2] + b[2]) * 0.5;
+        const roadDesc = applyQuatIfSupported(
+          rapier.ColliderDesc.cuboid(halfWidthM, 0.35, len * 0.52).setTranslation(
+            midX,
+            midY - 0.35,
+            midZ,
+          ),
+          quat,
+        );
+        registerCol(world.createCollider(roadDesc.setFriction(0.85), body), "drivable");
+
+        const shouldAddGuard =
+          guardLateralOffsetM !== null &&
+          !(skipGuardPredicate && skipGuardPredicate(i, midX, midZ));
+        if (shouldAddGuard && guardLateralOffsetM !== null) {
+          const lx = dz / len;
+          const lz = -dx / len;
+          const guardDesc = applyQuatIfSupported(
+            rapier.ColliderDesc.cuboid(0.28, 0.75, len * 0.51).setTranslation(
+              midX + lx * guardLateralOffsetM,
+              midY + 0.75,
+              midZ + lz * guardLateralOffsetM,
+            ),
+            quat,
+          );
+          registerCol(world.createCollider(guardDesc.setFriction(0.35), body), "obstacle");
+        }
+      }
+    };
+
+    addRoadRibbonColliders(ENOSHIMA_R134_WEST_POINTS, 7.2, 6.95, (_segIdx, mx, mz) => {
+      const distToJunction = Math.hypot(mx - junctionDeck.cx, mz - junctionDeck.cz);
+      return distToJunction < 42.0;
+    });
+
+    // 5. 島内シーサイドドライブ道路（江の島大橋南詰 → えのすぱ駐車場 → 湘南港ヨットハーバー）
+    addRoadRibbonColliders(
+      ENOSHIMA_ISLAND_DRIVE_POINTS,
+      6.2,
+      5.8,
+      (segIdx) => segIdx === 4 || segIdx === 7,
+    );
+
+    // 6. えのすぱ駐車場スラブ + 湘南港ヨットハーバー北/西岸壁スラブ + 岸壁転落防止ガード
+    const spaDeck = ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.spaParking;
+    registerCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(spaDeck.halfX, 0.5, spaDeck.halfZ)
+          .setTranslation(spaDeck.cx, spaDeck.topY - 0.5, spaDeck.cz)
+          .setFriction(0.85),
+        body,
+      ),
+      "drivable",
+    );
+    const northQuayDeck = ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.harborNorthQuay;
+    const westQuayDeck = ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.harborWestQuay;
+    registerCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(northQuayDeck.halfX, 0.5, northQuayDeck.halfZ)
+          .setTranslation(northQuayDeck.cx, northQuayDeck.topY - 0.5, northQuayDeck.cz)
+          .setFriction(0.85),
+        body,
+      ),
+      "drivable",
+    );
+    registerCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(westQuayDeck.halfX, 0.5, westQuayDeck.halfZ)
+          .setTranslation(westQuayDeck.cx, westQuayDeck.topY - 0.5, westQuayDeck.cz)
+          .setFriction(0.85),
+        body,
+      ),
+      "drivable",
+    );
+    // 湘南港 北岸壁マリーナ側木製手すり転落防止ガード
+    registerCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(71.0, 0.75, 0.35)
+          .setTranslation(
+            COORDS.yachtHarbor[0] + 72,
+            northQuayDeck.topY + 0.75,
+            COORDS.yachtHarbor[1] + 9.6,
+          )
+          .setFriction(0.35),
+        body,
+      ),
+      "obstacle",
+    );
+    // 湘南港 西岸壁マリーナ側手すり転落防止ガード
+    registerCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(0.35, 0.75, 49.0)
+          .setTranslation(
+            COORDS.yachtHarbor[0] + 1.6,
+            westQuayDeck.topY + 0.75,
+            COORDS.yachtHarbor[1] + 59,
+          )
+          .setFriction(0.35),
+        body,
+      ),
+      "obstacle",
+    );
+    // 湘南港 北岸壁東端・北縁の外海落下防止ガード
+    registerCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(0.35, 0.75, northQuayDeck.halfZ)
+          .setTranslation(
+            northQuayDeck.cx + northQuayDeck.halfX - 0.5,
+            northQuayDeck.topY + 0.75,
+            northQuayDeck.cz,
+          )
+          .setFriction(0.35),
+        body,
+      ),
+      "obstacle",
+    );
+    registerCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(88.0, 0.75, 0.35)
+          .setTranslation(
+            northQuayDeck.cx + 35.0,
+            northQuayDeck.topY + 0.75,
+            northQuayDeck.cz - northQuayDeck.halfZ + 0.5,
+          )
+          .setFriction(0.35),
+        body,
+      ),
+      "obstacle",
     );
 
     this.physicsBody = body;
     this.physicsColliders = created;
+    this.drivableColliderHandles = drivableHandles;
+    this.obstacleColliderHandles = obstacleHandles;
     logger.info("enoshimaIsland", "physics.attached", "Attached Enoshima island Rapier colliders", {
       colliderCount: created.length,
+      drivableCount: drivableHandles.length,
+      obstacleCount: obstacleHandles.length,
     });
   }
 
   public getPhysicsColliderCount(): number {
     return this.physicsColliders.length;
+  }
+
+  public getDrivableColliderHandles(): ReadonlyArray<number> {
+    return this.drivableColliderHandles;
+  }
+
+  public getObstacleColliderHandles(): ReadonlyArray<number> {
+    return this.obstacleColliderHandles;
   }
 
   public detachPhysics(): void {
@@ -3530,6 +4114,8 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     }
     this.physicsBody = null;
     this.physicsColliders = [];
+    this.drivableColliderHandles = [];
+    this.obstacleColliderHandles = [];
   }
 
   public setEnvironment(timeOfDay: TimeOfDay, weather: WeatherCondition): void {
@@ -3566,6 +4152,12 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
   public update(elapsedSec: number): void {
     if (this.disposed) {
       return;
+    }
+    // R134 西延長・江の島大橋の沿岸 NPC 車両群を左側通行で周回移動
+    for (const car of this.coastalTrafficSlots) {
+      const pose = sampleCoastalTrafficPose(car, elapsedSec);
+      car.group.position.set(pose.x, pose.y, pose.z);
+      car.group.rotation.set(pose.pitch, pose.yaw, 0);
     }
     // 係留ヨットの穏やかなローリング・ヒービング
     for (const yacht of this.bobbingYachts) {

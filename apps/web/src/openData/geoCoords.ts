@@ -288,16 +288,16 @@ export const DRIVE_AREA_DEFINITIONS: Record<DriveAreaId, DriveAreaDefinition> = 
   },
   enoshima: {
     id: "enoshima",
-    labelJa: "江ノ島・鎌倉高校前 (日坂 / 国道134号)",
-    labelEn: "Enoshima / Kamakura-koko-mae (Nissaka / Route 134)",
+    labelJa: "江ノ島・鎌倉高校前 (国道134号 / 江の島大橋)",
+    labelEn: "Enoshima / Kamakura-koko-mae (Route 134 / Ohashi Bridge)",
     wgs84: GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.wgs84,
     gisLocal: GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.local,
-    // 日坂上部 (x_rel=+0.5, z_rel=-29.0)、車両ローカル前方 (0,0,+1) で方位 ~195° SSW (踏切・相模湾・江ノ島方向)
+    // 国道134号 鎌倉高校前踏切手前・海側西行き左車線 (x_rel=+45.0, z_rel=+14.0)、真西 (-X) の踏切・相模湾・江の島方向へ発進
     spawnLocal: {
-      x: Number((GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.local.x + 0.5).toFixed(2)),
-      z: Number((GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.local.z - 29.0).toFixed(2)),
+      x: Number((GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.local.x + 45.0).toFixed(2)),
+      z: Number((GREATER_TOKYO_LANDMARK_COORDS.enoshimaCrossing.local.z + 14.0).toFixed(2)),
     },
-    spawnYawRadians: -((15 * Math.PI) / 180),
+    spawnYawRadians: -Math.PI * 0.5,
     spawnGroundOffsetY: 0.72,
   },
 };

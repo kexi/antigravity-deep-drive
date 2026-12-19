@@ -54,6 +54,17 @@ describe("AppStore & parseAppUrlQuery - 型付き状態ストアおよび Zod UR
       expect(parseAppUrlQuery(`?viewpoint=${vp}`).viewpoint).toBe(vp);
     }
     expect(parseAppUrlQuery("?viewpoint=invalid_vp").viewpoint).toBeUndefined();
+
+    for (const driveSpot of [
+      "r134_kamakura",
+      "r134_koshigoe",
+      "enoshima_ohashi",
+      "enoshima_parking",
+      "enoshima_harbor",
+    ]) {
+      expect(parseAppUrlQuery(`?area=enoshima&drive=${driveSpot}`).drive).toBe(driveSpot);
+    }
+    expect(parseAppUrlQuery("?area=enoshima&drive=unknown_spot").drive).toBeUndefined();
   });
 
   it("parseAppUrlQuery が不正な列挙値・範囲外緯度経度・NaN に対して例外を投げず安全に undefined へフォールバックすることを保証する", () => {

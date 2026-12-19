@@ -21,7 +21,12 @@ import { CameraController } from "./core/cameraController";
 import { InputManager } from "./core/inputManager";
 import { MobileHudController } from "./core/mobileHudController";
 import { EngineAudioSystem } from "./audio/engineAudioSystem";
-import { AppStore, DRIVE_AREA_IDS, parseAppUrlQuery } from "./core/appStore";
+import {
+  AppStore,
+  DRIVE_AREA_IDS,
+  parseAppUrlQuery,
+  type AppEnoshimaDriveSpotId,
+} from "./core/appStore";
 import { installDebugBridge, uninstallDebugBridge } from "./core/debugBridge";
 import {
   getGraphicsQualityPreset,
@@ -172,6 +177,24 @@ export function compassHeadingDegToLocalYawRad(
  * ブラウザ URL クエリ文字列 (`?lat=...&lon=...&area=...&heading=...` または `?x=...&z=...`) を解析し、
  * 初期スポーンまたはワープ用のローカル3D座標 `(x, z)`・6エリア・方位角を返す。
  */
+function getEnoshimaDriveWarpSpots(): Record<
+  AppEnoshimaDriveSpotId,
+  { xRel: number; zRel: number; yawRad: number }
+> {
+  const kamakura = ENOSHIMA_PHASE2_SPAWNS.r134_kamakura!;
+  const koshigoe = ENOSHIMA_PHASE2_SPAWNS.r134_koshigoe!;
+  const ohashi = ENOSHIMA_PHASE2_SPAWNS.enoshima_ohashi_mid!;
+  const parking = ENOSHIMA_PHASE2_SPAWNS.enoshima_spa_parking!;
+  const harbor = ENOSHIMA_PHASE2_SPAWNS.enoshima_harbor!;
+  return {
+    r134_kamakura: { xRel: kamakura.xRel, zRel: kamakura.zRel, yawRad: kamakura.yawRad },
+    r134_koshigoe: { xRel: koshigoe.xRel, zRel: koshigoe.zRel, yawRad: koshigoe.yawRad },
+    enoshima_ohashi: { xRel: ohashi.xRel, zRel: ohashi.zRel, yawRad: ohashi.yawRad },
+    enoshima_parking: { xRel: parking.xRel, zRel: parking.zRel, yawRad: parking.yawRad },
+    enoshima_harbor: { xRel: harbor.xRel, zRel: harbor.zRel, yawRad: harbor.yawRad },
+  };
+}
+
 export function parseUrlLocationQuery(
   search: string,
   defaultArea: DriveAreaId = "shibuya",
@@ -186,7 +209,7 @@ export function parseUrlLocationQuery(
   const hasXzQuery = hasValidX || hasValidZ;
   const localFromLatLon = hasLatLonQuery ? wgs84ToLocal(parsed.lat!, parsed.lon!) : null;
 
-  let resolvedArea: DriveAreaId = parsed.area ?? defaultArea;
+  let resolvedArea: DriveAreaId = parsed.area ?? (parsed.drive ? "enoshima" : defaultArea);
   if (hasLatLonQuery && localFromLatLon) {
     resolvedArea = parsed.area ?? detectDriveArea(localFromLatLon.x, localFromLatLon.z);
   } else if (hasValidX || hasValidZ) {
@@ -196,11 +219,17 @@ export function parseUrlLocationQuery(
   }
 
   const areaSpawn = TokyoStationMap.getAreaSpawnTransform(resolvedArea);
-  const x = hasValidX ? parsed.x! : localFromLatLon ? localFromLatLon.x : areaSpawn.position.x;
-  const z = hasValidZ ? parsed.z! : localFromLatLon ? localFromLatLon.z : areaSpawn.position.z;
+  const driveSpot =
+    !hasLatLonQuery && !hasXzQuery && parsed.drive
+      ? getEnoshimaDriveWarpSpots()[parsed.drive]
+      : null;
+  const defaultX = driveSpot ? ENOSHIMA_CROSSING_LOCAL.x + driveSpot.xRel : areaSpawn.position.x;
+  const defaultZ = driveSpot ? ENOSHIMA_CROSSING_LOCAL.z + driveSpot.zRel : areaSpawn.position.z;
+  const x = hasValidX ? parsed.x! : localFromLatLon ? localFromLatLon.x : defaultX;
+  const z = hasValidZ ? parsed.z! : localFromLatLon ? localFromLatLon.z : defaultZ;
 
   const hasHeadingQuery = parsed.heading !== undefined;
-  let yawRadians = areaSpawn.yawRadians;
+  let yawRadians = driveSpot ? driveSpot.yawRad : areaSpawn.yawRadians;
   if (hasHeadingQuery) {
     const isDegreeInput =
       Math.abs(parsed.heading!) > Math.PI * 2 ||
@@ -395,6 +424,7 @@ async function bootstrap(): Promise<void> {
   const enoshimaDriveWarpBtns = document.querySelectorAll<HTMLButtonElement>(
     "#enoshima-drive-warp-buttons button[data-enoshima-drive]",
   );
+  const enoshimaWalkHintEl = document.getElementById("enoshima-walk-hint");
   const gazeBtns = document.querySelectorAll<HTMLButtonElement>("#gaze-buttons button");
   const wiperBtns = document.querySelectorAll<HTMLButtonElement>("#wiper-buttons button");
   const turnSignalBtns = document.querySelectorAll<HTMLButtonElement>(
@@ -689,7 +719,9 @@ async function bootstrap(): Promise<void> {
 
   // 3. 車両物理・3Dモデル・天候・入力・音響初期化
   const initialAreaSpawn = TokyoStationMap.getAreaSpawnTransform(initialLocationQuery.area);
-  const startY = initialLocationQuery.hasCustomCoordinates
+  const shouldSampleExactSpawnY =
+    initialLocationQuery.hasCustomCoordinates || initialLocationQuery.area === "enoshima";
+  const startY = shouldSampleExactSpawnY
     ? resolveVehicleSpawnY(initialLocationQuery.x, initialLocationQuery.z)
     : initialAreaSpawn.position.y;
   const startPosition = new THREE.Vector3(initialLocationQuery.x, startY, initialLocationQuery.z);
@@ -1352,7 +1384,8 @@ async function bootstrap(): Promise<void> {
     "chigogafuchi_iwaya",
     "yacht_harbor",
   ];
-  type EnoshimaDriveWarpId = "r134_koshigoe" | "enoshima_ohashi" | "enoshima_parking";
+  type EnoshimaDriveWarpId = AppEnoshimaDriveSpotId;
+  let activeEnoshimaDriveSpot: EnoshimaDriveWarpId | null = "r134_kamakura";
   const enoshimaAutoEnabledLayers = new Set<Plateau3DTileLayerId>();
   const syncEnoshimaPlateauLayers = (enable: boolean): void => {
     const targetLayers: readonly Plateau3DTileLayerId[] = ["brid_lod2", "tran_lod3"];
@@ -1375,27 +1408,26 @@ async function bootstrap(): Promise<void> {
     enoshimaAutoEnabledLayers.clear();
     syncPlateauControlButtons();
   };
-  const resolveEnoshimaDriveWarpSpots = (): Record<
-    EnoshimaDriveWarpId,
-    { xRel: number; zRel: number; yawRad: number }
-  > => {
-    const koshigoe = ENOSHIMA_PHASE2_SPAWNS.r134_koshigoe!;
-    const ohashi = ENOSHIMA_PHASE2_SPAWNS.enoshima_ohashi_mid!;
-    const parking = ENOSHIMA_PHASE2_SPAWNS.enoshima_spa_parking!;
-    return {
-      r134_koshigoe: { xRel: koshigoe.xRel, zRel: koshigoe.zRel, yawRad: koshigoe.yawRad },
-      enoshima_ohashi: { xRel: ohashi.xRel, zRel: ohashi.zRel, yawRad: ohashi.yawRad },
-      enoshima_parking: { xRel: parking.xRel, zRel: parking.zRel, yawRad: parking.yawRad },
-    };
-  };
+  const resolveEnoshimaDriveWarpSpots = getEnoshimaDriveWarpSpots;
 
   const syncEnoshimaViewpointBar = (): void => {
     const isEnoshima = store.get("area") === "enoshima";
     enoshimaViewpointBar?.classList.toggle("is-hidden", !isEnoshima);
+    const isWalk = cameraController.mode === "walk";
     const activeVp = walkController.currentViewpoint;
     enoshimaViewpointBtns.forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.enoshimaViewpoint === activeVp);
+      btn.classList.toggle("active", isWalk && btn.dataset.enoshimaViewpoint === activeVp);
     });
+    enoshimaDriveWarpBtns.forEach((btn) => {
+      btn.classList.toggle(
+        "active",
+        !isWalk && btn.dataset.enoshimaDrive === activeEnoshimaDriveSpot,
+      );
+    });
+    if (enoshimaWalkHintEl) {
+      const dict = getUiTranslations(i18n.getLocale());
+      enoshimaWalkHintEl.textContent = isWalk ? dict.enoshimaWalkHint : dict.enoshimaDriveHint;
+    }
   };
 
   const getWalkCompassYawRad = (): number =>
@@ -1459,11 +1491,10 @@ async function bootstrap(): Promise<void> {
           void loadEnoshimaOpenData();
           triggerEnoshimaGlbLoad();
           syncEnoshimaPlateauLayers(true);
-          nextCameraMode = "walk";
-          setCameraMode("walk");
-          walkController.setViewpoint("slope_classic");
-          walkController.applyToCamera(cameraController.camera);
-          syncCoastalVisualMode(true, "walk");
+          activeEnoshimaDriveSpot = "r134_kamakura";
+          nextCameraMode = cameraController.mode === "chase" ? "chase" : "cockpit";
+          setCameraMode(nextCameraMode);
+          syncCoastalVisualMode(true, nextCameraMode);
           applyEnvironmentState("sunset", "clear", "dry");
         } else if (!isEnoshima && wasEnoshima) {
           syncEnoshimaPlateauLayers(false);
@@ -1680,7 +1711,9 @@ async function bootstrap(): Promise<void> {
         }
         triggerEnoshimaGlbLoad();
         syncEnoshimaPlateauLayers(true);
-        setCameraMode("cockpit");
+        activeEnoshimaDriveSpot = spotId;
+        const nextDriveCamera: CameraMode = cameraController.mode === "chase" ? "chase" : "cockpit";
+        setCameraMode(nextDriveCamera);
         teleportVehicleToLocal(
           ENOSHIMA_CROSSING_LOCAL.x + spot.xRel,
           ENOSHIMA_CROSSING_LOCAL.z + spot.zRel,
@@ -1688,6 +1721,7 @@ async function bootstrap(): Promise<void> {
           0,
           true,
         );
+        syncEnoshimaViewpointBar();
       },
       { spotId, source },
     );
@@ -1730,7 +1764,7 @@ async function bootstrap(): Promise<void> {
   });
   inputManager.onCameraToggle = () => {
     if (store.get("area") === "enoshima") {
-      const order: readonly CameraMode[] = ["walk", "cockpit", "chase"];
+      const order: readonly CameraMode[] = ["cockpit", "chase", "walk"];
       const nextIdx = (order.indexOf(cameraController.mode) + 1) % order.length;
       setCameraMode(order[nextIdx]!);
       return;
@@ -1793,12 +1827,18 @@ async function bootstrap(): Promise<void> {
     syncGazeHud();
   };
 
-  // URL クエリによる初期環境・カメラ・視線オーバーライド（江ノ島は既定 walk + sunset + clear）
+  // URL クエリによる初期環境・カメラ・視線オーバーライド（江ノ島は既定 cockpit ドライブ + sunset + clear、?camera=walk / ?viewpoint= 指定時は歩行優先）
   const isInitialEnoshima = initialLocationQuery.area === "enoshima";
   if (isInitialEnoshima) {
     triggerEnoshimaGlbLoad();
     syncEnoshimaPlateauLayers(true);
-    const initialCameraMode: CameraMode = urlQuery.camera ?? "walk";
+    const wantsWalkByQuery =
+      urlQuery.camera === "walk" ||
+      (urlQuery.camera === undefined &&
+        urlQuery.viewpoint !== undefined &&
+        urlQuery.drive === undefined);
+    const initialCameraMode: CameraMode =
+      urlQuery.camera ?? (wantsWalkByQuery ? "walk" : "cockpit");
     const initialTime: TimeOfDay = urlQuery.time ?? "sunset";
     const initialWeather: WeatherCondition = urlQuery.weather ?? "clear";
     const initialSurface: RoadSurfaceCondition =
@@ -1811,6 +1851,10 @@ async function bootstrap(): Promise<void> {
       walkController.applyToCamera(cameraController.camera);
       syncEnoshimaViewpointBar();
       updateGpsDisplays(walkController.position, getWalkCompassYawRad(), true);
+    } else {
+      activeEnoshimaDriveSpot = urlQuery.drive ?? "r134_kamakura";
+      syncEnoshimaViewpointBar();
+      updateGpsDisplays(startPosition, initialLocationQuery.yawRadians, true);
     }
   } else {
     if (urlQuery.time || urlQuery.weather || urlQuery.roadSurface) {
@@ -2156,6 +2200,7 @@ async function bootstrap(): Promise<void> {
     syncDrivingRuleUiTexts();
     syncAutopilotUiTexts();
     syncGamepadHudStatus();
+    syncEnoshimaViewpointBar();
     syncStreamingHudAndBanner(streamingSystem.getStatus());
   });
 
@@ -2902,6 +2947,28 @@ async function bootstrap(): Promise<void> {
       vehicleState.velocity.y,
       vehicleState.velocity.z,
     );
+
+    // 江ノ島エリア運転中に海面下 (y < -0.6m) へ転落した場合は直前の安全地点へ自動リカバリする
+    const shouldRescueFromSagamiBay =
+      !isWalkMode &&
+      store.get("area") === "enoshima" &&
+      carPos.y < -0.6 &&
+      !store.get("isWarpStreamingInProgress");
+    if (shouldRescueFromSagamiBay) {
+      logger.warn(
+        "enoshima",
+        "enoshima.water_rescue",
+        "Rescued vehicle from Sagami Bay back to active coastal spawn",
+        {
+          fallX: Number(carPos.x.toFixed(2)),
+          fallY: Number(carPos.y.toFixed(2)),
+          fallZ: Number(carPos.z.toFixed(2)),
+        },
+      );
+      vehiclePhysics.resetPosition(activeSpawnTransform.position, activeSpawnTransform.yawRadians);
+      carPos.copy(activeSpawnTransform.position);
+      carVelocity.set(0, 0, 0);
+    }
 
     const gazePan = inputManager.getGazePanDelta(dt);
     if (isWalkMode) {

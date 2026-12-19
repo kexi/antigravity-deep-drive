@@ -4,8 +4,8 @@ status: active
 tags:
   - architecture
 trust_signals:
-  verified_date: 2026-12-05
-  author: qa-verifier
+  verified_date: 2026-12-19
+  author: antigravity
 ---
 
 # Knowledge Index
@@ -15,9 +15,10 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 68本）
+## 現行アーキテクチャ SSOT（Active: 69本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
+- [091-enoshima-continuous-coastal-drive-overhaul.md](./091-enoshima-continuous-coastal-drive-overhaul.md): 江の島 連続シーサイドドライブ改修 — R134〜江の島大橋〜湘南港ヨットハーバー連続舗装・Rapier 4輪接地/ガードレール物理統合・JDM沿岸交通・運転優先UX
 - [090-enoshima-photoreal-modeling-pbr-overhaul.md](./090-enoshima-photoreal-modeling-pbr-overhaul.md): 江の島 フォトリアル刷新 — Blender PBR 造形・アーキテクチャ/植物キット・トライプラナー地形/建物・IGN 雲 & 距離減衰海波（2ラウンド収束）
 - [089-enoshima-full-island-plateau-3dtiles11.md](./089-enoshima-full-island-plateau-3dtiles11.md): 江の島全域対応 — 8m DEM1A・3D Tiles 1.1 (.glb)・11ランドマーク・距離場サーフフォーム・11視点/3ドライブワープ（3ラウンド収束）
 - [088-enoshima-kamakura-plateau-hdr-gi-bodycam.md](./088-enoshima-kamakura-plateau-hdr-gi-bodycam.md): 江ノ島・鎌倉高校前1号踏切 PLATEAU 25自治体統合・HDR GI/相模湾シェーダー・Bodycam 歩行モード（3ラウンド実写比較収束）

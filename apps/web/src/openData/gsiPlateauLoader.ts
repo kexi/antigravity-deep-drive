@@ -13,7 +13,11 @@ import {
   type Wgs84Coordinate,
 } from "./geoCoords";
 import { GREATER_TOKYO_PLATEAU_BUILDINGS } from "./greaterTokyoPlateauCatalog";
-import { isInsideEnoshimaRegion, sampleEnoshimaTerrainY } from "./enoshimaTerrain";
+import {
+  isInsideEnoshimaRegion,
+  sampleEnoshimaDriveSurfaceY,
+  sampleEnoshimaTerrainY,
+} from "./enoshimaTerrain";
 
 export type { LocalCoordinate, Wgs84Coordinate };
 
@@ -327,6 +331,10 @@ export function sampleWorldGroundY(x: number, z: number): number {
  * 弦上でもタイヤ・シャシーが路面裏へ食い込んで落下するのを防止する。
  */
 export function resolveVehicleSpawnY(x: number, z: number, suspensionClearanceM = 0.72): number {
+  const driveSurfaceY = isInsideEnoshimaRegion(x, z) ? sampleEnoshimaDriveSurfaceY(x, z) : null;
+  if (driveSurfaceY !== null) {
+    return driveSurfaceY + suspensionClearanceM;
+  }
   return sampleWorldGroundY(x, z) + suspensionClearanceM;
 }
 

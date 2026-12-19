@@ -5,7 +5,10 @@ import {
   ENOSHIMA_BRIDGE_SPEC,
   ENOSHIMA_COASTAL_FLOORS,
   ENOSHIMA_CROSSING_LOCAL,
+  ENOSHIMA_DRIVE_DECK_PLATFORMS_REL,
+  ENOSHIMA_ISLAND_DRIVE_POINTS,
   ENOSHIMA_ISLAND_HERO_EXCLUSIONS,
+  ENOSHIMA_R134_WEST_POINTS,
   ENOSHIMA_TERRAIN_BOUNDS,
   isInsideEnoshimaHeroBox,
   isInsideEnoshimaRegion,
@@ -58,6 +61,25 @@ const ENOSHIMA_AERIAL_DIP_RECTS_REL = [
   { minX: -1830, maxX: -1705, minZ: 535, maxZ: 620 },
   // 片瀬江ノ島駅 竜宮造り駅前広場 (52×72m, zRel ∈ [-316.4, -244.4] + 8m 余白)
   { minX: -1782, maxX: -1711, minZ: -328, maxZ: -236 },
+  // 片瀬・江の島大橋北詰ジャンクション広場
+  {
+    minX:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.cx -
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.halfX -
+      8,
+    maxX:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.cx +
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.halfX +
+      8,
+    minZ:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.cz -
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.halfZ -
+      8,
+    maxZ:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.cz +
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.halfZ +
+      8,
+  },
 ] as const;
 
 const ENOSHIMA_NAKAMISE_SHRINE_CORRIDOR_REL: ReadonlyArray<readonly [number, number]> = [
@@ -156,6 +178,25 @@ export function isInsideEnoshimaCraftedDipZone(wx: number, wz: number): boolean 
     const end = ENOSHIMA_NAKAMISE_SHRINE_CORRIDOR_REL[i + 1]!;
     const dist = distanceToSegment2D(relX, relZ, start[0], start[1], end[0], end[1]);
     if (dist <= ENOSHIMA_NAKAMISE_DIP_HALF_WIDTH_M) {
+      return true;
+    }
+  }
+
+  // 国道134号西延長・島内シーサイドドライブ道路直下も -0.25m へ退避させ Z-fighting を防止
+  const driveCorridorDipHalfWidthM = 16.0;
+  for (let i = 0; i < ENOSHIMA_R134_WEST_POINTS.length - 1; i += 1) {
+    const start = ENOSHIMA_R134_WEST_POINTS[i]!;
+    const end = ENOSHIMA_R134_WEST_POINTS[i + 1]!;
+    const dist = distanceToSegment2D(relX, relZ, start[0], start[2], end[0], end[2]);
+    if (dist <= driveCorridorDipHalfWidthM) {
+      return true;
+    }
+  }
+  for (let i = 0; i < ENOSHIMA_ISLAND_DRIVE_POINTS.length - 1; i += 1) {
+    const start = ENOSHIMA_ISLAND_DRIVE_POINTS[i]!;
+    const end = ENOSHIMA_ISLAND_DRIVE_POINTS[i + 1]!;
+    const dist = distanceToSegment2D(relX, relZ, start[0], start[2], end[0], end[2]);
+    if (dist <= driveCorridorDipHalfWidthM) {
       return true;
     }
   }

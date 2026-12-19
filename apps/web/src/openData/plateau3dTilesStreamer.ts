@@ -9,6 +9,7 @@ import {
   isInsideEnoshimaHeroBox,
   isInsideEnoshimaRegion,
   isOnEnoshimaIsland,
+  isPointOnEnoshimaDriveCorridor,
   sampleEnoshimaTerrainY,
 } from "./enoshimaTerrain";
 import { sampleWorldGroundY } from "./gsiPlateauLoader";
@@ -1422,16 +1423,24 @@ export function groundB3dmSceneToWorldTerrain(
     }
 
     // 中心＋フットプリント四隅で車道侵入を検査し、大型ビル・都市設備・植生が車道へ張り出すのを防止
+    const worldGroundY = options.sampleGroundY(cx, cz);
+    const isEnoshimaZone = isInsideEnoshimaRegion(cx, cz);
+    const isOnEnoshimaDriveRoad =
+      !isOverlayNoRoadCull &&
+      isEnoshimaZone &&
+      (isPointOnEnoshimaDriveCorridor(cx, cz, 2.8) ||
+        isPointOnEnoshimaDriveCorridor(b.minX, b.minZ, 1.2) ||
+        isPointOnEnoshimaDriveCorridor(b.maxX, b.minZ, 1.2) ||
+        isPointOnEnoshimaDriveCorridor(b.minX, b.maxZ, 1.2) ||
+        isPointOnEnoshimaDriveCorridor(b.maxX, b.maxZ, 1.2));
     const isOnDrivableRoad = isOverlayNoRoadCull
       ? false
-      : options.isBlockedByRoad(cx, cz, roadClearanceCenterM) ||
+      : isOnEnoshimaDriveRoad ||
+        options.isBlockedByRoad(cx, cz, roadClearanceCenterM) ||
         options.isBlockedByRoad(b.minX, b.minZ, 1.0) ||
         options.isBlockedByRoad(b.maxX, b.minZ, 1.0) ||
         options.isBlockedByRoad(b.minX, b.maxZ, 1.0) ||
         options.isBlockedByRoad(b.maxX, b.maxZ, 1.0);
-
-    const worldGroundY = options.sampleGroundY(cx, cz);
-    const isEnoshimaZone = isInsideEnoshimaRegion(cx, cz);
     const isBridgeLayer = options.layer === "brid_lod2";
     const isOffshoreBridge = isBridgeLayer && isEnoshimaZone && worldGroundY <= 0.2;
 

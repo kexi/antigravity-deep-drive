@@ -45,6 +45,14 @@ export const EnoshimaViewpointIdSchema = z.enum([
   "yacht_harbor",
 ]);
 export type AppEnoshimaViewpointId = z.infer<typeof EnoshimaViewpointIdSchema>;
+export const EnoshimaDriveSpotIdSchema = z.enum([
+  "r134_kamakura",
+  "r134_koshigoe",
+  "enoshima_ohashi",
+  "enoshima_parking",
+  "enoshima_harbor",
+]);
+export type AppEnoshimaDriveSpotId = z.infer<typeof EnoshimaDriveSpotIdSchema>;
 export const WiperModeSchema = z.enum(["off", "slow", "fast"]);
 export const TurnSignalStateSchema = z.enum(["off", "left", "right", "hazard"]);
 export const GraphicsQualitySchema = z.enum(["high", "medium", "low"]);
@@ -116,6 +124,7 @@ export const AppUrlQuerySchema = z.object({
   quality: GraphicsQualitySchema.optional(),
   camera: CameraModeSchema.optional(),
   viewpoint: EnoshimaViewpointIdSchema.optional(),
+  drive: EnoshimaDriveSpotIdSchema.optional(),
   gaze: GazePresetSchema.optional(),
   yawDeg: z.number().finite().optional(),
   pitchDeg: z.number().finite().optional(),
@@ -216,6 +225,7 @@ export function parseAppUrlQuery(search: string): ParsedAppUrlQuery {
     quality: pickEnum(GraphicsQualitySchema, normalizedQuality),
     camera: pickEnum(CameraModeSchema, params.get("camera")),
     viewpoint: pickEnum(EnoshimaViewpointIdSchema, params.get("viewpoint")),
+    drive: pickEnum(EnoshimaDriveSpotIdSchema, params.get("drive")),
     gaze: pickEnum(GazePresetSchema, params.get("gaze")),
     yawDeg: parseOptionalFiniteNumber(params.get("yaw")),
     pitchDeg: parseOptionalFiniteNumber(params.get("pitch")),

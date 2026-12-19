@@ -339,6 +339,8 @@ export class EnoshimaSceneBuilder {
 
   private physicsBody: RAPIER.RigidBody | null = null;
   private physicsColliders: RAPIER.Collider[] = [];
+  private drivableColliderHandles: number[] = [];
+  private obstacleColliderHandles: number[] = [];
   private physicsWorldRef: RAPIER.World | null = null;
 
   private envState: EnoshimaEnvironmentState = {
@@ -2073,13 +2075,15 @@ export class EnoshimaSceneBuilder {
       new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 }),
     );
 
+    // 日本の左側通行: z=14.0（南・海側車線）は西行き (-X, 江の島方面)、z=8.8（北・江ノ電側車線）は東行き (+X, 鎌倉方面)
+    // デフォルト自車スポーン (x=+45, z=14.0) との初期接触を避けて配置
     const specs: ReadonlyArray<{ x: number; z: number; speed: number; dir: 1 | -1 }> = [
-      { x: -38, z: 14.0, speed: 12.5, dir: 1 },
-      { x: 18, z: 14.0, speed: 11.2, dir: 1 },
-      { x: 85, z: 14.0, speed: 13.0, dir: 1 },
-      { x: 42, z: 8.8, speed: 12.0, dir: -1 },
-      { x: -16, z: 8.8, speed: 10.8, dir: -1 },
-      { x: -95, z: 8.8, speed: 13.2, dir: -1 },
+      { x: -95, z: 14.0, speed: 12.5, dir: -1 },
+      { x: -25, z: 14.0, speed: 11.2, dir: -1 },
+      { x: 115, z: 14.0, speed: 13.0, dir: -1 },
+      { x: -55, z: 8.8, speed: 12.0, dir: 1 },
+      { x: 15, z: 8.8, speed: 10.8, dir: 1 },
+      { x: 90, z: 8.8, speed: 13.2, dir: 1 },
     ];
 
     for (let i = 0; i < specs.length; i += 1) {
@@ -2670,6 +2674,20 @@ export class EnoshimaSceneBuilder {
     );
     this.physicsBody = body;
     this.physicsColliders = [groundCol];
+    this.drivableColliderHandles = typeof groundCol?.handle === "number" ? [groundCol.handle] : [];
+    this.obstacleColliderHandles = [];
+
+    const registerLocalCol = (col: RAPIER.Collider, kind: "drivable" | "obstacle"): void => {
+      this.physicsColliders.push(col);
+      if (typeof col?.handle !== "number") {
+        return;
+      }
+      if (kind === "drivable") {
+        this.drivableColliderHandles.push(col.handle);
+      } else {
+        this.obstacleColliderHandles.push(col.handle);
+      }
+    };
 
     // 護岸手すり落下防止コライダー（階段開口部は開放）
     const guardSpans: ReadonlyArray<readonly [number, number]> = [
@@ -2688,14 +2706,58 @@ export class EnoshimaSceneBuilder {
         ),
         body,
       );
-      this.physicsColliders.push(c);
+      registerLocalCol(c, "obstacle");
     }
+
+    // 国道134号 東延長（七里ヶ浜〜稲村ヶ崎方向 xRel ∈ [+170, +1185]）連続車道スラブ＋両側ガード
+    // Why 追加するか: Route134Carriageway 視覚メッシュは +1200m まで伸びるが、Trimesh は +180m で終わるため東走時の落下を防止
+    const eastSlabStartX = 170.0;
+    const eastSlabEndX = 1185.0;
+    const eastSlabHalfLen = (eastSlabEndX - eastSlabStartX) * 0.5;
+    const eastSlabCenterX = (eastSlabStartX + eastSlabEndX) * 0.5;
+    registerLocalCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(eastSlabHalfLen, 0.35, 7.6)
+          .setTranslation(eastSlabCenterX, ROUTE134_ROAD_Y - 0.35, 11.4)
+          .setFriction(0.85),
+        body,
+      ),
+      "drivable",
+    );
+    registerLocalCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(eastSlabHalfLen, 0.8, 0.3)
+          .setTranslation(eastSlabCenterX, ROUTE134_ROAD_Y + 0.8, 19.6)
+          .setFriction(0.4),
+        body,
+      ),
+      "obstacle",
+    );
+    registerLocalCol(
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(eastSlabHalfLen, 0.8, 0.3)
+          .setTranslation(eastSlabCenterX, ROUTE134_ROAD_Y + 0.8, 4.4)
+          .setFriction(0.4),
+        body,
+      ),
+      "obstacle",
+    );
 
     this.islandBuilder.attachPhysics(world, rapier);
     logger.info("enoshimaScene", "physics.attached", "Attached Enoshima coastal Rapier colliders", {
       colliderCount: this.physicsColliders.length,
+      drivableCount: this.getDrivableColliderHandles().length,
+      obstacleCount: this.getObstacleColliderHandles().length,
       triangleCount: indices.length / 3,
     });
+  }
+
+  public getDrivableColliderHandles(): ReadonlyArray<number> {
+    return [...this.drivableColliderHandles, ...this.islandBuilder.getDrivableColliderHandles()];
+  }
+
+  public getObstacleColliderHandles(): ReadonlyArray<number> {
+    return [...this.obstacleColliderHandles, ...this.islandBuilder.getObstacleColliderHandles()];
   }
 
   public detachPhysics(): void {
@@ -2708,6 +2770,8 @@ export class EnoshimaSceneBuilder {
     }
     this.physicsBody = null;
     this.physicsColliders = [];
+    this.drivableColliderHandles = [];
+    this.obstacleColliderHandles = [];
   }
 
   /**
@@ -2795,10 +2859,10 @@ export class EnoshimaSceneBuilder {
     const safeDt = Math.max(0, Math.min(0.1, dt));
     for (const car of this.npcCars) {
       car.xRel += car.dirSign * car.speedMps * safeDt;
-      if (car.dirSign === 1 && car.xRel > 220) {
-        car.xRel = -220;
-      } else if (car.dirSign === -1 && car.xRel < -220) {
-        car.xRel = 220;
+      if (car.dirSign === 1 && car.xRel > 280) {
+        car.xRel = -230;
+      } else if (car.dirSign === -1 && car.xRel < -230) {
+        car.xRel = 280;
       }
       car.group.position.set(car.xRel, ROUTE134_ROAD_Y, car.laneZ);
     }

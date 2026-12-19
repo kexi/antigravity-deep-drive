@@ -71,6 +71,93 @@ export const ENOSHIMA_BRIDGE_SPEC = {
   crestElevationM: 6.2,
 } as const;
 
+const ENOSHIMA_BRIDGE_NORTH_REL_X = Number(
+  (ENOSHIMA_BRIDGE_SPEC.northLocal.x - ENOSHIMA_CROSSING_LOCAL.x).toFixed(2),
+);
+const ENOSHIMA_BRIDGE_NORTH_REL_Z = Number(
+  (ENOSHIMA_BRIDGE_SPEC.northLocal.z - ENOSHIMA_CROSSING_LOCAL.z).toFixed(2),
+);
+
+/**
+ * 国道134号 鎌倉高校前〜七里ヶ浜東延長区間の直線車道コリドー（アンカー相対座標 m）。
+ */
+export const ENOSHIMA_R134_EAST_CORRIDOR = {
+  minXRel: -180.0,
+  maxXRel: 1185.0,
+  centerZRel: 11.4,
+  halfWidthM: 6.4,
+  elevationM: 10.2,
+} as const;
+
+/**
+ * 国道134号 鎌倉高校前西側〜小動岬南側海沿い〜腰越漁港〜片瀬東浜〜片瀬・江の島大橋北詰〜片瀬西浜の
+ * 実測海岸ルート連続走行ポリライン（アンカー相対 `[xRel, y, zRel]`）。
+ * 先頭を `-170.0m` として鎌倉高校前 Trimesh (`[-180, +180]`) と 10m 重複させ、物理空白地帯をゼロにする。
+ */
+export const ENOSHIMA_R134_WEST_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-170.0, 10.2, 11.4],
+  [-245.0, 10.2, 11.4],
+  [-450.0, 8.2, 18.0],
+  [-640.0, 6.4, 52.0],
+  [-820.0, 5.2, 102.0],
+  [-950.0, 4.6, 26.0],
+  [-1145.0, 4.2, -108.0],
+  [-1415.0, 3.8, -165.0],
+  [-1595.0, 3.6, -134.0],
+  [ENOSHIMA_BRIDGE_NORTH_REL_X, 3.5, ENOSHIMA_BRIDGE_NORTH_REL_Z],
+  [-1990.0, 3.2, -182.0],
+  [-2250.0, 3.0, -305.0],
+];
+
+/**
+ * 江の島大橋南詰 → えのすぱ駐車場 → 湘南港ヨットハーバー北岸壁を結ぶ島内シーサイドドライブポリライン（アンカー相対 `[xRel, y, zRel]`）。
+ */
+export const ENOSHIMA_ISLAND_DRIVE_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-1874.1, 3.5, 487.9],
+  [-1878.0, 3.36, 514.0],
+  [-1866.0, 3.2, 540.0],
+  [-1842.0, 3.04, 562.0],
+  [-1808.0, 2.92, 578.1],
+  [-1726.0, 2.92, 578.1],
+  [-1680.0, 2.72, 622.0],
+  [-1634.0, 2.42, 694.0],
+  [-1592.0, 2.12, 774.0],
+];
+
+/**
+ * 江の島エリア内の主要平坦舗装デッキ（片瀬大橋北詰交差点・えのすぱ駐車場・湘南港岸壁、アンカー相対 m）。
+ */
+export const ENOSHIMA_DRIVE_DECK_PLATFORMS_REL = {
+  kataseJunction: {
+    cx: -1724.9,
+    cz: -99.4,
+    halfX: 22.0,
+    halfZ: 22.0,
+    topY: 3.5,
+  },
+  spaParking: {
+    cx: -1767.5,
+    cz: 578.1,
+    halfX: 46.0,
+    halfZ: 30.0,
+    topY: 2.9,
+  },
+  harborNorthQuay: {
+    cx: -1512.5,
+    cz: 793.1,
+    halfX: 123.0,
+    halfZ: 28.0,
+    topY: 2.1,
+  },
+  harborWestQuay: {
+    cx: -1586.5,
+    cz: 870.1,
+    halfX: 49.0,
+    halfZ: 49.0,
+    topY: 2.1,
+  },
+} as const;
+
 /**
  * 稚児ヶ淵・岩屋の海食台・洞窟アプローチ最低地盤標高フロア (m)。
  */
@@ -419,6 +506,138 @@ export function sampleEnoshimaBridgeY(x: number, z: number): number | null {
   }
   const archGain = (crestElevationM - endElevationM) * Math.sin(Math.PI * t);
   return Number((endElevationM + archGain).toFixed(3));
+}
+
+function samplePolylineSurfaceYRel(
+  xRel: number,
+  zRel: number,
+  points: ReadonlyArray<readonly [number, number, number]>,
+  halfWidthM: number,
+): number | null {
+  let bestY: number | null = null;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const start = points[i]!;
+    const end = points[i + 1]!;
+    const dx = end[0] - start[0];
+    const dz = end[2] - start[2];
+    const lenSq = dx * dx + dz * dz;
+    if (lenSq < 1e-6) {
+      continue;
+    }
+    const t = Math.max(
+      0.0,
+      Math.min(1.0, ((xRel - start[0]) * dx + (zRel - start[2]) * dz) / lenSq),
+    );
+    const projX = start[0] + dx * t;
+    const projZ = start[2] + dz * t;
+    const dist = Math.hypot(xRel - projX, zRel - projZ);
+    const isWithinRoad = dist <= halfWidthM;
+    if (!isWithinRoad) {
+      continue;
+    }
+    const segY = start[1] + (end[1] - start[1]) * t;
+    if (bestY === null || segY > bestY) {
+      bestY = segY;
+    }
+  }
+  return bestY;
+}
+
+/**
+ * 江ノ島エリア内の舗装車道・橋梁・駐車場・ヨットハーバー岸壁の路面天端標高 Y (m) を返す（SSOT）。
+ * 舗装道路・デッキ外は `null` を返す。
+ * Why `sampleEnoshimaTerrainY` と独立に提供するか:
+ * R134 西延長・えのすぱ駐車場・湘南港岸壁は DEM 地形より高い人工スラブ上に構築されるため、
+ * 車両スポーン／テレポート時に DEM 標高だけを参照すると路面裏へ埋没して奈落落下するのを防ぐため。
+ */
+export function sampleEnoshimaDriveSurfaceY(x: number, z: number): number | null {
+  const insideRegion = isInsideEnoshimaRegion(x, z);
+  if (!insideRegion) {
+    return null;
+  }
+
+  let bestY: number | null = sampleEnoshimaBridgeY(x, z);
+  const xRel = x - ENOSHIMA_CROSSING_LOCAL.x;
+  const zRel = z - ENOSHIMA_CROSSING_LOCAL.z;
+
+  const isOnR134East =
+    xRel >= ENOSHIMA_R134_EAST_CORRIDOR.minXRel &&
+    xRel <= ENOSHIMA_R134_EAST_CORRIDOR.maxXRel &&
+    Math.abs(zRel - ENOSHIMA_R134_EAST_CORRIDOR.centerZRel) <=
+      ENOSHIMA_R134_EAST_CORRIDOR.halfWidthM;
+  if (isOnR134East) {
+    bestY =
+      bestY === null
+        ? ENOSHIMA_R134_EAST_CORRIDOR.elevationM
+        : Math.max(bestY, ENOSHIMA_R134_EAST_CORRIDOR.elevationM);
+  }
+
+  const r134WestY = samplePolylineSurfaceYRel(xRel, zRel, ENOSHIMA_R134_WEST_POINTS, 7.2);
+  if (r134WestY !== null) {
+    bestY = bestY === null ? r134WestY : Math.max(bestY, r134WestY);
+  }
+
+  const islandDriveY = samplePolylineSurfaceYRel(xRel, zRel, ENOSHIMA_ISLAND_DRIVE_POINTS, 6.8);
+  if (islandDriveY !== null) {
+    bestY = bestY === null ? islandDriveY : Math.max(bestY, islandDriveY);
+  }
+
+  const platforms = Object.values(ENOSHIMA_DRIVE_DECK_PLATFORMS_REL);
+  for (let i = 0; i < platforms.length; i += 1) {
+    const deck = platforms[i]!;
+    const isOnDeck =
+      Math.abs(xRel - deck.cx) <= deck.halfX && Math.abs(zRel - deck.cz) <= deck.halfZ;
+    if (isOnDeck) {
+      bestY = bestY === null ? deck.topY : Math.max(bestY, deck.topY);
+    }
+  }
+
+  return bestY === null ? null : Number(bestY.toFixed(3));
+}
+
+/**
+ * ワールド座標 `(x, z)` が江ノ島エリア内の走行可能道路・橋梁・駐車場・湘南港岸壁コリドー（余裕幅 `extraMarginM` 込み）
+ * に重なっているかを判定する（PLATEAU 3D Tiles 建物の道路・岸壁上への突き出しカリング用 SSOT）。
+ */
+export function isPointOnEnoshimaDriveCorridor(x: number, z: number, extraMarginM = 3.0): boolean {
+  const insideRegion = isInsideEnoshimaRegion(x, z);
+  if (!insideRegion) {
+    return false;
+  }
+  if (sampleEnoshimaBridgeY(x, z) !== null) {
+    return true;
+  }
+  const xRel = x - ENOSHIMA_CROSSING_LOCAL.x;
+  const zRel = z - ENOSHIMA_CROSSING_LOCAL.z;
+  const margin = Math.max(0, extraMarginM);
+
+  const isOnR134East =
+    xRel >= ENOSHIMA_R134_EAST_CORRIDOR.minXRel - margin &&
+    xRel <= ENOSHIMA_R134_EAST_CORRIDOR.maxXRel + margin &&
+    Math.abs(zRel - ENOSHIMA_R134_EAST_CORRIDOR.centerZRel) <=
+      ENOSHIMA_R134_EAST_CORRIDOR.halfWidthM + margin;
+  if (isOnR134East) {
+    return true;
+  }
+
+  if (samplePolylineSurfaceYRel(xRel, zRel, ENOSHIMA_R134_WEST_POINTS, 7.2 + margin) !== null) {
+    return true;
+  }
+  if (samplePolylineSurfaceYRel(xRel, zRel, ENOSHIMA_ISLAND_DRIVE_POINTS, 6.8 + margin) !== null) {
+    return true;
+  }
+
+  const platforms = Object.values(ENOSHIMA_DRIVE_DECK_PLATFORMS_REL);
+  for (let i = 0; i < platforms.length; i += 1) {
+    const deck = platforms[i]!;
+    const isOnDeck =
+      Math.abs(xRel - deck.cx) <= deck.halfX + margin &&
+      Math.abs(zRel - deck.cz) <= deck.halfZ + margin;
+    if (isOnDeck) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function sampleDemOrFallbackY(x: number, z: number): number {

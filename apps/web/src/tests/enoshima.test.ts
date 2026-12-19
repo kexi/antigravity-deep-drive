@@ -1,3 +1,4 @@
+import RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import publicAssetsYamlRaw from "../../public/config/assets.yml?raw";
@@ -25,18 +26,29 @@ import {
   ENOSHIMA_COASTAL_FLOORS,
   ENOSHIMA_CROSSING_LOCAL,
   ENOSHIMA_CROSSING_WGS84,
+  ENOSHIMA_DRIVE_DECK_PLATFORMS_REL,
   ENOSHIMA_HERO_EXCLUSION_BOX,
+  ENOSHIMA_ISLAND_DRIVE_POINTS,
   ENOSHIMA_ISLAND_HERO_EXCLUSIONS,
+  ENOSHIMA_R134_WEST_POINTS,
   EnoshimaOpenDataBundleSchema,
   isInsideEnoshimaHeroBox,
   isInsideEnoshimaRegion,
   isOnEnoshimaIsland,
+  isPointOnEnoshimaDriveCorridor,
   sampleEnoshimaBridgeY,
+  sampleEnoshimaDriveSurfaceY,
   sampleEnoshimaTerrainY,
   setEnoshimaOpenDataForTest,
 } from "../openData/enoshimaTerrain";
-import { GREATER_TOKYO_LANDMARK_COORDS, localToWgs84, wgs84ToLocal } from "../openData/geoCoords";
-import { sampleWorldGroundY } from "../openData/gsiPlateauLoader";
+import {
+  DRIVE_AREA_DEFINITIONS,
+  GREATER_TOKYO_LANDMARK_COORDS,
+  localToWgs84,
+  wgs84ToLocal,
+} from "../openData/geoCoords";
+import { resolveVehicleSpawnY, sampleWorldGroundY } from "../openData/gsiPlateauLoader";
+import { VehiclePhysics } from "../physics/vehicle";
 import {
   applyUntexturedFacadeShader,
   FACADE_PROGRAM_CACHE_ID,
@@ -663,4 +675,155 @@ describe("Enoshima & Kamakura-koko-mae 総合統合検証", () => {
     expect(islandLights).toBe(0);
     builder.dispose();
   });
+
+  it("Phase 4: 江の島連続ドライブ網（R134 鎌倉〜腰越・江の島大橋・島内シーサイド道路・湘南港）の路面標高 SSOT・実 Rapier 4輪接地走行・5ドライブワープ i18n を保証する", async () => {
+    const enoshimaBundle = EnoshimaOpenDataBundleSchema.parse(JSON.parse(enoshimaOpenDataRaw));
+    setEnoshimaOpenDataForTest(enoshimaBundle);
+
+    // 1. デフォルトスポーンが国道134号鎌倉高校前・西行き海側左車線であることを保証
+    const enoshimaDef = DRIVE_AREA_DEFINITIONS.enoshima;
+    expect(enoshimaDef.spawnLocal.x - ENOSHIMA_CROSSING_LOCAL.x).toBeCloseTo(45.0, 1);
+    expect(enoshimaDef.spawnLocal.z - ENOSHIMA_CROSSING_LOCAL.z).toBeCloseTo(14.0, 1);
+    expect(enoshimaDef.spawnYawRadians).toBeCloseTo(-Math.PI * 0.5, 4);
+
+    // 2. R134 西延長が -170m から開始し、旧物理空白地帯 (-180..-240m) および東延長 (+500m)・島内道路・岸壁まで路面標高が連続する
+    expect(ENOSHIMA_R134_WEST_POINTS[0]?.[0]).toBe(-170.0);
+    expect(ENOSHIMA_ISLAND_DRIVE_POINTS.length).toBeGreaterThanOrEqual(8);
+
+    const ax = ENOSHIMA_CROSSING_LOCAL.x;
+    const az = ENOSHIMA_CROSSING_LOCAL.z;
+    expect(sampleEnoshimaDriveSurfaceY(ax + 45, az + 14)).toBeCloseTo(10.2, 1);
+    expect(sampleEnoshimaDriveSurfaceY(ax - 210, az + 11.4)).toBeCloseTo(10.2, 1);
+    expect(sampleEnoshimaDriveSurfaceY(ax + 500, az + 14.0)).toBeCloseTo(10.2, 1);
+    expect(
+      sampleEnoshimaDriveSurfaceY(
+        ax + ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.cx,
+        az + ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.cz,
+      ),
+    ).toBeCloseTo(3.5, 1);
+    expect(sampleEnoshimaDriveSurfaceY(ax - 1657, az + 658)).toBeGreaterThan(2.4);
+    expect(sampleEnoshimaDriveSurfaceY(ax - 1535, az + 793)).toBeCloseTo(2.1, 1);
+    expect(isPointOnEnoshimaDriveCorridor(ax - 729.3, az + 79.4)).toBe(true);
+    expect(isPointOnEnoshimaDriveCorridor(ax - 1535, az + 793)).toBe(true);
+    expect(isPointOnEnoshimaDriveCorridor(ax - 2145.9, az + 753.4)).toBe(false);
+
+    // 3. 全5ドライブワープ地点のスポーン高さが路面直上に解決されること
+    const warpIds = [
+      "r134_kamakura",
+      "r134_koshigoe",
+      "enoshima_ohashi_mid",
+      "enoshima_spa_parking",
+      "enoshima_harbor",
+    ] as const;
+    for (const id of warpIds) {
+      const spot = ENOSHIMA_PHASE2_SPAWNS[id];
+      expect(spot, `Missing spawn ${id}`).toBeDefined();
+      const driveY = sampleEnoshimaDriveSurfaceY(spot!.worldX, spot!.worldZ);
+      expect(driveY, `driveSurfaceY null at ${id}`).not.toBeNull();
+      const spawnY = resolveVehicleSpawnY(spot!.worldX, spot!.worldZ);
+      expect(spawnY).toBeGreaterThanOrEqual(driveY! + 0.7);
+    }
+
+    // 4. 島内シーサイド道路・片瀬北詰ジャンクション下もライブ空中写真タイルが -0.25m へ退避する
+    for (const [rx, rz] of [
+      [
+        ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.cx,
+        ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.cz,
+      ],
+      [-1657, 658],
+    ] as const) {
+      const tile = buildLiveAerialTileGeometry({
+        minX: ax + rx - 6,
+        maxX: ax + rx + 6,
+        minZ: az + rz - 6,
+        maxZ: az + rz + 6,
+      });
+      const posAttr = tile.geometry.getAttribute("position");
+      let maxY = Number.NEGATIVE_INFINITY;
+      for (let i = 0; i < posAttr.count; i += 1) {
+        maxY = Math.max(maxY, posAttr.getY(i));
+      }
+      expect(maxY).toBeCloseTo(-0.25, 2);
+      tile.geometry.dispose();
+    }
+
+    // 5. 実 Rapier 物理エンジンで全5ドライブワープ地点の4輪接地・加速走行および -180..-240m 境界の無落下通過を実証
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    world.timestep = 1 / 60;
+    const builder = new EnoshimaSceneBuilder({ deferGlbLoads: true, muted: true });
+    builder.attachPhysics(world, RAPIER);
+
+    expect(builder.group.getObjectByName("EnoshimaIslandSeasideDrive")).toBeDefined();
+    expect(builder.group.getObjectByName("KataseBridgeJunctionApron")).toBeDefined();
+    expect(builder.group.getObjectByName("EnoshimaCoastalTraffic")).toBeDefined();
+    expect(builder.getDrivableColliderHandles().length).toBeGreaterThan(40);
+    expect(builder.getObstacleColliderHandles().length).toBeGreaterThan(55);
+
+    const firstSpot = ENOSHIMA_PHASE2_SPAWNS.r134_kamakura!;
+    const vehicle = new VehiclePhysics(
+      world,
+      RAPIER,
+      new THREE.Vector3(
+        firstSpot.worldX,
+        resolveVehicleSpawnY(firstSpot.worldX, firstSpot.worldZ),
+        firstSpot.worldZ,
+      ),
+    );
+    vehicle.setDrivableColliderHandles(builder.getDrivableColliderHandles());
+    vehicle.setObstacleColliderHandles(builder.getObstacleColliderHandles());
+
+    const stepDrive = (steps: number, throttle: number): void => {
+      const dt = 1 / 60;
+      for (let i = 0; i < steps; i += 1) {
+        vehicle.update(dt, { throttle, brake: 0, steer: 0, handbrake: false });
+        world.step();
+      }
+    };
+
+    try {
+      for (const id of warpIds) {
+        const spot = ENOSHIMA_PHASE2_SPAWNS[id]!;
+        const startPos = new THREE.Vector3(
+          spot.worldX,
+          resolveVehicleSpawnY(spot.worldX, spot.worldZ),
+          spot.worldZ,
+        );
+        vehicle.resetPosition(startPos, spot.yawRad);
+        stepDrive(110, 0.9);
+        const st = vehicle.getState();
+        const travelDist = Math.hypot(st.position.x - startPos.x, st.position.z - startPos.z);
+        expect(st.position.y, `${id} fell below deck`).toBeGreaterThan(1.5);
+        expect(st.speedKmh, `${id} failed to accelerate on drivable collider`).toBeGreaterThan(15);
+        expect(travelDist, `${id} failed to advance`).toBeGreaterThan(4.0);
+      }
+
+      // 旧物理空白地帯 (-180..-240m) の西向き連続走行で落下ゼロを保証
+      const seamStart = new THREE.Vector3(
+        ax - 172,
+        resolveVehicleSpawnY(ax - 172, az + 14),
+        az + 14,
+      );
+      vehicle.resetPosition(seamStart, -Math.PI * 0.5);
+      stepDrive(260, 0.95);
+      const afterSeam = vehicle.getState();
+      expect(afterSeam.position.x - ax).toBeLessThan(-205);
+      expect(afterSeam.position.y).toBeGreaterThan(9.5);
+    } finally {
+      builder.dispose();
+      world.free();
+    }
+
+    // 6. 5ドライブワープ + 運転ヒントの 3 言語 i18n を検証
+    for (const locale of SUPPORTED_LOCALES) {
+      const dict = getUiTranslations(locale);
+      expect(dict.enoshimaDriveR134Kamakura.length).toBeGreaterThan(0);
+      expect(dict.enoshimaDriveR134Koshigoe.length).toBeGreaterThan(0);
+      expect(dict.enoshimaDriveOhashi.length).toBeGreaterThan(0);
+      expect(dict.enoshimaDriveParking.length).toBeGreaterThan(0);
+      expect(dict.enoshimaDriveHarbor.length).toBeGreaterThan(0);
+      expect(dict.enoshimaDriveHint.length).toBeGreaterThan(0);
+      expect(dict.enoshimaWalkHint.length).toBeGreaterThan(0);
+    }
+  }, 20000);
 });
