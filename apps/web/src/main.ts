@@ -745,6 +745,9 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   cityMap.onObstacleCollidersChanged = (handles) => {
     vehiclePhysics.setObstacleColliderHandles(handles);
   };
+  cityMap.onDrivableCollidersChanged = (handles) => {
+    vehiclePhysics.setDrivableColliderHandles(handles);
+  };
 
   const carModel = new CarModel();
   carModel.setLocale(initialLocale);

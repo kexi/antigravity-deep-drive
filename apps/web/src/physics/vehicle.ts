@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { detectDriveArea, getDriveAreaDefinition } from "../openData/geoCoords";
+import { resolveVehicleSpawnY } from "../openData/gsiPlateauLoader";
 import type { RoadSurfaceCondition, VehicleInput, VehicleState, WheelTelemetry } from "../types";
 import { FIXED_PHYSICS_DT } from "./physicsWorld";
 
@@ -127,6 +128,7 @@ export class VehiclePhysics {
   public rigidBody: RAPIER.RigidBody;
   public collider: RAPIER.Collider;
   public vehicleController: RAPIER.DynamicRayCastVehicleController;
+  private physicsWorld: RAPIER.World;
   private rapier: typeof RAPIER;
 
   public readonly physicsSpec = CROWN_SEDAN_PHYSICS_SPEC;
@@ -208,6 +210,7 @@ export class VehiclePhysics {
   ];
 
   constructor(world: RAPIER.World, rapier: typeof RAPIER, startPos: THREE.Vector3) {
+    this.physicsWorld = world;
     this.rapier = rapier;
     const spec = CROWN_SEDAN_PHYSICS_SPEC;
 
@@ -601,6 +604,52 @@ export class VehiclePhysics {
 
     const postStepVel = this.rigidBody.linvel();
     const postStepAngVel = this.rigidBody.angvel();
+
+    // 4.25 片面 Trimesh / 路面継ぎ目すり抜け貫通ガード
+    // Why 4輪非接地＋下向き落下時に直上 3.0m のみ走行可能面を再探索するか:
+    // 渋谷起伏地形・江ノ島地形などの片面 Trimesh は厚み 0 のため、フレーム落ちや急勾配の衝撃で
+    // 車体が一瞬でも三角形の裏側へ抜けると二度と接地できなくなる。
+    // 直上 3.0m 以内に走行可能路面がある場合だけ即座に路面上の安全車高へ復帰させることで、
+    // 自然なジャンプや海面への転落救済を阻害せずに道路すり抜けを構造的に根絶する。
+    const isPotentialTunnelingFall =
+      groundedWheelCount === 0 &&
+      postStepVel.y < -0.5 &&
+      typeof this.physicsWorld?.castRay === "function" &&
+      typeof this.rapier?.Ray === "function";
+    if (isPotentialTunnelingFall) {
+      const rayOriginY = transform.y + 3.0;
+      const recoveryRay = new this.rapier.Ray(
+        { x: transform.x, y: rayOriginY, z: transform.z },
+        { x: 0, y: -1, z: 0 },
+      );
+      const overheadHit = this.physicsWorld.castRay(
+        recoveryRay,
+        3.3,
+        true,
+        undefined,
+        undefined,
+        this.collider,
+        undefined,
+        this.wheelRaycastFilter,
+      );
+      const hasOverheadRoad = overheadHit !== null;
+      if (hasOverheadRoad && overheadHit) {
+        const surfaceY = rayOriginY - overheadHit.timeOfImpact;
+        const isBelowDrivableRoad = transform.y < surfaceY + 0.15;
+        if (isBelowDrivableRoad) {
+          const recoveredY = surfaceY + 0.65;
+          this.rigidBody.setTranslation(
+            this.setScratchRapierVec(transform.x, recoveredY, transform.z),
+            true,
+          );
+          this.rigidBody.setLinvel(
+            this.setScratchRapierVec(postStepVel.x, Math.max(0, postStepVel.y), postStepVel.z),
+            true,
+          );
+          this.hasInitializedVisualFilter = false;
+        }
+      }
+    }
     const horizontalSpeedMs = Math.hypot(postStepVel.x, postStepVel.z);
     const totalSpeedMs = Math.hypot(postStepVel.x, postStepVel.y, postStepVel.z);
     const isMovingAppreciably = totalSpeedMs > 0.08;
@@ -746,12 +795,16 @@ export class VehiclePhysics {
     // 6.5 視覚姿勢ローパスフィルタ更新（getState() を純粋な読み取りに保つため update() 側で完結させる）
     this.updateVisualFilter(clampedDt);
 
-    // 7. コース外落下時の安全リセット（単一GIS座標系の全6エリア SSOT から最寄りエリアの安全スポーン位置へ復帰）
+    // 7. コース外落下時の安全リセット（全エリア SSOT の実路面標高 resolveVehicleSpawnY を参照して地下再スポーンを防止）
     const isFallenOutOfBounds = transform.y < -10.0;
     if (isFallenOutOfBounds) {
       const nearestAreaId = detectDriveArea(transform.x, transform.z);
       const areaDef = getDriveAreaDefinition(nearestAreaId);
-      const safeSpawnY = Math.max(1.2, areaDef.spawnGroundOffsetY + 0.8);
+      const safeSpawnY = resolveVehicleSpawnY(
+        areaDef.spawnLocal.x,
+        areaDef.spawnLocal.z,
+        Math.max(0.72, areaDef.spawnGroundOffsetY),
+      );
       const safeSpawn = new THREE.Vector3(areaDef.spawnLocal.x, safeSpawnY, areaDef.spawnLocal.z);
       this.resetPosition(safeSpawn, areaDef.spawnYawRadians);
     }

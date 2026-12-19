@@ -9,8 +9,13 @@ import {
   ENOSHIMA_CROSSING_LOCAL,
   ENOSHIMA_DRIVE_DECK_PLATFORMS_REL,
   ENOSHIMA_ISLAND_DRIVE_POINTS,
+  ENOSHIMA_NAKAMISE_POINTS,
+  ENOSHIMA_R134_EAST_CORRIDOR,
   ENOSHIMA_R134_WEST_POINTS,
+  ENOSHIMA_SUBANA_DORI_POINTS,
+  ENOSHIMA_TERRAIN_BOUNDS,
   getEnoshimaOpenData,
+  isOnEnoshimaIsland,
   sampleEnoshimaBridgeY,
   sampleEnoshimaTerrainY,
 } from "../openData/enoshimaTerrain";
@@ -837,8 +842,12 @@ export class EnoshimaIslandBuilder {
         y = Math.min(y, junctionDeck.topY - 1.0);
       }
 
-      // 国道134号西延長・島内シーサイドドライブ道路下の DEM 突き抜け防止
-      for (const roadPts of [ENOSHIMA_R134_WEST_POINTS, ENOSHIMA_ISLAND_DRIVE_POINTS]) {
+      // 国道134号西延長・島内シーサイドドライブ道路・すばな通り下の DEM 突き抜け防止
+      for (const roadPts of [
+        ENOSHIMA_R134_WEST_POINTS,
+        ENOSHIMA_ISLAND_DRIVE_POINTS,
+        ENOSHIMA_SUBANA_DORI_POINTS,
+      ]) {
         for (let rIdx = 0; rIdx < roadPts.length - 1; rIdx += 1) {
           const rA = roadPts[rIdx]!;
           const rB = roadPts[rIdx + 1]!;
@@ -1852,14 +1861,8 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       this.group.add(globe);
     }
 
-    // すばな通り（江ノ電 江ノ島駅 → すばな中央 → 弁天橋北詰）
-    const subanaPts: ReadonlyArray<readonly [number, number, number]> = [
-      [COORDS.enoshimaSta[0], 5.05, COORDS.enoshimaSta[1]],
-      [COORDS.subanaMid[0], 4.85, COORDS.subanaMid[1]],
-      [COORDS.kataseSta[0] + 65, 3.85, COORDS.kataseSta[1] + 95],
-      [BRIDGE_NORTH_REL.x, 3.55, BRIDGE_NORTH_REL.y],
-    ];
-    const subanaGeo = this.trackGeo(buildRibbonGeometry(subanaPts, 4.4, 0.12));
+    // すばな通り（江ノ電 江ノ島駅 → すばな中央 → 弁天橋北詰、SSOT ポリライン共有）
+    const subanaGeo = this.trackGeo(buildRibbonGeometry(ENOSHIMA_SUBANA_DORI_POINTS, 4.4, 0.12));
     const subanaMat = this.trackMat(
       createEnoshimaStandardMaterial(this.textures.asphalt, { normalScaleOverride: 0.16 }),
     );
@@ -1873,12 +1876,6 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
    * 青銅鳥居 → 仲見世通り（両脇の木造商店列）→ 朱塗鳥居 → 瑞心門 → 辺津宮・中津宮・奥津宮。
    */
   private buildNakamiseAndShrinePaths(): void {
-    const nakamisePts: ReadonlyArray<readonly [number, number, number]> = [
-      [BRIDGE_SOUTH_REL.x, 3.6, BRIDGE_SOUTH_REL.y],
-      [COORDS.bronzeTorii[0], 9.25, COORDS.bronzeTorii[1]],
-      [COORDS.nakamiseMid[0], 14.8, COORDS.nakamiseMid[1]],
-      [COORDS.vermilionTorii[0], 23.5, COORDS.vermilionTorii[1]],
-    ];
     const nakamiseMat = this.trackMat(
       createEnoshimaStandardMaterial(this.textures.nakamisePaving, {
         repeatX: 2.0,
@@ -1887,7 +1884,7 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       }),
     );
     const nakamiseMesh = new THREE.Mesh(
-      this.trackGeo(buildRibbonGeometry(nakamisePts, 3.8, 0.35)),
+      this.trackGeo(buildRibbonGeometry(ENOSHIMA_NAKAMISE_POINTS, 3.8, 0.35)),
       nakamiseMat,
     );
     nakamiseMesh.name = "NakamisePromenade";
@@ -3824,40 +3821,174 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       }
     };
 
-    // 1. 島地形 Trimesh（48x48 軽量・連続）
-    const xMin = -21900 - ENOSHIMA_CROSSING_LOCAL.x;
-    const xMax = -20300 - ENOSHIMA_CROSSING_LOCAL.x;
-    const zMin = 39050 - ENOSHIMA_CROSSING_LOCAL.z;
-    const zMax = 40650 - ENOSHIMA_CROSSING_LOCAL.z;
-    const segs = 48;
-    const verts = new Float32Array((segs + 1) * (segs + 1) * 3);
-    const indices: number[] = [];
-    for (let j = 0; j <= segs; j += 1) {
-      const zRel = zMin + (zMax - zMin) * (j / segs);
-      for (let i = 0; i <= segs; i += 1) {
-        const xRel = xMin + (xMax - xMin) * (i / segs);
-        const y = sampleWorldY(xRel, zRel);
-        const idx = j * (segs + 1) + i;
-        verts[idx * 3 + 0] = xRel;
-        verts[idx * 3 + 1] = y;
-        verts[idx * 3 + 2] = zRel;
+    // 1. 地形物理 Trimesh 群（江の島本島 96x96 + 沿岸本土 96x32 + 江の島リージョン全域 96x64）
+    // Why 舗装道路・橋・駐車場・岸壁コリドー下を明示的に彫り込み、さらにリージョン全域へ広げるか:
+    // - 粗い島 Trimesh が R134 西延長 (-1340..-1500m) や島内シーサイド道路 (-1870, +540m) の上へ
+    //   最大 +4.4m〜+9.8m 突き出して路面走行を阻害するのを防ぐため。
+    // - 鎌倉高校前・腰越・片瀬・すばな通り北側・七里ヶ浜に広がる PLATEAU MVT 道路全域で
+    //   コライダー空白地帯（すり抜け落下）をゼロにするため。
+    const drivePlatforms = Object.values(ENOSHIMA_DRIVE_DECK_PLATFORMS_REL);
+    const drivePolylines: ReadonlyArray<{
+      readonly pts: ReadonlyArray<readonly [number, number, number]>;
+      readonly carveRadiusM: number;
+    }> = [
+      { pts: ENOSHIMA_R134_WEST_POINTS, carveRadiusM: 22.0 },
+      { pts: ENOSHIMA_ISLAND_DRIVE_POINTS, carveRadiusM: 20.0 },
+      { pts: ENOSHIMA_SUBANA_DORI_POINTS, carveRadiusM: 18.0 },
+      { pts: ENOSHIMA_NAKAMISE_POINTS.slice(1), carveRadiusM: 12.0 },
+    ];
+    const sampleCarvedPhysicsY = (
+      xRel: number,
+      zRel: number,
+      patchMarginM: number,
+      depressMask: { hero: boolean; island: boolean; mainland: boolean },
+    ): number => {
+      const worldX = ENOSHIMA_CROSSING_LOCAL.x + xRel;
+      const worldZ = ENOSHIMA_CROSSING_LOCAL.z + zRel;
+      let y = sampleWorldY(xRel, zRel);
+      const bridgeY = sampleEnoshimaBridgeY(worldX, worldZ);
+      const isSeaBridgeSpan = bridgeY !== null && zRel > -75 && zRel < 465;
+      const isInMarinaBasin =
+        xRel > COORDS.yachtHarbor[0] + 2 &&
+        xRel < COORDS.yachtHarbor[0] + 144 &&
+        zRel > COORDS.yachtHarbor[1] + 10 &&
+        zRel < COORDS.yachtHarbor[1] + 105;
+      const isOpenSeaFloor = y <= 0.05 && !isOnEnoshimaIsland(worldX, worldZ) && bridgeY === null;
+      if (isSeaBridgeSpan || isInMarinaBasin || isOpenSeaFloor) {
+        return -2.5;
       }
-    }
-    for (let j = 0; j < segs; j += 1) {
-      for (let i = 0; i < segs; i += 1) {
-        const a = j * (segs + 1) + i;
-        const b = a + 1;
-        const c = a + (segs + 1);
-        const d = c + 1;
-        indices.push(a, c, b, b, c, d);
+
+      // 格子幅分のマージン (patchMarginM) を加えて彫り込むことで、三角形線形補間の凸性により
+      // 隣接する崖頂点から伸びる斜辺が舗装道路スラブ上へ突き抜けるのを数学的にゼロにする。
+      const isUnderHeroR134 =
+        xRel >= ENOSHIMA_R134_EAST_CORRIDOR.minXRel - patchMarginM &&
+        xRel <= ENOSHIMA_R134_EAST_CORRIDOR.maxXRel + patchMarginM &&
+        Math.abs(zRel - ENOSHIMA_R134_EAST_CORRIDOR.centerZRel) <=
+          ENOSHIMA_R134_EAST_CORRIDOR.halfWidthM + patchMarginM;
+      if (isUnderHeroR134) {
+        y = Math.min(y, ENOSHIMA_R134_EAST_CORRIDOR.elevationM - 0.45);
       }
-    }
-    registerCol(
-      world.createCollider(
-        rapier.ColliderDesc.trimesh(verts, new Uint32Array(indices)).setFriction(0.85),
-        body,
-      ),
-      "drivable",
+
+      for (let pIdx = 0; pIdx < drivePlatforms.length; pIdx += 1) {
+        const deck = drivePlatforms[pIdx]!;
+        const isNearPlatform =
+          Math.abs(xRel - deck.cx) <= deck.halfX + patchMarginM &&
+          Math.abs(zRel - deck.cz) <= deck.halfZ + patchMarginM;
+        if (isNearPlatform) {
+          y = Math.min(y, deck.topY - 0.45);
+        }
+      }
+
+      for (let r = 0; r < drivePolylines.length; r += 1) {
+        const { pts, carveRadiusM } = drivePolylines[r]!;
+        const effectiveRadius = Math.max(carveRadiusM, 7.5 + patchMarginM);
+        for (let k = 0; k < pts.length - 1; k += 1) {
+          const a = pts[k]!;
+          const b = pts[k + 1]!;
+          const { dist, t } = distToSegment2D(xRel, zRel, a[0], a[2], b[0], b[2]);
+          if (dist < effectiveRadius) {
+            const roadY = a[1] + (b[1] - a[1]) * t;
+            y = Math.min(y, roadY - 0.45);
+          }
+        }
+      }
+
+      const isInsideHeroPatch =
+        depressMask.hero && xRel >= -176 && xRel <= 176 && zRel >= -131 && zRel <= 52;
+      const isInsideIslandPatch =
+        depressMask.island &&
+        worldX >= -21890 &&
+        worldX <= -20310 &&
+        worldZ >= 39060 &&
+        worldZ <= 40640;
+      const isInsideMainlandPatch =
+        depressMask.mainland &&
+        worldX >= -20990 &&
+        worldX <= -17810 &&
+        worldZ >= 38710 &&
+        worldZ <= 39590;
+      if (isInsideHeroPatch || isInsideIslandPatch || isInsideMainlandPatch) {
+        y -= 0.45;
+      }
+
+      return y;
+    };
+
+    const addTerrainTrimeshPatch = (
+      xMinWorld: number,
+      xMaxWorld: number,
+      zMinWorld: number,
+      zMaxWorld: number,
+      segsX: number,
+      segsZ: number,
+      depressMask: { hero: boolean; island: boolean; mainland: boolean },
+    ): void => {
+      const xMinRel = xMinWorld - ENOSHIMA_CROSSING_LOCAL.x;
+      const xMaxRel = xMaxWorld - ENOSHIMA_CROSSING_LOCAL.x;
+      const zMinRel = zMinWorld - ENOSHIMA_CROSSING_LOCAL.z;
+      const zMaxRel = zMaxWorld - ENOSHIMA_CROSSING_LOCAL.z;
+      const cellStepX = (xMaxWorld - xMinWorld) / segsX;
+      const cellStepZ = (zMaxWorld - zMinWorld) / segsZ;
+      const patchMarginM = Math.max(cellStepX, cellStepZ) * 1.15;
+      const verts = new Float32Array((segsX + 1) * (segsZ + 1) * 3);
+      const indices = new Uint32Array(segsX * segsZ * 6);
+      for (let j = 0; j <= segsZ; j += 1) {
+        const zRel = zMinRel + (zMaxRel - zMinRel) * (j / segsZ);
+        for (let i = 0; i <= segsX; i += 1) {
+          const xRel = xMinRel + (xMaxRel - xMinRel) * (i / segsX);
+          const y = sampleCarvedPhysicsY(xRel, zRel, patchMarginM, depressMask);
+          const idx = j * (segsX + 1) + i;
+          verts[idx * 3 + 0] = xRel;
+          verts[idx * 3 + 1] = y;
+          verts[idx * 3 + 2] = zRel;
+        }
+      }
+      let cursor = 0;
+      for (let j = 0; j < segsZ; j += 1) {
+        for (let i = 0; i < segsX; i += 1) {
+          const a = j * (segsX + 1) + i;
+          const b = a + 1;
+          const c = a + (segsX + 1);
+          const d = c + 1;
+          indices[cursor++] = a;
+          indices[cursor++] = c;
+          indices[cursor++] = b;
+          indices[cursor++] = b;
+          indices[cursor++] = c;
+          indices[cursor++] = d;
+        }
+      }
+      registerCol(
+        world.createCollider(rapier.ColliderDesc.trimesh(verts, indices).setFriction(0.85), body),
+        "drivable",
+      );
+    };
+
+    // 1a. 江の島本島・片瀬高解像度 Trimesh (96x96, 約16.7m格子)
+    addTerrainTrimeshPatch(-21900, -20300, 39050, 40650, 96, 96, {
+      hero: false,
+      island: false,
+      mainland: false,
+    });
+    // 1b. 腰越・片瀬北・鎌倉高校前北丘陵・七里ヶ浜 沿岸本土 Trimesh (96x32, 約30m格子)
+    addTerrainTrimeshPatch(-21000, -17800, 38700, 39600, 96, 32, {
+      hero: true,
+      island: true,
+      mainland: false,
+    });
+    // 1c. 江の島・鎌倉・藤沢リージョン全域外周 Trimesh (ENOSHIMA_TERRAIN_BOUNDS 6km×4km を隙間ゼロで網羅)
+    addTerrainTrimeshPatch(
+      ENOSHIMA_TERRAIN_BOUNDS.xMin,
+      ENOSHIMA_TERRAIN_BOUNDS.xMax,
+      ENOSHIMA_TERRAIN_BOUNDS.zMin,
+      ENOSHIMA_TERRAIN_BOUNDS.zMax,
+      96,
+      64,
+      {
+        hero: true,
+        island: true,
+        mainland: true,
+      },
     );
 
     // 2. 双子橋車両/歩行デッキ（24分割滑らかアーチ）＋ 江の島大橋の両側転落防止ガードレールコライダー
@@ -3929,13 +4060,15 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       "drivable",
     );
 
-    // 4. 国道134号西延長（xRel = -170m から開始して鎌倉高校前 Trimesh と 10m 重複）＋ 両側ガードレール
+    // 4. 国道134号西延長（xRel = -170m から開始して鎌倉高校前スラブと 80m 重複）＋ 両側ガードレール ＋ 折れ点ジョイントパッド
+    const hasCylinderDesc = typeof rapier.ColliderDesc.cylinder === "function";
     const addRoadRibbonColliders = (
       pts: ReadonlyArray<readonly [number, number, number]>,
       halfWidthM: number,
       guardLateralOffsetsM: readonly number[],
       skipGuardPredicate?: (segIdx: number, midX: number, midZ: number) => boolean,
     ): void => {
+      const slabHalfHeight = 0.45;
       for (let i = 0; i < pts.length - 1; i += 1) {
         const a = pts[i]!;
         const b = pts[i + 1]!;
@@ -3954,9 +4087,9 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
         const midY = (a[1] + b[1]) * 0.5;
         const midZ = (a[2] + b[2]) * 0.5;
         const roadDesc = applyQuatIfSupported(
-          rapier.ColliderDesc.cuboid(halfWidthM, 0.35, len * 0.52).setTranslation(
+          rapier.ColliderDesc.cuboid(halfWidthM, slabHalfHeight, len * 0.52).setTranslation(
             midX,
-            midY - 0.35,
+            midY - slabHalfHeight,
             midZ,
           ),
           quat,
@@ -3968,9 +4101,10 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
         if (shouldAddGuard) {
           const lx = dz / len;
           const lz = -dx / len;
+          const guardHalfLen = Math.max(1.0, len * 0.5 - 1.6);
           for (const latOffset of guardLateralOffsetsM) {
             const guardDesc = applyQuatIfSupported(
-              rapier.ColliderDesc.cuboid(0.28, 0.75, len * 0.51).setTranslation(
+              rapier.ColliderDesc.cuboid(0.28, 0.75, guardHalfLen).setTranslation(
                 midX + lx * latOffset,
                 midY + 0.75,
                 midZ + lz * latOffset,
@@ -3980,6 +4114,16 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
             registerCol(world.createCollider(guardDesc.setFriction(0.35), body), "obstacle");
           }
         }
+      }
+
+      // 折れ点（内角コーナー）外側の楔形すき間を円盤/角丸パッドで完全封止する
+      for (let i = 1; i < pts.length - 1; i += 1) {
+        const v = pts[i]!;
+        const jointDesc = hasCylinderDesc
+          ? rapier.ColliderDesc.cylinder(slabHalfHeight, halfWidthM)
+          : rapier.ColliderDesc.cuboid(halfWidthM, slabHalfHeight, halfWidthM);
+        jointDesc.setTranslation(v[0], v[1] - slabHalfHeight, v[2]).setFriction(0.85);
+        registerCol(world.createCollider(jointDesc, body), "drivable");
       }
     };
 
@@ -3995,6 +4139,13 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       [5.8],
       (segIdx) => segIdx === 4 || segIdx === 7,
     );
+
+    // 5b. すばな通り（江ノ電 江ノ島駅 ↔ 片瀬・江の島大橋北詰）および仲見世参道（青銅鳥居〜朱塗鳥居）の連続舗装コライダー
+    // Why 仲見世コライダーを slice(1)（青銅鳥居以南）から始めるか:
+    // 弁天橋南詰→青銅鳥居区間は江の島大橋南詰の車道 (ENOSHIMA_ISLAND_DRIVE_POINTS) と近接交差するため、
+    // 車道へ 0.8m 高い参道スロープが被さって走行を妨げるのを防ぐため。
+    addRoadRibbonColliders(ENOSHIMA_SUBANA_DORI_POINTS, 5.2, []);
+    addRoadRibbonColliders(ENOSHIMA_NAKAMISE_POINTS.slice(1), 3.8, []);
 
     // 6. えのすぱ駐車場スラブ + 湘南港ヨットハーバー北/西岸壁スラブ + 岸壁転落防止ガード
     const spaDeck = ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.spaParking;

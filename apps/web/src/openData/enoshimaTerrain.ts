@@ -79,13 +79,14 @@ const ENOSHIMA_BRIDGE_NORTH_REL_Z = Number(
 );
 
 /**
- * 国道134号 鎌倉高校前〜七里ヶ浜東延長区間の直線車道コリドー（アンカー相対座標 m）。
+ * 国道134号 鎌倉高校前〜七里ヶ浜区間の直線車道コリドー（アンカー相対座標 m）。
+ * Route134Carriageway 視覚メッシュ (`xRel ∈ [-245, +1200]`) 全域を余裕付きで覆う。
  */
 export const ENOSHIMA_R134_EAST_CORRIDOR = {
-  minXRel: -180.0,
-  maxXRel: 1185.0,
+  minXRel: -250.0,
+  maxXRel: 1210.0,
   centerZRel: 11.4,
-  halfWidthM: 6.4,
+  halfWidthM: 7.4,
   elevationM: 10.2,
 } as const;
 
@@ -125,7 +126,156 @@ export const ENOSHIMA_ISLAND_DRIVE_POINTS: ReadonlyArray<readonly [number, numbe
 ];
 
 /**
- * 江の島エリア内の主要平坦舗装デッキ（片瀬大橋北詰交差点・えのすぱ駐車場・湘南港岸壁、アンカー相対 m）。
+ * すばな通り（江ノ電 江ノ島駅 → すばな中央 → 片瀬江ノ島駅脇 → 片瀬・江の島大橋北詰）の連続ポリライン（アンカー相対 `[xRel, y, zRel]`）。
+ */
+export const ENOSHIMA_SUBANA_DORI_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-1317.9, 5.05, -490.3],
+  [-1512.2, 4.85, -342.7],
+  [-1681.5, 3.85, -204.4],
+  [ENOSHIMA_BRIDGE_NORTH_REL_X, 3.55, ENOSHIMA_BRIDGE_NORTH_REL_Z],
+];
+
+const ENOSHIMA_BRIDGE_SOUTH_REL_X = Number(
+  (ENOSHIMA_BRIDGE_SPEC.southLocal.x - ENOSHIMA_CROSSING_LOCAL.x).toFixed(2),
+);
+const ENOSHIMA_BRIDGE_SOUTH_REL_Z = Number(
+  (ENOSHIMA_BRIDGE_SPEC.southLocal.z - ENOSHIMA_CROSSING_LOCAL.z).toFixed(2),
+);
+
+/**
+ * 弁天橋南詰 → 青銅鳥居 → 仲見世通り → 朱塗鳥居の参道ポリライン（アンカー相対 `[xRel, y, zRel]`）。
+ */
+export const ENOSHIMA_NAKAMISE_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [ENOSHIMA_BRIDGE_SOUTH_REL_X, 3.6, ENOSHIMA_BRIDGE_SOUTH_REL_Z],
+  [-1904.3, 9.25, 550.4],
+  [-1977.2, 14.8, 644.7],
+  [-2012.0, 23.5, 696.0],
+];
+
+/**
+ * 日坂〜鎌倉高校前1号踏切〜国道134号の連続坂道ポリライン（アンカー相対 `[xRel, y, zRel]`）。
+ */
+export const ENOSHIMA_NISSAKA_SLOPE_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [0.0, 26.8, -135.0],
+  [0.0, 20.8, -98.0],
+  [0.0, 17.1, -65.0],
+  [0.0, 14.7, -43.0],
+  [0.0, 12.3, -21.0],
+  [0.0, 10.2, 0.0],
+  [0.0, 10.2, 11.4],
+];
+
+/**
+ * 国道134号 ↔ 鎌倉高校前駅海側ホーム（topY = 11.04m）連絡スロープポリライン（勾配 3.5%〜4.3%）。
+ */
+export const ENOSHIMA_STATION_ACCESS_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-104.0, 10.2, 6.0],
+  [-118.45, 11.04, -7.49],
+  [-144.35, 11.04, -9.74],
+  [-170.25, 11.04, -11.99],
+  [-186.0, 10.2, 6.0],
+];
+
+/**
+ * 国道134号西側護岸開口 (xRel = -16.0) → 浜降りスロープ (16.9%) → 七里ヶ浜砂浜・beach_lookback。
+ */
+export const ENOSHIMA_BEACH_RAMP_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-16.0, 10.2, 18.0],
+  [-16.0, 9.5, 22.8],
+  [-58.0, 2.35, 27.6],
+  [-48.0, 1.85, 35.5],
+  [-18.0, 1.2, 40.0],
+  [-12.0, 1.04, 42.0],
+];
+
+/**
+ * 片瀬江ノ島駅前広場南端 → 片瀬大橋北詰ジャンクション連絡路（勾配 0.5%）。
+ */
+export const ENOSHIMA_KATASE_STATION_ACCESS_POINTS: ReadonlyArray<
+  readonly [number, number, number]
+> = [
+  [-1746.5, 2.8, -246.0],
+  [-1734.0, 3.15, -172.0],
+  [ENOSHIMA_BRIDGE_NORTH_REL_X, 3.5, ENOSHIMA_BRIDGE_NORTH_REL_Z],
+];
+
+/**
+ * 片瀬江ノ島駅前広場南端 → すばな通り接続路（勾配 1.4%）。
+ */
+export const ENOSHIMA_KATASE_TO_SUBANA_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-1746.5, 2.8, -246.0],
+  [-1714.0, 3.35, -225.0],
+  [-1681.5, 3.85, -204.4],
+];
+
+/**
+ * 朱鳥居広場 → 東側緩勾配「女坂・エスカー沿い参道スロープ」(8.9%〜20.0%) → 瑞心門 → 辺津宮 → 中津宮 (18.0%)。
+ */
+export const ENOSHIMA_SHRINE_SWITCHBACK_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-2012.0, 23.5, 696.0],
+  [-1976.0, 29.8, 704.0],
+  [-1966.0, 36.2, 736.0],
+  [-1996.0, 42.4, 744.0],
+  [-2027.4, 45.8, 722.4],
+  [-2040.0, 46.2, 742.0],
+  [-2100.3, 60.6, 794.5],
+];
+
+/**
+ * 中津宮 → seacandle_summit (-2102, 775) → サムエル・コッキング苑南側テラス弧 → 西出口。
+ * Why シーキャンドル塔基部 (-2145.9, 753.4) から ≥ 26m 外側を通すか:
+ * 塔本体との接触を防ぎつつ、isPointOnEnoshimaDriveCorridor(塔基部) === false の不変条件を保つため。
+ */
+export const ENOSHIMA_SUMMIT_LOOP_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-2100.3, 60.6, 794.5],
+  [-2102.0, 60.2, 775.0],
+  [-2118.0, 59.8, 774.0],
+  [-2136.0, 59.8, 780.0],
+  [-2162.0, 59.7, 779.0],
+  [-2175.0, 59.5, 771.4],
+];
+
+/**
+ * コッキング苑西出口 → 山二つ → 奥津宮 → 龍恋の鐘 → 南岸シーサイドヘアピン (≤14.9%) → 稚児ヶ淵 → 岩屋。
+ */
+export const ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS: ReadonlyArray<
+  readonly [number, number, number]
+> = [
+  [-2175.0, 59.5, 771.4],
+  [-2265.0, 51.8, 792.0],
+  [-2360.2, 44.1, 811.1],
+  [-2433.2, 39.2, 888.8],
+  [-2392.0, 32.8, 914.0],
+  [-2346.5, 26.0, 912.0],
+  [-2395.0, 18.4, 956.0],
+  [-2462.0, 10.2, 968.0],
+  [-2522.0, 2.2, 982.0],
+  [-2542.0, 1.85, 992.0],
+  [-2539.5, 2.0, 1006.7],
+  [-2505.5, 2.2, 1035.7],
+  [-2487.5, 2.2, 1043.7],
+];
+
+const ENOSHIMA_DRIVE_POLYLINE_SPECS: ReadonlyArray<{
+  readonly points: ReadonlyArray<readonly [number, number, number]>;
+  readonly halfWidthM: number;
+}> = [
+  { points: ENOSHIMA_R134_WEST_POINTS, halfWidthM: 7.2 },
+  { points: ENOSHIMA_ISLAND_DRIVE_POINTS, halfWidthM: 6.8 },
+  { points: ENOSHIMA_SUBANA_DORI_POINTS, halfWidthM: 5.2 },
+  { points: ENOSHIMA_NAKAMISE_POINTS, halfWidthM: 4.4 },
+  { points: ENOSHIMA_NISSAKA_SLOPE_POINTS, halfWidthM: 4.8 },
+  { points: ENOSHIMA_STATION_ACCESS_POINTS, halfWidthM: 2.8 },
+  { points: ENOSHIMA_BEACH_RAMP_POINTS, halfWidthM: 3.2 },
+  { points: ENOSHIMA_KATASE_STATION_ACCESS_POINTS, halfWidthM: 4.8 },
+  { points: ENOSHIMA_KATASE_TO_SUBANA_POINTS, halfWidthM: 4.4 },
+  { points: ENOSHIMA_SHRINE_SWITCHBACK_POINTS, halfWidthM: 4.2 },
+  { points: ENOSHIMA_SUMMIT_LOOP_POINTS, halfWidthM: 4.4 },
+  { points: ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS, halfWidthM: 4.0 },
+];
+
+/**
+ * 江の島エリア内の主要平坦舗装デッキ（片瀬大橋北詰交差点・駅前広場・参道広場・えのすぱ駐車場・湘南港岸壁・稚児ヶ淵、アンカー相対 m）。
  */
 export const ENOSHIMA_DRIVE_DECK_PLATFORMS_REL = {
   kataseJunction: {
@@ -134,6 +284,41 @@ export const ENOSHIMA_DRIVE_DECK_PLATFORMS_REL = {
     halfX: 22.0,
     halfZ: 22.0,
     topY: 3.5,
+  },
+  kataseStationPlaza: {
+    cx: -1746.5,
+    cz: -280.4,
+    halfX: 26.0,
+    halfZ: 36.0,
+    topY: 2.8,
+  },
+  bridgeSouthPlaza: {
+    cx: -1874.1,
+    cz: 487.9,
+    halfX: 16.0,
+    halfZ: 14.0,
+    topY: 3.52,
+  },
+  vermilionToriiPlaza: {
+    cx: -2010.0,
+    cz: 696.0,
+    halfX: 12.0,
+    halfZ: 10.0,
+    topY: 23.5,
+  },
+  zuishinmonHetsumiyaPlaza: {
+    cx: -2034.0,
+    cz: 732.0,
+    halfX: 16.0,
+    halfZ: 16.0,
+    topY: 46.0,
+  },
+  chigogafuchiRockShelf: {
+    cx: -2551.5,
+    cz: 988.7,
+    halfX: 32.0,
+    halfZ: 24.0,
+    topY: 1.85,
   },
   spaParking: {
     cx: -1767.5,
@@ -572,14 +757,12 @@ export function sampleEnoshimaDriveSurfaceY(x: number, z: number): number | null
         : Math.max(bestY, ENOSHIMA_R134_EAST_CORRIDOR.elevationM);
   }
 
-  const r134WestY = samplePolylineSurfaceYRel(xRel, zRel, ENOSHIMA_R134_WEST_POINTS, 7.2);
-  if (r134WestY !== null) {
-    bestY = bestY === null ? r134WestY : Math.max(bestY, r134WestY);
-  }
-
-  const islandDriveY = samplePolylineSurfaceYRel(xRel, zRel, ENOSHIMA_ISLAND_DRIVE_POINTS, 6.8);
-  if (islandDriveY !== null) {
-    bestY = bestY === null ? islandDriveY : Math.max(bestY, islandDriveY);
+  for (let i = 0; i < ENOSHIMA_DRIVE_POLYLINE_SPECS.length; i += 1) {
+    const spec = ENOSHIMA_DRIVE_POLYLINE_SPECS[i]!;
+    const polyY = samplePolylineSurfaceYRel(xRel, zRel, spec.points, spec.halfWidthM);
+    if (polyY !== null) {
+      bestY = bestY === null ? polyY : Math.max(bestY, polyY);
+    }
   }
 
   const platforms = Object.values(ENOSHIMA_DRIVE_DECK_PLATFORMS_REL);
@@ -620,11 +803,11 @@ export function isPointOnEnoshimaDriveCorridor(x: number, z: number, extraMargin
     return true;
   }
 
-  if (samplePolylineSurfaceYRel(xRel, zRel, ENOSHIMA_R134_WEST_POINTS, 7.2 + margin) !== null) {
-    return true;
-  }
-  if (samplePolylineSurfaceYRel(xRel, zRel, ENOSHIMA_ISLAND_DRIVE_POINTS, 6.8 + margin) !== null) {
-    return true;
+  for (let i = 0; i < ENOSHIMA_DRIVE_POLYLINE_SPECS.length; i += 1) {
+    const spec = ENOSHIMA_DRIVE_POLYLINE_SPECS[i]!;
+    if (samplePolylineSurfaceYRel(xRel, zRel, spec.points, spec.halfWidthM + margin) !== null) {
+      return true;
+    }
   }
 
   const platforms = Object.values(ENOSHIMA_DRIVE_DECK_PLATFORMS_REL);

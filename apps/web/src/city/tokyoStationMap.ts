@@ -337,6 +337,7 @@ export class TokyoStationMap {
   public colliders: RAPIER.Collider[] = [];
   public obstacleColliderHandles: number[] = [];
   public onObstacleCollidersChanged?: (handles: ReadonlyArray<number>) => void;
+  public onDrivableCollidersChanged?: (handles: ReadonlyArray<number>) => void;
   private shibuyaTerrainMeshRef: THREE.Mesh | null = null;
   private drivableColliderHandles: number[] = [];
   private physicsWorld!: RAPIER.World;
@@ -501,6 +502,10 @@ export class TokyoStationMap {
 
   private notifyObstacleCollidersChanged(): void {
     this.onObstacleCollidersChanged?.(this.obstacleColliderHandles);
+  }
+
+  private notifyDrivableCollidersChanged(): void {
+    this.onDrivableCollidersChanged?.(this.drivableColliderHandles);
   }
 
   private disposeGlbColliderBundle(
@@ -953,6 +958,7 @@ export class TokyoStationMap {
       this.obstacleColliderHandles.push(handle);
     }
     this.notifyObstacleCollidersChanged();
+    this.notifyDrivableCollidersChanged();
     this.enoshimaSceneBuilder = builder;
     this.group.add(builder.group);
   }

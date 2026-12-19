@@ -608,7 +608,12 @@ export class EnoshimaSceneBuilder {
       const isPavedNissaka = Math.abs(xRel) < 5.5 && zRel > -136 && zRel < 6.5;
       const isPavedR134 = zRel > 4.2 && zRel < 20.6;
       const isTrackBed = Math.abs(zRel - this.estimateTrackZ(xRel)) < 2.6;
-      if (isPavedNissaka || isPavedR134 || isTrackBed) {
+      if (isPavedR134) {
+        // Why ROUTE134_ROAD_Y 以下へクランプするか:
+        // 東側 (xRel > +70m) では実測 DEM が 14〜18m へせり上がり、単純減算 (-0.24m) だけでは
+        // 丘陵メッシュが y=10.2m の Route134Carriageway を突き破って車道を覆ってしまうため。
+        y = Math.min(y - 0.24, ROUTE134_ROAD_Y - 0.28);
+      } else if (isPavedNissaka || isTrackBed) {
         y -= 0.24;
       }
       hillPos.setXYZ(i, xRel, y, zRel);
@@ -2638,13 +2643,22 @@ export class EnoshimaSceneBuilder {
       const zRel = minZ + (maxZ - minZ) * (j / segZ);
       for (let i = 0; i <= segX; i += 1) {
         const xRel = minX + (maxX - minX) * (i / segX);
-        const y =
-          Math.abs(xRel) < 65 && zRel >= -135 && zRel <= 56
-            ? sampleSlopeY(zRel)
-            : sampleEnoshimaTerrainY(
-                ENOSHIMA_CROSSING_LOCAL.x + xRel,
-                ENOSHIMA_CROSSING_LOCAL.z + zRel,
-              );
+        const isInsideHeroCrossSection = Math.abs(xRel) < 65 && zRel >= -135 && zRel <= 56;
+        let y = isInsideHeroCrossSection
+          ? sampleSlopeY(zRel)
+          : sampleEnoshimaTerrainY(
+              ENOSHIMA_CROSSING_LOCAL.x + xRel,
+              ENOSHIMA_CROSSING_LOCAL.z + zRel,
+            );
+        // Why 国道134号帯の Hero Trimesh を ROUTE134_ROAD_Y よりわずかに下へ抑えるか:
+        // 直下で構築する連続車道スラブ (xRel ∈ [-250, +1210], topY = 10.2m) を唯一の平坦走行面とし、
+        // xRel ∈ [-180, -65] での DEM 砂浜落ち込み (2.6m) や xRel ∈ [+65, +180] での崖張り出し (18m) が
+        // Route134Carriageway の走行面を壊すのを構造的に根絶するため。
+        const isUnderR134Slab = zRel >= 2.0 && zRel <= 21.0;
+        const isEastOrWestCliffRoadEdge = Math.abs(xRel) >= 58 && zRel >= -5.0 && zRel <= 25.0;
+        if (isUnderR134Slab || isEastOrWestCliffRoadEdge) {
+          y = Math.min(y, ROUTE134_ROAD_Y - 0.35);
+        }
         const idx = j * (segX + 1) + i;
         verts[idx * 3 + 0] = xRel;
         verts[idx * 3 + 1] = y;
@@ -2709,25 +2723,34 @@ export class EnoshimaSceneBuilder {
       registerLocalCol(c, "obstacle");
     }
 
-    // 国道134号 東延長（七里ヶ浜〜稲村ヶ崎方向 xRel ∈ [+170, +1185]）連続車道スラブ＋両側ガード
-    // Why 追加するか: Route134Carriageway 視覚メッシュは +1200m まで伸びるが、Trimesh は +180m で終わるため東走時の落下を防止
-    const eastSlabStartX = 170.0;
-    const eastSlabEndX = 1185.0;
-    const eastSlabHalfLen = (eastSlabEndX - eastSlabStartX) * 0.5;
-    const eastSlabCenterX = (eastSlabStartX + eastSlabEndX) * 0.5;
+    // 国道134号 鎌倉高校前〜七里ヶ浜連続車道スラブ（xRel ∈ [-250, +1210], topY = 10.2m）
+    // Why -250m から +1210m まで 1 本の厚肉スラブで貫通させるか:
+    // Route134Carriageway 視覚メッシュは xRel ∈ [-245, +1200] に水平配置されるが、
+    // 旧実装では Hero Trimesh が |xRel| >= 65m で生 DEM に切り替わっていたため、
+    // xRel ∈ [-170, -65] で路面が 2.6m へ急落してアスファルトをすり抜ける致命バグが生じていたため。
+    const r134SlabStartX = -250.0;
+    const r134SlabEndX = 1210.0;
+    const r134SlabHalfLen = (r134SlabEndX - r134SlabStartX) * 0.5;
+    const r134SlabCenterX = (r134SlabStartX + r134SlabEndX) * 0.5;
     registerLocalCol(
       world.createCollider(
-        rapier.ColliderDesc.cuboid(eastSlabHalfLen, 0.35, 7.6)
-          .setTranslation(eastSlabCenterX, ROUTE134_ROAD_Y - 0.35, 11.4)
+        rapier.ColliderDesc.cuboid(r134SlabHalfLen, 0.5, 7.6)
+          .setTranslation(r134SlabCenterX, ROUTE134_ROAD_Y - 0.5, 11.4)
           .setFriction(0.85),
         body,
       ),
       "drivable",
     );
+
+    // 国道134号 東延長（xRel ∈ [+170, +1210]）両側ガードレール（鎌倉高校前踏切区間は日坂への左折進入を開放）
+    const eastGuardStartX = 170.0;
+    const eastGuardEndX = 1210.0;
+    const eastGuardHalfLen = (eastGuardEndX - eastGuardStartX) * 0.5;
+    const eastGuardCenterX = (eastGuardStartX + eastGuardEndX) * 0.5;
     registerLocalCol(
       world.createCollider(
-        rapier.ColliderDesc.cuboid(eastSlabHalfLen, 0.8, 0.3)
-          .setTranslation(eastSlabCenterX, ROUTE134_ROAD_Y + 0.8, 19.6)
+        rapier.ColliderDesc.cuboid(eastGuardHalfLen, 0.8, 0.3)
+          .setTranslation(eastGuardCenterX, ROUTE134_ROAD_Y + 0.8, 19.6)
           .setFriction(0.4),
         body,
       ),
@@ -2735,8 +2758,8 @@ export class EnoshimaSceneBuilder {
     );
     registerLocalCol(
       world.createCollider(
-        rapier.ColliderDesc.cuboid(eastSlabHalfLen, 0.8, 0.3)
-          .setTranslation(eastSlabCenterX, ROUTE134_ROAD_Y + 0.8, 4.4)
+        rapier.ColliderDesc.cuboid(eastGuardHalfLen, 0.8, 0.3)
+          .setTranslation(eastGuardCenterX, ROUTE134_ROAD_Y + 0.8, 4.4)
           .setFriction(0.4),
         body,
       ),

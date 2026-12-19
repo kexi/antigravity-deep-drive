@@ -31,6 +31,8 @@ import {
   ENOSHIMA_ISLAND_DRIVE_POINTS,
   ENOSHIMA_ISLAND_HERO_EXCLUSIONS,
   ENOSHIMA_R134_WEST_POINTS,
+  ENOSHIMA_SUBANA_DORI_POINTS,
+  ENOSHIMA_TERRAIN_BOUNDS,
   EnoshimaOpenDataBundleSchema,
   isInsideEnoshimaHeroBox,
   isInsideEnoshimaRegion,
@@ -824,6 +826,141 @@ describe("Enoshima & Kamakura-koko-mae 総合統合検証", () => {
       expect(dict.enoshimaDriveHarbor.length).toBeGreaterThan(0);
       expect(dict.enoshimaDriveHint.length).toBeGreaterThan(0);
       expect(dict.enoshimaWalkHint.length).toBeGreaterThan(0);
+    }
+  }, 20000);
+
+  it("実測 enoshima_opendata.json 読込時の R134 すり抜け (-170..-65m) / 崖突出 (+65..+170m)・島 Trimesh 突出・すばな通り/腰越/七里ヶ浜/日坂上の物理空白ゼロを保証する", async () => {
+    const parsedBundle = EnoshimaOpenDataBundleSchema.parse(JSON.parse(enoshimaOpenDataRaw));
+    setEnoshimaOpenDataForTest(parsedBundle);
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    world.timestep = 1 / 60;
+    const builder = new EnoshimaSceneBuilder({ deferGlbLoads: true, muted: true });
+    try {
+      builder.attachPhysics(world, RAPIER);
+      world.step();
+      const drivableSet = new Set(builder.getDrivableColliderHandles());
+      const obstacleSet = new Set(builder.getObstacleColliderHandles());
+      const ax = ENOSHIMA_CROSSING_LOCAL.x;
+      const az = ENOSHIMA_CROSSING_LOCAL.z;
+
+      const probeDrivableY = (x: number, z: number): number | null => {
+        const ray = new RAPIER.Ray({ x, y: 120, z }, { x: 0, y: -1, z: 0 });
+        const hit = world.castRay(
+          ray,
+          200,
+          true,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          (c) => {
+            if (obstacleSet.has(c.handle)) {
+              return false;
+            }
+            if (drivableSet.has(c.handle)) {
+              return true;
+            }
+            return c.translation().y <= 0.2;
+          },
+        );
+        return hit ? 120 - hit.timeOfImpact : null;
+      };
+
+      // 1. Route134Carriageway 全長 (-245..+1200m, zRel=6..17m) で y=10.2m から 15cm 以上ズレないこと
+      for (let xr = -245; xr <= 1200; xr += 25) {
+        for (const zr of [6.5, 11.4, 14.0, 17.0]) {
+          const hitY = probeDrivableY(ax + xr, az + zr);
+          expect(hitY, `R134 hole at xRel=${xr}, zRel=${zr}`).not.toBeNull();
+          expect(
+            Math.abs(hitY! - 10.2),
+            `R134 height mismatch at xRel=${xr}, zRel=${zr}`,
+          ).toBeLessThan(0.15);
+        }
+      }
+
+      // 2. R134 西延長・島内シーサイド道路・すばな通りの全区間で島 Trimesh 突き出し・すき間ゼロを検証
+      for (const route of [
+        ENOSHIMA_R134_WEST_POINTS,
+        ENOSHIMA_ISLAND_DRIVE_POINTS,
+        ENOSHIMA_SUBANA_DORI_POINTS,
+      ]) {
+        for (let i = 0; i < route.length - 1; i += 1) {
+          const [x0, y0, z0] = route[i]!;
+          const [x1, y1, z1] = route[i + 1]!;
+          for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+            const xr = x0 + (x1 - x0) * t;
+            const yr = y0 + (y1 - y0) * t;
+            const zr = z0 + (z1 - z0) * t;
+            const hitY = probeDrivableY(ax + xr, az + zr);
+            expect(hitY, `Route hole at (${xr.toFixed(1)}, ${zr.toFixed(1)})`).not.toBeNull();
+            expect(
+              Math.abs(hitY! - yr),
+              `Route protrusion/drop at (${xr.toFixed(1)}, ${zr.toFixed(1)}): expect ${yr}, got ${hitY}`,
+            ).toBeLessThan(0.35);
+          }
+        }
+      }
+
+      // 3. 鎌倉高校前日坂上 (-145m)・腰越市街・七里ヶ浜・江ノ島駅・リージョン全域陸地に穴がないこと
+      const townChecks: ReadonlyArray<readonly [string, number, number]> = [
+        ["nissaka_top", 0, -145],
+        ["koshigoe_town", -810, -143],
+        ["shichirigahama_inland", 500, -80],
+        ["enoshima_sta", -1317.9, -490.3],
+        ["katase_enoshima_sta", -1746.5, -299.4],
+      ];
+      for (const [label, xr, zr] of townChecks) {
+        const hitY = probeDrivableY(ax + xr, az + zr);
+        expect(hitY, `${label} has no drivable ground`).not.toBeNull();
+        expect(hitY!, `${label} dropped into sea`).toBeGreaterThan(1.0);
+      }
+
+      // リージョン全域グリッドで1点も null（奈落）が無いこと
+      for (
+        let x = ENOSHIMA_TERRAIN_BOUNDS.xMin + 100;
+        x <= ENOSHIMA_TERRAIN_BOUNDS.xMax - 100;
+        x += 600
+      ) {
+        for (
+          let z = ENOSHIMA_TERRAIN_BOUNDS.zMin + 100;
+          z <= ENOSHIMA_TERRAIN_BOUNDS.zMax - 100;
+          z += 600
+        ) {
+          expect(probeDrivableY(x, z), `Enoshima void at (${x}, ${z})`).not.toBeNull();
+        }
+      }
+
+      // 4. 実車西向き連続走行 (xRel = -45 -> -190m) で旧落ち込み区間 (-65..-170m) を 10.2m 平坦のまま通過できること
+      const vehicle = new VehiclePhysics(
+        world,
+        RAPIER,
+        new THREE.Vector3(ax - 45, resolveVehicleSpawnY(ax - 45, az + 14), az + 14),
+      );
+      vehicle.setDrivableColliderHandles(builder.getDrivableColliderHandles());
+      vehicle.setObstacleColliderHandles(builder.getObstacleColliderHandles());
+      vehicle.resetPosition(
+        new THREE.Vector3(ax - 45, resolveVehicleSpawnY(ax - 45, az + 14), az + 14),
+        -Math.PI * 0.5,
+      );
+
+      let minY = Number.POSITIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      for (let step = 0; step < 660; step += 1) {
+        vehicle.update(1 / 60, { throttle: 0.9, brake: 0, steer: 0, handbrake: false });
+        world.step();
+        const st = vehicle.getState();
+        minY = Math.min(minY, st.position.y);
+        maxY = Math.max(maxY, st.position.y);
+      }
+      const endState = vehicle.getState();
+      expect(endState.position.x - ax).toBeLessThan(-185);
+      expect(minY).toBeGreaterThan(9.9);
+      expect(maxY).toBeLessThan(10.6);
+    } finally {
+      builder.dispose();
+      world.free();
+      setEnoshimaOpenDataForTest(null);
     }
   }, 20000);
 });

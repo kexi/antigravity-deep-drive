@@ -1256,4 +1256,43 @@ describe("車両およびゲームシステムの仕様検証", () => {
     expect(maxAbsRollDeg).toBeLessThan(4.5);
     expect(peakOutsideMinusInsideN).toBeGreaterThan(1000);
   });
+
+  it("片面 Trimesh すり抜け貫通防止ガードと江ノ島コース外落下時の実路面高リセットを保証する", async () => {
+    await RAPIER.init();
+    const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
+    const dt = 1 / 60;
+    world.timestep = dt;
+
+    // 標高 y = 10.2m に片面 Trimesh 路面を作成（江ノ島 R134 相当）
+    const verts = new Float32Array([-50, 10.2, -50, 50, 10.2, -50, -50, 10.2, 50, 50, 10.2, 50]);
+    const indices = new Uint32Array([0, 2, 1, 1, 2, 3]);
+    const roadBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, 0, 0));
+    const roadCol = world.createCollider(RAPIER.ColliderDesc.trimesh(verts, indices), roadBody);
+
+    const vehicle = new VehiclePhysics(world, RAPIER, new THREE.Vector3(0, 10.9, 0));
+    vehicle.setDrivableColliderHandles([roadCol.handle]);
+    world.step();
+
+    // 1. 車両を片面 Trimesh の 0.6m 裏側へ押し込んで下向き速度を与えても、1フレームで路面上 (y >= 10.7m) へ救済復帰すること
+    vehicle.rigidBody.setTranslation(new RAPIER.Vector3(0, 9.6, 0), true);
+    vehicle.rigidBody.setLinvel(new RAPIER.Vector3(0, -3.5, 0), true);
+    vehicle.update(dt, { throttle: 0, brake: 0, steer: 0, handbrake: false });
+    world.step();
+    expect(vehicle.rigidBody.translation().y).toBeGreaterThan(10.65);
+
+    // 2. 路面の存在しない虚空 (x = 500) で落下した場合は誤ワープせず自由落下すること
+    vehicle.rigidBody.setTranslation(new RAPIER.Vector3(500, 5.0, 500), true);
+    vehicle.rigidBody.setLinvel(new RAPIER.Vector3(0, -3.5, 0), true);
+    vehicle.update(dt, { throttle: 0, brake: 0, steer: 0, handbrake: false });
+    world.step();
+    expect(vehicle.rigidBody.translation().y).toBeLessThan(5.0);
+
+    // 3. 江ノ島座標付近で y < -10m へ落下した際、地下 (y=1.52m) ではなく R134 実路面高 (> 10.5m) へ安全復帰すること
+    vehicle.rigidBody.setTranslation(new RAPIER.Vector3(-19043.55, -12.0, 39440.27), true);
+    vehicle.rigidBody.setLinvel(new RAPIER.Vector3(0, -5.0, 0), true);
+    vehicle.update(dt, { throttle: 0, brake: 0, steer: 0, handbrake: false });
+    expect(vehicle.rigidBody.translation().y).toBeGreaterThan(10.5);
+
+    world.free();
+  });
 });
