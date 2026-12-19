@@ -303,7 +303,11 @@ function shouldAutoOpenAssetManager(loc: Location): boolean {
   return cleanHash === "assets" || cleanHash === "asset-manager";
 }
 
-async function bootstrap(): Promise<void> {
+export interface BootstrapAppOptions {
+  readonly initialLocaleOverride?: "ja" | "en" | "zh";
+}
+
+export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<void> {
   if (typeof document === "undefined") {
     return;
   }
@@ -314,7 +318,8 @@ async function bootstrap(): Promise<void> {
 
   const bootTrace = logger.startTrace("app.bootstrap");
   const urlQuery = parseAppUrlQuery(window.location.search);
-  const initialLocale = resolveInitialLocale({ search: window.location.search });
+  const initialLocale =
+    options.initialLocaleOverride ?? resolveInitialLocale({ search: window.location.search });
   const initialLocationQuery = parseUrlLocationQuery(window.location.search, "shibuya");
   const initialQuality: GraphicsQuality = urlQuery.quality ?? "high";
   const initialGraphicsPreset = getGraphicsQualityPreset(initialQuality);
@@ -3399,7 +3404,3 @@ async function bootstrap(): Promise<void> {
 
   animate();
 }
-
-bootstrap().catch((err) => {
-  logger.error("bootstrap", "bootstrap.fatal", err instanceof Error ? err.message : String(err));
-});

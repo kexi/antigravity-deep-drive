@@ -81,12 +81,109 @@
       </symbol>
     </svg>
 
+    <!-- 起動前 大容量データ通信 確認ダイアログ（同意前に 3D/WASM/地図通信を行わない軽量ゲート） -->
+    <div
+      id="data-consent-overlay"
+      class="interactive"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="data-consent-heading"
+      aria-describedby="data-consent-lead"
+    >
+      <div class="data-consent-card">
+        <div class="data-consent-top-row">
+          <span class="data-consent-badge" id="data-consent-badge">
+            DATA TRANSFER NOTICE · 大容量通信のご確認
+          </span>
+          <div class="data-consent-lang-group" role="group" aria-label="Language">
+            <button type="button" class="data-consent-lang-btn active" data-consent-lang="ja">
+              日本語
+            </button>
+            <button type="button" class="data-consent-lang-btn" data-consent-lang="en">
+              English
+            </button>
+            <button type="button" class="data-consent-lang-btn" data-consent-lang="zh">中文</button>
+          </div>
+        </div>
+
+        <div id="data-consent-prompt-pane" class="data-consent-pane">
+          <div class="data-consent-heading-row">
+            <span class="data-consent-warn-icon" aria-hidden="true">!</span>
+            <h2 class="data-consent-heading" id="data-consent-heading">
+              大容量のデータ通信が発生します
+            </h2>
+          </div>
+          <p class="data-consent-lead" id="data-consent-lead">
+            この 3D ドライブシミュレーターは、高精細 3D モデルと国土交通省 Project
+            PLATEAU・国土地理院のオープンデータをリアルタイムに読み込みます。
+          </p>
+
+          <dl class="data-consent-breakdown">
+            <div class="data-consent-metric">
+              <dt id="data-consent-initial-label">
+                初回読み込み（3D エンジン・車両・都市モデル・テクスチャ）
+              </dt>
+              <dd id="data-consent-initial-value">約 30〜70 MB</dd>
+            </div>
+            <div class="data-consent-metric">
+              <dt id="data-consent-streaming-label">
+                走行中のリアルタイム配信（PLATEAU 3D 都市・道路・航空写真）
+              </dt>
+              <dd id="data-consent-streaming-value">走行エリアに応じて数十〜数百 MB</dd>
+            </div>
+            <div class="data-consent-metric is-recommend">
+              <dt id="data-consent-recommendation-label">推奨回線</dt>
+              <dd id="data-consent-recommendation-value">
+                Wi-Fi または通信量無制限の回線環境を推奨します
+              </dd>
+            </div>
+          </dl>
+
+          <label class="data-consent-remember" for="data-consent-remember-checkbox">
+            <input type="checkbox" id="data-consent-remember-checkbox" />
+            <span id="data-consent-remember-label">
+              次回からこの確認を省略する（このブラウザに保存）
+            </span>
+          </label>
+
+          <div class="data-consent-actions">
+            <button type="button" class="data-consent-accept-btn" id="data-consent-accept-btn">
+              同意して起動する（ダウンロード開始）
+            </button>
+            <button type="button" class="data-consent-cancel-btn" id="data-consent-cancel-btn">
+              キャンセル（通信しない）
+            </button>
+          </div>
+
+          <p class="data-consent-footnote" id="data-consent-footnote">
+            「同意して起動する」を押すまで、3D データや地図タイルのダウンロードは開始されません。
+          </p>
+        </div>
+
+        <div id="data-consent-cancelled-pane" class="data-consent-pane is-hidden">
+          <h2 class="data-consent-heading" id="data-consent-cancelled-heading">
+            読み込みを中止しました
+          </h2>
+          <p class="data-consent-lead" id="data-consent-cancelled-body">
+            3D アセットおよび外部地図データの通信は行われていません。Wi-Fi
+            環境に接続したあと、下のボタンからいつでも再開できます。
+          </p>
+          <div class="data-consent-actions">
+            <button type="button" class="data-consent-accept-btn" id="data-consent-resume-btn">
+              確認画面に戻る
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- タイトル画面 & ローディングプログレスオーバーレイ -->
     <div
       id="title-screen-overlay"
-      class="interactive"
+      class="interactive is-hidden"
       role="dialog"
       aria-modal="true"
+      aria-hidden="true"
       aria-labelledby="title-screen-heading"
     >
       <div class="title-screen-card">
@@ -1213,6 +1310,6 @@
       </div>
     </dialog>
 
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>
