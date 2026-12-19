@@ -37,6 +37,12 @@ export const EnoshimaViewpointIdSchema = z.enum([
   "r134_enoshima",
   "beach_lookback",
   "station_platform",
+  "katase_bridge",
+  "bronze_torii_nakamise",
+  "shrine_zuishinmon",
+  "seacandle_summit",
+  "chigogafuchi_iwaya",
+  "yacht_harbor",
 ]);
 export type AppEnoshimaViewpointId = z.infer<typeof EnoshimaViewpointIdSchema>;
 export const WiperModeSchema = z.enum(["off", "slow", "fast"]);

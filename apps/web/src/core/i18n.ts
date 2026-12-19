@@ -126,6 +126,15 @@ export interface UiTranslationDictionary {
   enoshimaViewpointR134Enoshima: string;
   enoshimaViewpointBeachLookback: string;
   enoshimaViewpointStationPlatform: string;
+  enoshimaViewpointKataseBridge: string;
+  enoshimaViewpointBronzeTorii: string;
+  enoshimaViewpointShrineZuishinmon: string;
+  enoshimaViewpointSeaCandleSummit: string;
+  enoshimaViewpointChigogafuchiIwaya: string;
+  enoshimaViewpointYachtHarbor: string;
+  enoshimaDriveR134Koshigoe: string;
+  enoshimaDriveOhashi: string;
+  enoshimaDriveParking: string;
   enoshimaWalkHint: string;
   plateauRoadMvtBtn: string;
   panelGazePrefix: string;
@@ -1233,7 +1242,16 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     enoshimaViewpointR134Enoshima: "3: R134・江の島",
     enoshimaViewpointBeachLookback: "4: 七里ヶ浜海岸",
     enoshimaViewpointStationPlatform: "5: 駅ホーム",
-    enoshimaWalkHint: "WASD 歩行 · Shift 走る · ドラッグ視線 · 1-5 視点",
+    enoshimaViewpointKataseBridge: "6: 弁天橋",
+    enoshimaViewpointBronzeTorii: "7: 青銅鳥居",
+    enoshimaViewpointShrineZuishinmon: "8: 瑞心門",
+    enoshimaViewpointSeaCandleSummit: "9: シーキャンドル",
+    enoshimaViewpointChigogafuchiIwaya: "0: 稚児ヶ淵",
+    enoshimaViewpointYachtHarbor: "-: ヨット港",
+    enoshimaDriveR134Koshigoe: "🚗 R134腰越",
+    enoshimaDriveOhashi: "🚗 江の島大橋",
+    enoshimaDriveParking: "🚗 島駐車場",
+    enoshimaWalkHint: "WASD 移動 · Shift 走る · 1-0/- 視点",
     plateauRoadMvtBtn: "全道路MVT (23区・鎌倉・藤沢)",
     panelGazePrefix: "視線 (Gaze) [マウス移動 / L·Rスティック / V] — ",
     gazeForwardBtn: "正面 [V]",
@@ -1488,7 +1506,16 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     enoshimaViewpointR134Enoshima: "3: R134 · Enoshima",
     enoshimaViewpointBeachLookback: "4: Beach Lookback",
     enoshimaViewpointStationPlatform: "5: Platform",
-    enoshimaWalkHint: "WASD Walk · Shift Sprint · Drag Look · 1-5 Views",
+    enoshimaViewpointKataseBridge: "6: Benten Br.",
+    enoshimaViewpointBronzeTorii: "7: Bronze Torii",
+    enoshimaViewpointShrineZuishinmon: "8: Zuishinmon",
+    enoshimaViewpointSeaCandleSummit: "9: Sea Candle",
+    enoshimaViewpointChigogafuchiIwaya: "0: Chigogafuchi",
+    enoshimaViewpointYachtHarbor: "-: Yacht Harbor",
+    enoshimaDriveR134Koshigoe: "🚗 R134 Koshigoe",
+    enoshimaDriveOhashi: "🚗 Ohashi Bridge",
+    enoshimaDriveParking: "🚗 Island Lot",
+    enoshimaWalkHint: "WASD Walk · Shift Sprint · 1-0/- Views",
     plateauRoadMvtBtn: "All Roads MVT (23W · Kamakura · Fujisawa)",
     panelGazePrefix: "Driver Gaze [Mouse / L·R-Stick / V] — ",
     gazeForwardBtn: "Front [V]",
@@ -1743,7 +1770,16 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     enoshimaViewpointR134Enoshima: "3: R134・江之岛",
     enoshimaViewpointBeachLookback: "4: 七里滨海岸",
     enoshimaViewpointStationPlatform: "5: 车站站台",
-    enoshimaWalkHint: "WASD 步行 · Shift 奔跑 · 拖拽视线 · 1-5 视角",
+    enoshimaViewpointKataseBridge: "6: 辩天桥",
+    enoshimaViewpointBronzeTorii: "7: 青铜鸟居",
+    enoshimaViewpointShrineZuishinmon: "8: 瑞心门",
+    enoshimaViewpointSeaCandleSummit: "9: 海烛展望塔",
+    enoshimaViewpointChigogafuchiIwaya: "0: 稚儿渊",
+    enoshimaViewpointYachtHarbor: "-: 游艇港",
+    enoshimaDriveR134Koshigoe: "🚗 R134腰越",
+    enoshimaDriveOhashi: "🚗 江之岛大桥",
+    enoshimaDriveParking: "🚗 岛停车场",
+    enoshimaWalkHint: "WASD 移动 · Shift 奔跑 · 1-0/- 视角",
     plateauRoadMvtBtn: "全道路MVT (23区・镰仓・藤泽)",
     panelGazePrefix: "视线 (Gaze) [鼠标移动 / 左右摇杆 / V] — ",
     gazeForwardBtn: "正前 [V]",
@@ -2593,6 +2629,42 @@ export function applyDocumentTranslations(
   setText(
     '#enoshima-viewpoint-buttons [data-enoshima-viewpoint="station_platform"]',
     dict.enoshimaViewpointStationPlatform,
+  );
+  setText(
+    '#enoshima-island-viewpoint-buttons [data-enoshima-viewpoint="katase_bridge"]',
+    dict.enoshimaViewpointKataseBridge,
+  );
+  setText(
+    '#enoshima-island-viewpoint-buttons [data-enoshima-viewpoint="bronze_torii_nakamise"]',
+    dict.enoshimaViewpointBronzeTorii,
+  );
+  setText(
+    '#enoshima-island-viewpoint-buttons [data-enoshima-viewpoint="shrine_zuishinmon"]',
+    dict.enoshimaViewpointShrineZuishinmon,
+  );
+  setText(
+    '#enoshima-island-viewpoint-buttons [data-enoshima-viewpoint="seacandle_summit"]',
+    dict.enoshimaViewpointSeaCandleSummit,
+  );
+  setText(
+    '#enoshima-island-viewpoint-buttons [data-enoshima-viewpoint="chigogafuchi_iwaya"]',
+    dict.enoshimaViewpointChigogafuchiIwaya,
+  );
+  setText(
+    '#enoshima-island-viewpoint-buttons [data-enoshima-viewpoint="yacht_harbor"]',
+    dict.enoshimaViewpointYachtHarbor,
+  );
+  setText(
+    '#enoshima-drive-warp-buttons [data-enoshima-drive="r134_koshigoe"]',
+    dict.enoshimaDriveR134Koshigoe,
+  );
+  setText(
+    '#enoshima-drive-warp-buttons [data-enoshima-drive="enoshima_ohashi"]',
+    dict.enoshimaDriveOhashi,
+  );
+  setText(
+    '#enoshima-drive-warp-buttons [data-enoshima-drive="enoshima_parking"]',
+    dict.enoshimaDriveParking,
   );
   setText("#enoshima-walk-hint", dict.enoshimaWalkHint);
   setText('#plateau-mode-buttons button[data-plateau-road-mvt="toggle"]', dict.plateauRoadMvtBtn);

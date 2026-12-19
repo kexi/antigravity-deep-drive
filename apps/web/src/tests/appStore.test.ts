@@ -38,6 +38,21 @@ describe("AppStore & parseAppUrlQuery - 型付き状態ストアおよび Zod UR
     expect(enoshimaQuery.area).toBe("enoshima");
     expect(enoshimaQuery.camera).toBe("walk");
     expect(enoshimaQuery.viewpoint).toBe("crossing_closeup");
+    for (const vp of [
+      "slope_classic",
+      "crossing_closeup",
+      "r134_enoshima",
+      "beach_lookback",
+      "station_platform",
+      "katase_bridge",
+      "bronze_torii_nakamise",
+      "shrine_zuishinmon",
+      "seacandle_summit",
+      "chigogafuchi_iwaya",
+      "yacht_harbor",
+    ]) {
+      expect(parseAppUrlQuery(`?viewpoint=${vp}`).viewpoint).toBe(vp);
+    }
     expect(parseAppUrlQuery("?viewpoint=invalid_vp").viewpoint).toBeUndefined();
   });
 

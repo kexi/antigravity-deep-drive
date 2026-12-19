@@ -141,6 +141,70 @@ export const GREATER_TOKYO_LANDMARK_COORDS = {
     wgs84: { lat: 35.29982, lon: 139.47855 },
     local: wgs84ToLocal(35.29982, 139.47855),
   },
+  kataseEnoshimaSta: {
+    wgs84: localToWgs84(-20835.05, 39126.87),
+    local: { x: -20835.05, z: 39126.87 },
+  },
+  enoshimaSta: {
+    wgs84: localToWgs84(-20406.45, 38935.97),
+    local: { x: -20406.45, z: 38935.97 },
+  },
+  subanaDori: {
+    wgs84: localToWgs84(-20600.75, 39083.57),
+    local: { x: -20600.75, z: 39083.57 },
+  },
+  enoshimaBentenBridgeSouth: {
+    wgs84: localToWgs84(-20956.35, 39915.67),
+    local: { x: -20956.35, z: 39915.67 },
+  },
+  enoshimaBronzeTorii: {
+    wgs84: localToWgs84(-20992.85, 39976.67),
+    local: { x: -20992.85, z: 39976.67 },
+  },
+  enoshimaNakamiseDori: {
+    wgs84: localToWgs84(-21065.75, 40070.97),
+    local: { x: -21065.75, z: 40070.97 },
+  },
+  enoshimaZuishinmon: {
+    wgs84: localToWgs84(-21115.95, 40148.67),
+    local: { x: -21115.95, z: 40148.67 },
+  },
+  enoshimaNakatsumiya: {
+    wgs84: localToWgs84(-21188.85, 40220.77),
+    local: { x: -21188.85, z: 40220.77 },
+  },
+  enoshimaYamaFutatsu: {
+    wgs84: localToWgs84(-21448.75, 40237.37),
+    local: { x: -21448.75, z: 40237.37 },
+  },
+  enoshimaOkutsumiya: {
+    wgs84: localToWgs84(-21521.75, 40315.07),
+    local: { x: -21521.75, z: 40315.07 },
+  },
+  enoshimaRyurenNoKane: {
+    wgs84: localToWgs84(-21435.05, 40364.97),
+    local: { x: -21435.05, z: 40364.97 },
+  },
+  enoshimaChigogafuchi: {
+    wgs84: localToWgs84(-21640.25, 40414.87),
+    local: { x: -21640.25, z: 40414.87 },
+  },
+  enoshimaIwaya: {
+    wgs84: localToWgs84(-21576.45, 40470.37),
+    local: { x: -21576.45, z: 40470.37 },
+  },
+  enoshimaYachtHarbor: {
+    wgs84: localToWgs84(-20628.05, 40237.37),
+    local: { x: -20628.05, z: 40237.37 },
+  },
+  enoshimaSpaParking: {
+    wgs84: localToWgs84(-20856.05, 40004.37),
+    local: { x: -20856.05, z: 40004.37 },
+  },
+  koshigoeR134West: {
+    wgs84: localToWgs84(-19898.55, 39283.27),
+    local: { x: -19898.55, z: 39283.27 },
+  },
 } as const;
 
 export interface DriveAreaDefinition {

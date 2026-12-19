@@ -21,10 +21,10 @@ export const ENOSHIMA_CROSSING_LOCAL: LocalCoordinate = wgs84ToLocal(
  * 江ノ島・鎌倉高校前・七里ヶ浜・腰越・片瀬を覆う地形領域境界 (m)。
  */
 export const ENOSHIMA_TERRAIN_BOUNDS = {
-  xMin: -22500,
+  xMin: -23200,
   xMax: -17200,
-  zMin: 37800,
-  zMax: 41200,
+  zMin: 37600,
+  zMax: 41600,
 } as const;
 
 /**
@@ -51,14 +51,49 @@ export const ENOSHIMA_HERO_EXCLUSION_BOX = {
 
 /**
  * 江ノ島本島の DEM 実測フットプリント + 漁港・防波堤マージン境界 (m)。
- * 実測 DEM1A 陸域 (-21600..-20400, 39840..40480) を内包し、海上誤配置建物のみカリングする。
+ * 実測 DEM1A 陸域を内包し、海上誤配置建物のみカリングする。
  */
 export const ENOSHIMA_ISLAND_BOUNDS = {
-  minX: -21660,
-  maxX: -20340,
-  minZ: 39780,
-  maxZ: 40540,
+  minX: -21950,
+  maxX: -20250,
+  minZ: 39720,
+  maxZ: 40650,
 } as const;
+
+/**
+ * 江ノ島大橋・弁天橋のデッキ幾何仕様（片瀬北詰 ↔ 江ノ島南詰）。
+ */
+export const ENOSHIMA_BRIDGE_SPEC = {
+  northLocal: { x: -20810.5, z: 39327.6 },
+  southLocal: { x: -20956.3, z: 39915.7 },
+  halfWidthM: 16.0,
+  endElevationM: 3.5,
+  crestElevationM: 6.2,
+} as const;
+
+/**
+ * 稚児ヶ淵・岩屋の海食台・洞窟アプローチ最低地盤標高フロア (m)。
+ */
+export const ENOSHIMA_COASTAL_FLOORS = {
+  chigogafuchi: { x: -21640, z: 40415, radiusM: 45, floorY: 1.8 },
+  iwaya: { x: -21576, z: 40470, radiusM: 35, floorY: 2.2 },
+} as const;
+
+/**
+ * 江ノ島島内・片瀬の主要ヒーロー造形用の最小限除外ボックス（一般 14205 bldg_lod2 は自由にストリーミング）。
+ */
+export const ENOSHIMA_ISLAND_HERO_EXCLUSIONS = [
+  // 江の島シーキャンドル基部 (-21234.5, 40179.7) ±16m
+  { minX: -21250.5, maxX: -21218.5, minZ: 40163.7, maxZ: 40195.7 },
+  // 青銅の鳥居 (-20992.8, 39976.7) ±12m
+  { minX: -21004.8, maxX: -20980.8, minZ: 39964.7, maxZ: 39988.7 },
+  // 瑞心門・辺津宮 (-21115.9, 40148.6) ±18m
+  { minX: -21133.9, maxX: -21097.9, minZ: 40130.6, maxZ: 40166.6 },
+  // 片瀬江ノ島駅 竜宮造り駅舎 (-20835.1, 39126.8) ±18m
+  { minX: -20853.1, maxX: -20817.1, minZ: 39108.8, maxZ: 39144.8 },
+  // えのすぱ・江ノ島駐車場 (-20856.05, 40004.37) ±28m × ±20m
+  { minX: -20884.05, maxX: -20828.05, minZ: 39984.37, maxZ: 40024.37 },
+] as const;
 
 /**
  * 鎌倉市 (14204) と藤沢市 (14205) の沿岸行政界経度（PLATEAU 14204 border GeoJSON 実測西端）。
@@ -165,6 +200,7 @@ export const EnoshimaOpenDataBundleSchema = z.object({
   demLayerHits: z.record(z.string(), z.number().int()).optional(),
   coreDemGrid: EnoshimaDemGridSchema,
   wideDemGrid: EnoshimaDemGridSchema,
+  islandDemGrid: EnoshimaDemGridSchema.optional(),
   enodenTracks: z.array(EnoshimaEnodenTrackSchema),
 });
 export type EnoshimaOpenDataBundle = z.infer<typeof EnoshimaOpenDataBundleSchema>;
@@ -232,6 +268,8 @@ export async function loadEnoshimaOpenData(
           coreRows: parsed.data.coreDemGrid.rows,
           wideCols: parsed.data.wideDemGrid.cols,
           wideRows: parsed.data.wideDemGrid.rows,
+          islandCols: parsed.data.islandDemGrid?.cols ?? 0,
+          islandRows: parsed.data.islandDemGrid?.rows ?? 0,
           enodenSegments: parsed.data.enodenTracks.length,
         },
       );
@@ -354,9 +392,49 @@ function bilinearSampleEnoshimaGrid(grid: EnoshimaDemGrid, x: number, z: number)
   return top * (1.0 - tz) + bottom * tz;
 }
 
+/**
+ * 江ノ島大橋・弁天橋のデッキ標高 Y (m) を返す。橋廊下外 (`t ∉ [0, 1]` または幅 `±16m` 外) は `null`。
+ * 片瀬北詰 (-20810.5, 39327.6, +3.5m) ↔ 江ノ島南詰 (-20956.3, 39915.7, +3.5m)、中央最高点 +6.2m。
+ */
+export function sampleEnoshimaBridgeY(x: number, z: number): number | null {
+  const { northLocal, southLocal, halfWidthM, endElevationM, crestElevationM } =
+    ENOSHIMA_BRIDGE_SPEC;
+  const dx = southLocal.x - northLocal.x;
+  const dz = southLocal.z - northLocal.z;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-4) {
+    return null;
+  }
+  const px = x - northLocal.x;
+  const pz = z - northLocal.z;
+  const t = (px * dx + pz * dz) / lenSq;
+  const isOutsideSpan = t < 0.0 || t > 1.0;
+  if (isOutsideSpan) {
+    return null;
+  }
+  const len = Math.sqrt(lenSq);
+  const perpDist = Math.abs(-px * dz + pz * dx) / len;
+  if (perpDist > halfWidthM) {
+    return null;
+  }
+  const archGain = (crestElevationM - endElevationM) * Math.sin(Math.PI * t);
+  return Number((endElevationM + archGain).toFixed(3));
+}
+
 function sampleDemOrFallbackY(x: number, z: number): number {
   const bundle = activeEnoshimaOpenData;
   if (bundle) {
+    const island = bundle.islandDemGrid;
+    const isInsideIslandGrid =
+      island !== undefined &&
+      x >= island.xMin &&
+      x <= island.xMax &&
+      z >= island.zMin &&
+      z <= island.zMax;
+    if (isInsideIslandGrid && island) {
+      return bilinearSampleEnoshimaGrid(island, x, z);
+    }
+
     const core = bundle.coreDemGrid;
     const isInsideCore = x >= core.xMin && x <= core.xMax && z >= core.zMin && z <= core.zMax;
     if (isInsideCore) {
@@ -417,6 +495,27 @@ export function sampleEnoshimaTerrainY(x: number, z: number): number {
     } else {
       elevY = demY;
     }
+  }
+
+  const bridgeY = sampleEnoshimaBridgeY(x, z);
+  if (bridgeY !== null) {
+    elevY = Math.max(elevY, bridgeY);
+  }
+
+  const distChigo = Math.hypot(
+    x - ENOSHIMA_COASTAL_FLOORS.chigogafuchi.x,
+    z - ENOSHIMA_COASTAL_FLOORS.chigogafuchi.z,
+  );
+  if (distChigo <= ENOSHIMA_COASTAL_FLOORS.chigogafuchi.radiusM) {
+    elevY = Math.max(elevY, ENOSHIMA_COASTAL_FLOORS.chigogafuchi.floorY);
+  }
+
+  const distIwaya = Math.hypot(
+    x - ENOSHIMA_COASTAL_FLOORS.iwaya.x,
+    z - ENOSHIMA_COASTAL_FLOORS.iwaya.z,
+  );
+  if (distIwaya <= ENOSHIMA_COASTAL_FLOORS.iwaya.radiusM) {
+    elevY = Math.max(elevY, ENOSHIMA_COASTAL_FLOORS.iwaya.floorY);
   }
 
   const distToEdgeX = Math.min(x - ENOSHIMA_TERRAIN_BOUNDS.xMin, ENOSHIMA_TERRAIN_BOUNDS.xMax - x);

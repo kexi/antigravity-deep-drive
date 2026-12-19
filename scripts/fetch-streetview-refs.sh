@@ -123,6 +123,50 @@ fetch_enoshima_refs() {
     echo "全 9 地点の江ノ島・鎌倉高校前 Street View 画像取得が完了しました: ${out_dir}"
 }
 
+fetch_enoshima_island_refs() {
+    local out_dir="${1:-.cache/streetview/enoshima}"
+    mkdir -p "$out_dir"
+
+    local api_key
+    api_key="$(load_api_key_from_keychain)"
+
+    # 10. 片瀬江ノ島駅（竜宮造り駅舎）
+    fetch_streetview_point "$out_dir" "10_katase_enoshima_station" "35.30910" "139.48320" "335" "$api_key" "2" "75"
+    # 11. すばな通り（片瀬海岸商店街）
+    fetch_streetview_point "$out_dir" "11_subana_dori" "35.30965" "139.48540" "205" "$api_key" "0" "75"
+    # 12. 江の島弁天橋アプローチ
+    fetch_streetview_point "$out_dir" "12_benten_bridge_approach" "35.30550" "139.48230" "195" "$api_key" "1" "75"
+    # 13. 青銅の鳥居・弁財天仲見世通り
+    fetch_streetview_point "$out_dir" "13_bronze_torii_nakamise" "35.30165" "139.48120" "215" "$api_key" "3" "75"
+    # 14. 瑞心門・朱色鳥居
+    fetch_streetview_point "$out_dir" "14_zuishinmon_vermilion_torii" "35.30055" "139.48015" "225" "$api_key" "8" "75"
+    # 15. 江の島シーキャンドル・サムエル・コッキング苑
+    fetch_streetview_point "$out_dir" "15_seacandle_garden" "35.29980" "139.47890" "260" "$api_key" "10" "75"
+    # 16. 稚児ヶ淵（岩礁海岸）
+    fetch_streetview_point "$out_dir" "16_chigogafuchi_cliff" "35.29810" "139.47480" "230" "$api_key" "-2" "75"
+    # 17. 湘南港ヨットハーバー遊歩道
+    fetch_streetview_point "$out_dir" "17_yacht_harbor_promenade" "35.29970" "139.48480" "140" "$api_key" "0" "75"
+
+    echo "全 8 地点の江ノ島島内・片瀬エリア Street View 画像取得が完了しました: ${out_dir}"
+}
+
+fetch_enoshima_p3_refs() {
+    local out_dir="${1:-.cache/streetview/enoshima}"
+    mkdir -p "$out_dir"
+
+    local api_key
+    api_key="$(load_api_key_from_keychain)"
+
+    # 10ext. 片瀬江ノ島駅 竜宮造り外観（屋外広場側から駅舎正面）
+    fetch_streetview_point "$out_dir" "10_katase_enoshima_station_ext" "35.30868" "139.48358" "352" "$api_key" "5" "80"
+    # 18. 青銅の鳥居・仲見世入口外観（同パノラマは方位オフセットのため heading=25 が鳥居正面）
+    fetch_streetview_point "$out_dir" "18_bronze_torii_exterior" "35.30210" "139.48118" "25" "$api_key" "6" "80"
+    # 19. 瑞心門・階段見上げ外観
+    fetch_streetview_point "$out_dir" "19_zuishinmon_exterior" "35.30042" "139.48005" "215" "$api_key" "10" "75"
+
+    echo "全 3 地点の Phase 3 屋外リファレンス Street View 画像取得が完了しました: ${out_dir}"
+}
+
 main() {
     local command="${1:-fetch}"
     shift || true
@@ -134,6 +178,16 @@ main() {
 
     if [[ "$command" == "fetch-enoshima" ]]; then
         fetch_enoshima_refs "${1:-.cache/streetview/enoshima}"
+        return 0
+    fi
+
+    if [[ "$command" == "fetch-enoshima-island" ]]; then
+        fetch_enoshima_island_refs "${1:-.cache/streetview/enoshima}"
+        return 0
+    fi
+
+    if [[ "$command" == "fetch-enoshima-p3" ]]; then
+        fetch_enoshima_p3_refs "${1:-.cache/streetview/enoshima}"
         return 0
     fi
 

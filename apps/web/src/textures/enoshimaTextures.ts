@@ -51,6 +51,12 @@ export interface EnoshimaTextureSuite {
   readonly decalCrosswalk: EnoshimaPbrMaterialSpec;
   readonly decalOrangeCenter: EnoshimaPbrMaterialSpec;
   readonly decalSlopeArrow: EnoshimaPbrMaterialSpec;
+  readonly nakamisePaving: EnoshimaPbrMaterialSpec;
+  readonly chigogafuchiRock: EnoshimaPbrMaterialSpec;
+  readonly bridgeTile: EnoshimaPbrMaterialSpec;
+  readonly shrineSteps: EnoshimaPbrMaterialSpec;
+  readonly harborConcrete: EnoshimaPbrMaterialSpec;
+  readonly plazaGranite: EnoshimaPbrMaterialSpec;
   readonly dispose: () => void;
 }
 
@@ -684,66 +690,113 @@ function buildStoneWall(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
 }
 
 /**
- * 4. 日坂右手（西側）のレンガ調設備壁（01_nissaka_upper_classic.jpg 準拠）。
+ * 4. 日坂右手（西側）のレンガ調設備壁（01_nissaka_upper_classic.jpg 準拠、1024px フル PBR + AO）。
  */
 function buildBrickWall(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
-  const size = 512;
+  const size = DEFAULT_MAP_SIZE;
   const albedoPair = createCanvasPair(size);
   if (!albedoPair) {
-    return makeFlatSpec(0x9b7251, 0.86, 0.02);
+    return makeFlatSpec(0x9b7251, 0.86, 0.02, { normalScale: 0.42, aoMapIntensity: 0.72 });
   }
-  const ctx = albedoPair.ctx;
+  const noise = new PeriodicNoise2D(4007);
+  const grain = new PeriodicNoise2D(4013);
   const rng = mulberry32(4001);
   const height = new Float32Array(size * size);
   const roughness = new Float32Array(size * size);
-  ctx.fillStyle = "#b8b0a2";
-  ctx.fillRect(0, 0, size, size);
-  height.fill(0.2);
-  roughness.fill(0.92);
+  const ao = new Float32Array(size * size);
+  const img = albedoPair.ctx.createImageData(size, size);
+  const px = img.data;
 
-  const rows = 22;
+  const rows = 24;
   const cols = 10;
   const rh = size / rows;
   const cw = size / cols;
-  for (let r = 0; r < rows; r += 1) {
-    const off = r % 2 === 1 ? cw * 0.5 : 0;
-    for (let c = -1; c <= cols; c += 1) {
-      const x = c * cw + off + 2;
-      const y = r * rh + 2;
-      const w = cw - 4;
-      const h = rh - 4;
-      // 01_nissaka_upper_classic.jpg 右手の落ち着いた砂ベージュ・薄茶レンガ
-      const baseR = 138 + Math.floor(rng() * 18);
-      const baseG = 124 + Math.floor(rng() * 16);
-      const baseB = 104 + Math.floor(rng() * 14);
-      ctx.fillStyle = `rgb(${baseR}, ${baseG}, ${baseB})`;
-      ctx.fillRect(x, y, w, h);
+  const mortarPx = 4;
 
-      const ix0 = Math.max(0, Math.floor(x));
-      const iy0 = Math.max(0, Math.floor(y));
-      const ix1 = Math.min(size, Math.ceil(x + w));
-      const iy1 = Math.min(size, Math.ceil(y + h));
-      for (let py = iy0; py < iy1; py += 1) {
-        for (let px = ix0; px < ix1; px += 1) {
-          const i = py * size + px;
-          height[i] = 0.62 + (rng() - 0.5) * 0.08;
-          roughness[i] = 0.88 + (rng() - 0.5) * 0.08;
-        }
-      }
+  // 各レンガの決定論的色調・粗度テーブル
+  const brickR = new Float32Array(rows * (cols + 2));
+  const brickG = new Float32Array(rows * (cols + 2));
+  const brickB = new Float32Array(rows * (cols + 2));
+  const brickH = new Float32Array(rows * (cols + 2));
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols + 2; c += 1) {
+      const i = r * (cols + 2) + c;
+      const tone = (rng() - 0.5) * 26;
+      const kiln = rng() < 0.14 ? -18 : rng() > 0.88 ? 14 : 0;
+      brickR[i] = 140 + tone + kiln + (rng() - 0.5) * 8;
+      brickG[i] = 124 + tone * 0.86 + kiln * 0.7;
+      brickB[i] = 104 + tone * 0.72 + kiln * 0.5;
+      brickH[i] = 0.62 + (rng() - 0.5) * 0.14;
     }
   }
-  const normalCanvas = buildNormalCanvasFromHeight(height, size, 0.9);
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    const row = Math.min(rows - 1, Math.floor(y / rh));
+    const ly = y - row * rh;
+    const rowOff = row % 2 === 1 ? cw * 0.5 : 0;
+    const streak = smoothstep(0.62, 0.9, noise.sample(0, v * 0.5, 4));
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const sx = (x + rowOff) % size;
+      const col = Math.min(cols - 1, Math.floor(sx / cw));
+      const lx = sx - col * cw;
+      const bIdx = row * (cols + 2) + col;
+
+      const edgeX = Math.min(lx, cw - lx);
+      const edgeY = Math.min(ly, rh - ly);
+      const minEdge = Math.min(edgeX, edgeY);
+      const isMortar = minEdge < mortarPx;
+      const bevel = smoothstep(mortarPx, mortarPx + 4.5, minEdge);
+
+      const nMacro = noise.fbm(u, v, 8, 3);
+      const nFine = grain.fbm(u, v, 48, 3);
+      const rainStain =
+        smoothstep(0.58, 0.88, noise.sample(u * 2.0, v * 0.25, 16)) * (0.28 + 0.35 * (1 - v));
+      const i = y * size + x;
+      const idx = i * 4;
+
+      if (isMortar) {
+        const mv = 152 + (nFine - 0.5) * 28 - rainStain * 36;
+        px[idx] = clampByte(mv + 4);
+        px[idx + 1] = clampByte(mv + 1);
+        px[idx + 2] = clampByte(mv - 6);
+        height[i] = 0.22 + (nFine - 0.5) * 0.08;
+        roughness[i] = Math.max(0.84, Math.min(0.98, 0.94 + (nFine - 0.5) * 0.06));
+        ao[i] = 0.42 + (nFine - 0.5) * 0.08;
+      } else {
+        const mineral = (nMacro - 0.5) * 22 + (nFine - 0.5) * 20;
+        const r = (brickR[bIdx]! + mineral) * (1 - rainStain * 0.22 - streak * 0.08);
+        const g = (brickG[bIdx]! + mineral * 0.9) * (1 - rainStain * 0.2);
+        const b = (brickB[bIdx]! + mineral * 0.8) * (1 - rainStain * 0.18);
+        px[idx] = clampByte(r);
+        px[idx + 1] = clampByte(g);
+        px[idx + 2] = clampByte(b);
+        height[i] = Math.min(1, 0.34 + bevel * (brickH[bIdx]! - 0.24) + (nFine - 0.5) * 0.09);
+        roughness[i] = Math.max(
+          0.76,
+          Math.min(0.96, 0.88 + (nMacro - 0.5) * 0.1 + (nFine - 0.5) * 0.06),
+        );
+        ao[i] = 0.58 + bevel * 0.42;
+      }
+      px[idx + 3] = 255;
+    }
+  }
+  albedoPair.ctx.putImageData(img, 0, 0);
+  const normalCanvas = buildNormalCanvasFromHeight(height, size, 1.55);
   const roughCanvas = buildGrayscaleCanvas(roughness, size);
+  const aoCanvas = buildGrayscaleCanvas(ao, size);
   return {
     colorHex: 0xffffff,
     roughness: 1.0,
     metalness: 0.01,
-    normalScale: 0.28,
+    normalScale: 0.42,
+    aoMapIntensity: 0.72,
     map: finalizeTexture(albedoPair.canvas, true, true, owned),
     normalMap: normalCanvas ? finalizeTexture(normalCanvas, false, true, owned) : null,
     roughnessMap: roughCanvas ? finalizeTexture(roughCanvas, false, true, owned) : null,
     metalnessMap: null,
-    aoMap: null,
+    aoMap: aoCanvas ? finalizeTexture(aoCanvas, false, true, owned) : null,
   };
 }
 
@@ -1126,38 +1179,95 @@ function buildCliffRock(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
 }
 
 /**
- * 11. 鎌倉沿岸のクロマツ・常緑低木葉テクスチャ。
+ * 11. 鎌倉沿岸のクロマツ・常緑低木葉テクスチャ（1024px 多層葉群シルエット・内部遮蔽）。
  */
 function buildCoastalFoliage(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
-  const size = 512;
+  const size = DEFAULT_MAP_SIZE;
   const pair = createCanvasPair(size);
   if (!pair) {
-    return makeFlatSpec(0x2a4526, 0.82, 0.0);
+    return makeFlatSpec(0x2a4526, 0.84, 0.0);
   }
-  const noise = new PeriodicNoise2D(12007);
-  const img = pair.ctx.createImageData(size, size);
-  const px = img.data;
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const n = noise.fbm(x / size, y / size, 24, 4);
-      const idx = (y * size + x) * 4;
-      // 乗算カラーと掛け合わせても真っ黒に潰れない自然な中明度常緑葉テクスチャ
-      px[idx] = clampByte(66 + n * 58);
-      px[idx + 1] = clampByte(96 + n * 64);
-      px[idx + 2] = clampByte(50 + n * 42);
-      px[idx + 3] = 255;
+  const ctx = pair.ctx;
+  const rng = mulberry32(12007);
+  const noise = new PeriodicNoise2D(12011);
+  const height = new Float32Array(size * size);
+  const ao = new Float32Array(size * size);
+
+  // 中明度常緑ベース（乗算カラーと掛け合わせても黒潰れしないトーン）
+  ctx.fillStyle = "rgb(56, 82, 42)";
+  ctx.fillRect(0, 0, size, size);
+  height.fill(0.25);
+  ao.fill(0.5);
+
+  const leafCount = 3200;
+  for (let i = 0; i < leafCount; i += 1) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const layer = i / leafCount;
+    const rx = 8 + rng() * 14 * (1 - layer * 0.35);
+    const ry = rx * (0.4 + rng() * 0.28);
+    const rot = rng() * Math.PI * 2;
+    const macro = noise.sample(cx / size, cy / size, 6);
+
+    // 下層は深い常緑、上層は日向のオリーブグリーン
+    const r = clampByte(50 + layer * 42 + macro * 28 + (rng() - 0.5) * 18);
+    const g = clampByte(78 + layer * 54 + macro * 30 + (rng() - 0.5) * 20);
+    const b = clampByte(38 + layer * 24 + macro * 18 + (rng() - 0.5) * 12);
+
+    for (const ox of [0, cx < 24 ? size : cx > size - 24 ? -size : 0]) {
+      if (ox === 0 && cx === 0) {
+        continue;
+      }
+      ctx.save();
+      ctx.translate(cx + ox, cy);
+      ctx.rotate(rot);
+      ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // 葉脈センターハイライト
+      ctx.strokeStyle = `rgba(${clampByte(r + 22)}, ${clampByte(g + 26)}, ${clampByte(b + 12)}, 0.42)`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.72, 0);
+      ctx.lineTo(rx * 0.72, 0);
+      ctx.stroke();
+      ctx.restore();
+      if (ox !== 0) {
+        break;
+      }
+    }
+
+    const hVal = 0.35 + layer * 0.58;
+    const aoVal = 0.48 + layer * 0.52;
+    const ix0 = Math.max(0, Math.floor(cx - rx * 0.8));
+    const ix1 = Math.min(size, Math.ceil(cx + rx * 0.8));
+    const iy0 = Math.max(0, Math.floor(cy - ry * 0.8));
+    const iy1 = Math.min(size, Math.ceil(cy + ry * 0.8));
+    for (let py = iy0; py < iy1; py += 1) {
+      for (let px = ix0; px < ix1; px += 1) {
+        const idx = py * size + px;
+        if (hVal > height[idx]!) {
+          height[idx] = hVal;
+          ao[idx] = aoVal;
+        }
+      }
     }
   }
-  pair.ctx.putImageData(img, 0, 0);
+
+  const normalCanvas = buildNormalCanvasFromHeight(height, size, 1.35);
+  const aoCanvas = buildGrayscaleCanvas(ao, size);
   return {
     colorHex: 0xffffff,
-    roughness: 0.8,
+    roughness: 0.84,
     metalness: 0.0,
+    normalScale: 0.32,
+    aoMapIntensity: 0.55,
     map: finalizeTexture(pair.canvas, true, true, owned),
-    normalMap: null,
+    normalMap: normalCanvas ? finalizeTexture(normalCanvas, false, true, owned) : null,
     roughnessMap: null,
     metalnessMap: null,
-    aoMap: null,
+    aoMap: aoCanvas ? finalizeTexture(aoCanvas, false, true, owned) : null,
   };
 }
 
@@ -1420,6 +1530,517 @@ function buildDecalSlopeArrow(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
   };
 }
 
+/**
+ * 14. 江の島・仲見世通りの風化した御影石・敷石プロムナード（13_bronze_torii_nakamise.jpg 準拠、1024px フル PBR + AO）。
+ */
+function buildNakamisePaving(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
+  const size = DEFAULT_MAP_SIZE;
+  const pair = createCanvasPair(size);
+  if (!pair) {
+    return makeFlatSpec(0x9a968e, 0.82, 0.02, { normalScale: 0.3, aoMapIntensity: 0.68 });
+  }
+  const rng = mulberry32(15011);
+  const macro = new PeriodicNoise2D(15017);
+  const speck = new PeriodicNoise2D(15031);
+  const height = new Float32Array(size * size);
+  const roughness = new Float32Array(size * size);
+  const ao = new Float32Array(size * size);
+  const img = pair.ctx.createImageData(size, size);
+  const px = img.data;
+
+  const rows = 8;
+  const cols = 4;
+  const rowH = size / rows;
+  const colW = size / cols;
+  const jointPx = 3;
+
+  const stoneShade = new Float32Array(rows * (cols + 2));
+  const stoneWarm = new Float32Array(rows * (cols + 2));
+  for (let i = 0; i < stoneShade.length; i += 1) {
+    stoneShade[i] = 128 + (rng() - 0.5) * 18;
+    stoneWarm[i] = (rng() - 0.5) * 10;
+  }
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    const r = Math.min(rows - 1, Math.floor(y / rowH));
+    const ly = y - r * rowH;
+    const off = r % 2 === 1 ? colW * 0.5 : 0;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const sx = (x + off) % size;
+      const c = Math.min(cols - 1, Math.floor(sx / colW));
+      const lx = sx - c * colW;
+      const sIdx = r * (cols + 2) + c;
+
+      const minEdge = Math.min(lx, colW - lx, ly, rowH - ly);
+      const isJoint = minEdge < jointPx;
+      const bevel = smoothstep(jointPx, jointPx + 5.0, minEdge);
+      const nM = macro.fbm(u, v, 10, 4);
+      const nG = speck.fbm(u, v, 64, 3);
+      const footWear = Math.exp(-(((u - 0.5) / 0.34) ** 2)) * 0.14;
+      const damp = smoothstep(0.58, 0.86, macro.sample(u, v, 4)) * 0.25;
+
+      const i = y * size + x;
+      const idx = i * 4;
+      if (isJoint) {
+        const jv = 76 + (nG - 0.5) * 18;
+        px[idx] = clampByte(jv + 2);
+        px[idx + 1] = clampByte(jv + 2);
+        px[idx + 2] = clampByte(jv - 1);
+        height[i] = 0.24 + (nG - 0.5) * 0.06;
+        roughness[i] = 0.94;
+        ao[i] = 0.44 + (nG - 0.5) * 0.06;
+      } else {
+        const mineral = (nM - 0.5) * 18 + (nG - 0.5) * 20;
+        const base = stoneShade[sIdx]! + mineral + footWear * 18 - damp * 14;
+        const warm = stoneWarm[sIdx]!;
+        px[idx] = clampByte(base + warm * 0.65);
+        px[idx + 1] = clampByte(base + warm * 0.35);
+        px[idx + 2] = clampByte(base - warm * 0.45);
+        height[i] = Math.min(1, 0.36 + bevel * (0.44 + (nG - 0.5) * 0.14));
+        roughness[i] = Math.max(
+          0.56,
+          Math.min(0.94, 0.84 - footWear * 0.9 - damp * 0.16 + (nG - 0.5) * 0.12),
+        );
+        ao[i] = 0.6 + bevel * 0.4;
+      }
+      px[idx + 3] = 255;
+    }
+  }
+  pair.ctx.putImageData(img, 0, 0);
+  const normalCanvas = buildNormalCanvasFromHeight(height, size, 1.4);
+  const roughCanvas = buildGrayscaleCanvas(roughness, size);
+  const aoCanvas = buildGrayscaleCanvas(ao, size);
+  return {
+    colorHex: 0xffffff,
+    roughness: 1.0,
+    metalness: 0.02,
+    normalScale: 0.32,
+    aoMapIntensity: 0.68,
+    map: finalizeTexture(pair.canvas, true, true, owned),
+    normalMap: normalCanvas ? finalizeTexture(normalCanvas, false, true, owned) : null,
+    roughnessMap: roughCanvas ? finalizeTexture(roughCanvas, false, true, owned) : null,
+    metalnessMap: null,
+    aoMap: aoCanvas ? finalizeTexture(aoCanvas, false, true, owned) : null,
+  };
+}
+
+/**
+ * 15. 稚児ヶ淵の濡れた暗色火山性凝灰岩・海食棚（16_chigogafuchi_cliff.jpg 準拠、1024px フル PBR + AO）。
+ */
+function buildChigogafuchiRock(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
+  const size = DEFAULT_MAP_SIZE;
+  const pair = createCanvasPair(size);
+  if (!pair) {
+    return makeFlatSpec(0x3a3d40, 0.56, 0.04, { normalScale: 0.44, aoMapIntensity: 0.72 });
+  }
+  const macro = new PeriodicNoise2D(16001);
+  const detail = new PeriodicNoise2D(16007);
+  const pores = new PeriodicNoise2D(16033);
+  const height = new Float32Array(size * size);
+  const roughness = new Float32Array(size * size);
+  const ao = new Float32Array(size * size);
+  const img = pair.ctx.createImageData(size, size);
+  const px = img.data;
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      // 単一格子 sample() の閾値によるL字/矩形スタンプを排し、ドメインワープ多層 FBM で自然な凝灰岩地層を生成
+      const warpX = (macro.fbm(u, v, 4, 3) - 0.5) * 0.14;
+      const warpY = (detail.fbm(u + 0.37, v + 0.19, 4, 3) - 0.5) * 0.14;
+      const nMacro = macro.fbm(u + warpX, v + warpY, 6, 4);
+      const strata = Math.sin((v * 8 + nMacro * 2.4 + warpX * 2.0) * Math.PI * 2) * 0.5 + 0.5;
+      const nFine = detail.fbm(u - warpY * 0.6, v + warpX * 0.6, 20, 4);
+      const nMicro = pores.fbm(u + warpX * 0.5, v - warpY * 0.5, 40, 3);
+      const crackWave = Math.abs(macro.fbm(u * 2.0 + warpX, v * 2.0 - warpY, 10, 4) - 0.5) * 2.0;
+      const fissure = smoothstep(0.14, 0.02, crackWave) * 0.55;
+
+      // 窪みは潮だまりの湿潤岩（低粗度 0.12..0.24）、尾根は乾いた火山凝灰岩
+      const puddleMask = smoothstep(0.42, 0.22, nMacro) * (1 - fissure * 0.4);
+      const dryVal =
+        60 + nMacro * 30 + strata * 14 + (nFine - 0.5) * 16 + (nMicro - 0.5) * 10 - fissure * 18;
+      const wetVal = 28 + nFine * 10;
+
+      const idx = (y * size + x) * 4;
+      const r = (dryVal + 4) * (1 - puddleMask) + wetVal * puddleMask;
+      const g = (dryVal + 3) * (1 - puddleMask) + (wetVal + 4) * puddleMask;
+      const b = (dryVal + 1) * (1 - puddleMask) + (wetVal + 8) * puddleMask;
+      px[idx] = clampByte(r);
+      px[idx + 1] = clampByte(g);
+      px[idx + 2] = clampByte(b);
+      px[idx + 3] = 255;
+
+      const i = y * size + x;
+      const dryH = Math.max(
+        0.12,
+        Math.min(
+          1,
+          0.54 +
+            (nMacro - 0.5) * 0.26 +
+            strata * 0.12 +
+            (nFine - 0.5) * 0.16 +
+            (nMicro - 0.5) * 0.08 -
+            fissure * 0.18,
+        ),
+      );
+      height[i] = dryH * (1 - puddleMask * 0.65) + 0.24 * puddleMask;
+      roughness[i] =
+        Math.max(0.74, Math.min(0.96, 0.85 + (1 - nFine) * 0.1 + fissure * 0.06)) *
+          (1 - puddleMask) +
+        (0.12 + nFine * 0.1) * puddleMask;
+      ao[i] = Math.max(0.4, 0.94 - fissure * 0.26 - (1 - nMacro) * 0.16);
+    }
+  }
+  pair.ctx.putImageData(img, 0, 0);
+  const normalCanvas = buildNormalCanvasFromHeight(height, size, 1.15);
+  const roughCanvas = buildGrayscaleCanvas(roughness, size);
+  const aoCanvas = buildGrayscaleCanvas(ao, size);
+  return {
+    colorHex: 0xffffff,
+    roughness: 1.0,
+    metalness: 0.04,
+    normalScale: 0.28,
+    aoMapIntensity: 0.66,
+    map: finalizeTexture(pair.canvas, true, true, owned),
+    normalMap: normalCanvas ? finalizeTexture(normalCanvas, false, true, owned) : null,
+    roughnessMap: roughCanvas ? finalizeTexture(roughCanvas, false, true, owned) : null,
+    metalnessMap: null,
+    aoMap: aoCanvas ? finalizeTexture(aoCanvas, false, true, owned) : null,
+  };
+}
+
+/**
+ * 16. 江の島弁天橋・歩行者プロムナードの穏やかな潮風風化タイル舗装（12_benten_bridge_approach.jpg 準拠、1024px フル PBR + AO、チェッカー感なし）。
+ */
+function buildBridgeTile(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
+  const size = DEFAULT_MAP_SIZE;
+  const pair = createCanvasPair(size);
+  if (!pair) {
+    return makeFlatSpec(0x9ca2a8, 0.8, 0.02, { normalScale: 0.24, aoMapIntensity: 0.58 });
+  }
+  const rng = mulberry32(17011);
+  const macro = new PeriodicNoise2D(17021);
+  const grain = new PeriodicNoise2D(17033);
+  const height = new Float32Array(size * size);
+  const roughness = new Float32Array(size * size);
+  const ao = new Float32Array(size * size);
+  const img = pair.ctx.createImageData(size, size);
+  const px = img.data;
+
+  const rows = 8;
+  const cols = 8;
+  const rh = size / rows;
+  const cw = size / cols;
+  const jointPx = 2.5;
+  const tileDelta = new Float32Array(rows * cols);
+  for (let i = 0; i < tileDelta.length; i += 1) {
+    // 風呂タイル感を排し ±7 程度の自然な石材ばらつきへ抑える
+    tileDelta[i] = (rng() - 0.5) * 14;
+  }
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    const r = Math.min(rows - 1, Math.floor(y / rh));
+    const ly = y - r * rh;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const c = Math.min(cols - 1, Math.floor(x / cw));
+      const lx = x - c * cw;
+      const minEdge = Math.min(lx, cw - lx, ly, rh - ly);
+      const isJoint = minEdge < jointPx;
+      const bevel = smoothstep(jointPx, jointPx + 4.0, minEdge);
+      const nM = macro.fbm(u, v, 8, 3);
+      const nG = grain.fbm(u, v, 64, 3);
+      const salt = smoothstep(0.68, 0.9, macro.sample(u, v, 12)) * 10;
+
+      const i = y * size + x;
+      const idx = i * 4;
+      if (isJoint) {
+        const jv = 104 + (nG - 0.5) * 14;
+        px[idx] = clampByte(jv);
+        px[idx + 1] = clampByte(jv + 1);
+        px[idx + 2] = clampByte(jv + 2);
+        height[i] = 0.28 + (nG - 0.5) * 0.05;
+        roughness[i] = 0.94;
+        ao[i] = 0.52;
+      } else {
+        const shade = 148 + tileDelta[r * cols + c]! + (nM - 0.5) * 14 + (nG - 0.5) * 12 + salt;
+        px[idx] = clampByte(shade);
+        px[idx + 1] = clampByte(shade + 1);
+        px[idx + 2] = clampByte(shade + 3);
+        height[i] = Math.min(1, 0.4 + bevel * (0.36 + (nG - 0.5) * 0.1));
+        roughness[i] = Math.max(0.64, Math.min(0.92, 0.78 + (nM - 0.5) * 0.14 + (nG - 0.5) * 0.08));
+        ao[i] = 0.68 + bevel * 0.32;
+      }
+      px[idx + 3] = 255;
+    }
+  }
+  pair.ctx.putImageData(img, 0, 0);
+  const normalCanvas = buildNormalCanvasFromHeight(height, size, 1.0);
+  const roughCanvas = buildGrayscaleCanvas(roughness, size);
+  const aoCanvas = buildGrayscaleCanvas(ao, size);
+  return {
+    colorHex: 0xffffff,
+    roughness: 1.0,
+    metalness: 0.02,
+    normalScale: 0.24,
+    aoMapIntensity: 0.58,
+    map: finalizeTexture(pair.canvas, true, true, owned),
+    normalMap: normalCanvas ? finalizeTexture(normalCanvas, false, true, owned) : null,
+    roughnessMap: roughCanvas ? finalizeTexture(roughCanvas, false, true, owned) : null,
+    metalnessMap: null,
+    aoMap: aoCanvas ? finalizeTexture(aoCanvas, false, true, owned) : null,
+  };
+}
+
+/**
+ * 17. 江島神社の摩耗した花崗岩（御影石）石段（14_zuishinmon_vermilion_torii.jpg 準拠、1024px フル PBR + AO）。
+ */
+function buildShrineSteps(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
+  const size = DEFAULT_MAP_SIZE;
+  const pair = createCanvasPair(size);
+  if (!pair) {
+    return makeFlatSpec(0x9a9891, 0.84, 0.02, { normalScale: 0.32, aoMapIntensity: 0.7 });
+  }
+  const noise = new PeriodicNoise2D(18013);
+  const speck = new PeriodicNoise2D(18041);
+  const height = new Float32Array(size * size);
+  const roughness = new Float32Array(size * size);
+  const ao = new Float32Array(size * size);
+  const img = pair.ctx.createImageData(size, size);
+  const px = img.data;
+
+  const blockH = 128;
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    const modY = y % blockH;
+    const stepEdge = Math.min(modY / blockH, 1 - modY / blockH);
+    const riserBand = modY < 9 ? 1 : 0;
+    const seamBevel = smoothstep(0, 12, modY);
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const n = noise.fbm(u, v, 14, 4);
+      const sp = speck.fbm(u, v, 96, 3);
+      const blockXSeam = Math.min(x % 256, 256 - (x % 256));
+      const xJoint = smoothstep(0, 5, blockXSeam);
+      const centerWear = Math.exp(-(((u - 0.5) / 0.3) ** 2));
+      const sideMoss = Math.max(smoothstep(0.18, 0.0, u), smoothstep(0.82, 1.0, u)) * 0.4;
+
+      let r = 142 + (n - 0.5) * 24 + (sp - 0.5) * 22 + centerWear * 14;
+      let g = 141 + (n - 0.5) * 22 + (sp - 0.5) * 22 + centerWear * 12;
+      let b = 134 + (n - 0.5) * 20 + (sp - 0.5) * 20 + centerWear * 8;
+      r = r * (1 - sideMoss) + 64 * sideMoss;
+      g = g * (1 - sideMoss) + 80 * sideMoss;
+      b = b * (1 - sideMoss) + 50 * sideMoss;
+      const jointShade = 0.72 + 0.28 * xJoint;
+      r *= jointShade;
+      g *= jointShade;
+      b *= jointShade;
+      if (riserBand === 1) {
+        r *= 0.6;
+        g *= 0.6;
+        b *= 0.6;
+      }
+
+      const i = y * size + x;
+      const idx = i * 4;
+      px[idx] = clampByte(r);
+      px[idx + 1] = clampByte(g);
+      px[idx + 2] = clampByte(b);
+      px[idx + 3] = 255;
+      height[i] =
+        riserBand === 1
+          ? 0.2
+          : Math.min(
+              1,
+              (0.48 + stepEdge * 0.16 + (n - 0.5) * 0.12 + (sp - 0.5) * 0.08) *
+                (0.78 + 0.22 * xJoint),
+            );
+      roughness[i] = Math.max(0.64, Math.min(0.95, 0.86 - centerWear * 0.16 + sideMoss * 0.12));
+      ao[i] = riserBand === 1 ? 0.42 : (0.64 + seamBevel * 0.36) * (0.72 + 0.28 * xJoint);
+    }
+  }
+  pair.ctx.putImageData(img, 0, 0);
+  const normalCanvas = buildNormalCanvasFromHeight(height, size, 1.45);
+  const roughCanvas = buildGrayscaleCanvas(roughness, size);
+  const aoCanvas = buildGrayscaleCanvas(ao, size);
+  return {
+    colorHex: 0xffffff,
+    roughness: 1.0,
+    metalness: 0.02,
+    normalScale: 0.34,
+    aoMapIntensity: 0.7,
+    map: finalizeTexture(pair.canvas, true, true, owned),
+    normalMap: normalCanvas ? finalizeTexture(normalCanvas, false, true, owned) : null,
+    roughnessMap: roughCanvas ? finalizeTexture(roughCanvas, false, true, owned) : null,
+    metalnessMap: null,
+    aoMap: aoCanvas ? finalizeTexture(aoCanvas, false, true, owned) : null,
+  };
+}
+
+/**
+ * 18. 湘南港ヨットハーバーの洗い出しコンクリート岸壁（17_yacht_harbor_promenade.jpg 準拠、1024px フル PBR + AO）。
+ */
+function buildHarborConcrete(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
+  const size = DEFAULT_MAP_SIZE;
+  const pair = createCanvasPair(size);
+  if (!pair) {
+    return makeFlatSpec(0x9ea2a6, 0.88, 0.02, { normalScale: 0.34, aoMapIntensity: 0.65 });
+  }
+  const macro = new PeriodicNoise2D(19001);
+  const aggregate = new PeriodicNoise2D(19013);
+  const height = new Float32Array(size * size);
+  const roughness = new Float32Array(size * size);
+  const ao = new Float32Array(size * size);
+  const img = pair.ctx.createImageData(size, size);
+  const px = img.data;
+
+  const slabSize = 256;
+  const jointPx = 3;
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    const ly = y % slabSize;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const lx = x % slabSize;
+      const minEdge = Math.min(lx, slabSize - lx, ly, slabSize - ly);
+      const isJoint = minEdge < jointPx;
+      const bevel = smoothstep(jointPx, jointPx + 5, minEdge);
+      const nM = macro.fbm(u, v, 6, 4);
+      const nA = aggregate.fbm(u, v, 72, 3);
+      const dampPatch = smoothstep(0.6, 0.84, macro.sample(u, v, 4));
+      const saltStain = smoothstep(0.68, 0.9, macro.sample(u, v, 10)) * (1 - dampPatch);
+      const scuff = smoothstep(0.7, 0.92, aggregate.sample(u * 0.5, v * 2.0, 12)) * 0.14;
+
+      const i = y * size + x;
+      const idx = i * 4;
+      if (isJoint) {
+        const jv = 72 + (nA - 0.5) * 16;
+        px[idx] = clampByte(jv);
+        px[idx + 1] = clampByte(jv);
+        px[idx + 2] = clampByte(jv + 2);
+        height[i] = 0.22;
+        roughness[i] = 0.95;
+        ao[i] = 0.45;
+      } else {
+        const base =
+          136 + (nM - 0.5) * 20 + (nA - 0.5) * 24 - dampPatch * 22 + saltStain * 18 - scuff * 28;
+        px[idx] = clampByte(base + saltStain * 2);
+        px[idx + 1] = clampByte(base + 1);
+        px[idx + 2] = clampByte(base + 3 + dampPatch * 2);
+        height[i] = Math.min(1, 0.42 + bevel * 0.25 + (nA - 0.5) * 0.22);
+        roughness[i] = Math.max(
+          0.54,
+          Math.min(0.96, 0.88 - dampPatch * 0.28 + (nA - 0.5) * 0.1 + saltStain * 0.06),
+        );
+        ao[i] = 0.66 + bevel * 0.34;
+      }
+      px[idx + 3] = 255;
+    }
+  }
+  pair.ctx.putImageData(img, 0, 0);
+  const normalCanvas = buildNormalCanvasFromHeight(height, size, 1.4);
+  const roughCanvas = buildGrayscaleCanvas(roughness, size);
+  const aoCanvas = buildGrayscaleCanvas(ao, size);
+  return {
+    colorHex: 0xffffff,
+    roughness: 1.0,
+    metalness: 0.02,
+    normalScale: 0.34,
+    aoMapIntensity: 0.65,
+    map: finalizeTexture(pair.canvas, true, true, owned),
+    normalMap: normalCanvas ? finalizeTexture(normalCanvas, false, true, owned) : null,
+    roughnessMap: roughCanvas ? finalizeTexture(roughCanvas, false, true, owned) : null,
+    metalnessMap: null,
+    aoMap: aoCanvas ? finalizeTexture(aoCanvas, false, true, owned) : null,
+  };
+}
+
+/**
+ * 19. サムエル・コッキング苑／片瀬江ノ島駅前の淡灰花崗岩大判敷石（15_seacandle_garden.jpg 準拠、1024px フル PBR + AO）。
+ */
+function buildPlazaGranite(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
+  const size = DEFAULT_MAP_SIZE;
+  const pair = createCanvasPair(size);
+  if (!pair) {
+    return makeFlatSpec(0xc2c0ba, 0.78, 0.02, { normalScale: 0.22, aoMapIntensity: 0.56 });
+  }
+  const rng = mulberry32(20011);
+  const macro = new PeriodicNoise2D(20021);
+  const mica = new PeriodicNoise2D(20029);
+  const height = new Float32Array(size * size);
+  const roughness = new Float32Array(size * size);
+  const ao = new Float32Array(size * size);
+  const img = pair.ctx.createImageData(size, size);
+  const px = img.data;
+
+  const rows = 4;
+  const cols = 4;
+  const rh = size / rows;
+  const cw = size / cols;
+  const jointPx = 2;
+  const slabDelta = new Float32Array(rows * cols);
+  for (let i = 0; i < slabDelta.length; i += 1) {
+    slabDelta[i] = (rng() - 0.5) * 10;
+  }
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    const r = Math.min(rows - 1, Math.floor(y / rh));
+    const ly = y - r * rh;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const c = Math.min(cols - 1, Math.floor(x / cw));
+      const lx = x - c * cw;
+      const minEdge = Math.min(lx, cw - lx, ly, rh - ly);
+      const isJoint = minEdge < jointPx;
+      const bevel = smoothstep(jointPx, jointPx + 3.5, minEdge);
+      const nM = macro.fbm(u, v, 8, 3);
+      const nS = mica.fbm(u, v, 88, 3);
+
+      const i = y * size + x;
+      const idx = i * 4;
+      if (isJoint) {
+        const jv = 118 + (nS - 0.5) * 12;
+        px[idx] = clampByte(jv);
+        px[idx + 1] = clampByte(jv - 1);
+        px[idx + 2] = clampByte(jv - 3);
+        height[i] = 0.3;
+        roughness[i] = 0.92;
+        ao[i] = 0.54;
+      } else {
+        const base = 176 + slabDelta[r * cols + c]! + (nM - 0.5) * 14 + (nS - 0.5) * 16;
+        px[idx] = clampByte(base + 2);
+        px[idx + 1] = clampByte(base);
+        px[idx + 2] = clampByte(base - 4);
+        height[i] = Math.min(1, 0.44 + bevel * (0.34 + (nS - 0.5) * 0.08));
+        roughness[i] = Math.max(0.58, Math.min(0.88, 0.74 + (nM - 0.5) * 0.14 + (nS - 0.5) * 0.08));
+        ao[i] = 0.7 + bevel * 0.3;
+      }
+      px[idx + 3] = 255;
+    }
+  }
+  pair.ctx.putImageData(img, 0, 0);
+  const normalCanvas = buildNormalCanvasFromHeight(height, size, 0.9);
+  const roughCanvas = buildGrayscaleCanvas(roughness, size);
+  const aoCanvas = buildGrayscaleCanvas(ao, size);
+  return {
+    colorHex: 0xffffff,
+    roughness: 1.0,
+    metalness: 0.02,
+    normalScale: 0.22,
+    aoMapIntensity: 0.56,
+    map: finalizeTexture(pair.canvas, true, true, owned),
+    normalMap: normalCanvas ? finalizeTexture(normalCanvas, false, true, owned) : null,
+    roughnessMap: roughCanvas ? finalizeTexture(roughCanvas, false, true, owned) : null,
+    metalnessMap: null,
+    aoMap: aoCanvas ? finalizeTexture(aoCanvas, false, true, owned) : null,
+  };
+}
+
 let cachedSuite: EnoshimaTextureSuite | null = null;
 
 /**
@@ -1456,6 +2077,12 @@ export function getEnoshimaTextures(): EnoshimaTextureSuite {
     decalCrosswalk: buildDecalCrosswalk(owned),
     decalOrangeCenter: buildDecalOrangeCenter(owned),
     decalSlopeArrow: buildDecalSlopeArrow(owned),
+    nakamisePaving: buildNakamisePaving(owned),
+    chigogafuchiRock: buildChigogafuchiRock(owned),
+    bridgeTile: buildBridgeTile(owned),
+    shrineSteps: buildShrineSteps(owned),
+    harborConcrete: buildHarborConcrete(owned),
+    plazaGranite: buildPlazaGranite(owned),
     dispose: () => {
       for (const tex of owned) {
         tex.dispose();

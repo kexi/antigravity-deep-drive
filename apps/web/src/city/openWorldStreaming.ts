@@ -58,8 +58,9 @@ export type WorldChunkId =
   | "kiba-toyosu-east"
   | "ryogoku-sumida"
   | "kinshicho-skytree"
-  // --- 江ノ島・鎌倉高校前・七里ヶ浜エリア（2チャンク） ---
+  // --- 江ノ島・鎌倉高校前・七里ヶ浜・片瀬エリア（3チャンク） ---
   | "enoshima-kamakura-core"
+  | "enoshima-katase-gateway"
   | "enoshima-island-west";
 
 /**
@@ -829,7 +830,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     associatedGlbModelIds: ["odaiba_plateau_buildings"],
     isPrimaryHub: false,
   },
-  // 5. 江ノ島・鎌倉高校前・七里ヶ浜（神奈川県 鎌倉市 14204 / 藤沢市 14205）
+  // 5. 江ノ島・鎌倉高校前・片瀬・七里ヶ浜（神奈川県 鎌倉市 14204 / 藤沢市 14205）
   {
     id: "enoshima-kamakura-core",
     nameJa: "鎌倉高校前1号踏切・日坂・七里ヶ浜・国道134号",
@@ -838,7 +839,7 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     zone: "enoshima",
     centerX: -19088.55,
     centerZ: 39426.27,
-    bounds: { minX: -20200, maxX: -17200, minZ: 37800, maxZ: 41200 },
+    bounds: { minX: -20200, maxX: -17200, minZ: 37600, maxZ: 41600 },
     estimatedMemoryMb: 28,
     associatedGlbModelIds: [
       "enoden_300_train",
@@ -848,16 +849,33 @@ export const WORLD_CHUNK_DEFINITIONS: readonly WorldChunkDefinition[] = [
     isPrimaryHub: true,
   },
   {
+    id: "enoshima-katase-gateway",
+    nameJa: "片瀬江ノ島駅・すばな通り・江ノ島駅・江の島大橋北詰",
+    nameEn: "Katase-Enoshima Sta., Subana-dori, Enoshima Sta. & Bridge North",
+    nameZh: "片濑江之岛站・州鼻通・江之岛站・江之岛大桥北口",
+    zone: "enoshima",
+    centerX: -20835.1,
+    centerZ: 39126.8,
+    bounds: { minX: -23200, maxX: -20200, minZ: 37600, maxZ: 39720 },
+    estimatedMemoryMb: 24,
+    associatedGlbModelIds: [
+      "enoshima_island_landmarks",
+      "enoden_300_train",
+      "enoshima_crossing_props",
+    ],
+    isPrimaryHub: true,
+  },
+  {
     id: "enoshima-island-west",
-    nameJa: "江の島・弁天橋・片瀬・シーキャンドル・腰越",
-    nameEn: "Enoshima Island, Benten Bridge, Katase, Sea Candle & Koshigoe",
-    nameZh: "江之岛・辩天桥・片濑・海烛展望塔・腰越",
+    nameJa: "江の島全域・青銅鳥居・瑞心門・シーキャンドル・稚児ヶ淵・湘南港",
+    nameEn: "Enoshima Island, Bronze Torii, Zuishinmon, Sea Candle, Chigogafuchi & Harbor",
+    nameZh: "江之岛全岛・青铜鸟居・瑞心门・海烛展望塔・稚儿渊・湘南港",
     zone: "enoshima",
     centerX: -21234.47,
     centerZ: 40179.7,
-    bounds: { minX: -22500, maxX: -20200, minZ: 37800, maxZ: 41200 },
-    estimatedMemoryMb: 22,
-    associatedGlbModelIds: ["enoshima_island_landmark", "enoden_300_train"],
+    bounds: { minX: -23200, maxX: -20200, minZ: 39720, maxZ: 41600 },
+    estimatedMemoryMb: 28,
+    associatedGlbModelIds: ["enoshima_island_landmarks", "enoshima_island_landmark"],
     isPrimaryHub: true,
   },
 ] as const;

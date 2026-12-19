@@ -5,7 +5,13 @@ export type EnoshimaViewpointId =
   | "crossing_closeup"
   | "r134_enoshima"
   | "beach_lookback"
-  | "station_platform";
+  | "station_platform"
+  | "katase_bridge"
+  | "bronze_torii_nakamise"
+  | "shrine_zuishinmon"
+  | "seacandle_summit"
+  | "chigogafuchi_iwaya"
+  | "yacht_harbor";
 
 export interface EnoshimaViewpointSpec {
   id: EnoshimaViewpointId;
@@ -22,7 +28,7 @@ export interface EnoshimaViewpointSpec {
 }
 
 /**
- * 鎌倉高校前〜七里ヶ浜〜江の島の5大ボディカム撮影視点プリセット（アンカー相対座標）
+ * 鎌倉高校前〜七里ヶ浜〜片瀬〜江の島全域の11大ボディカム撮影視点プリセット（アンカー相対座標）
  * Why slope_classic を bearingDeg = 202° に設定するか:
  *   16:9 広角 74° VFOV（水平約 106.5°）で、正面の日坂・1号踏切・江ノ電・R134・相模湾と
  *   右奥 250.0° 方向の江の島・シーキャンドルシルエットを同一フレームに自然に収めるため。
@@ -73,6 +79,64 @@ export const ENOSHIMA_VIEWPOINTS: Record<EnoshimaViewpointId, EnoshimaViewpointS
     pitchDeg: -2.0,
     description: "鎌倉高校前駅海側ホームから相模湾と江の島方面を望む視点",
   },
+  katase_bridge: {
+    id: "katase_bridge",
+    label: "弁天橋・片瀬",
+    // 弁天橋（東側歩行者デッキ）中央 centerline: z=-55 付近の BRIDGE_NORTH→SOUTH 補間 - BRIDGE_EAST * 7.8
+    xRel: -1725.2,
+    zRel: -53.1,
+    bearingDeg: 194.0,
+    pitchDeg: 2.0,
+    description: "片瀬海岸・弁天橋歩行者デッキから江の島大橋と江の島全景を望む視点",
+  },
+  bronze_torii_nakamise: {
+    id: "bronze_torii_nakamise",
+    label: "青銅鳥居・仲見世",
+    // 青銅鳥居 (-1904.3, +550.4) の北東 6.8m 手前（DEM +9.38m・スロープ上端 +8.75m の上方）から鳥居正面を望む
+    xRel: -1900.0,
+    zRel: 545.0,
+    bearingDeg: 218.0,
+    pitchDeg: 5.0,
+    description: "青銅の鳥居正面から石畳の仲見世通りと江の島神社方面を望む視点",
+  },
+  shrine_zuishinmon: {
+    id: "shrine_zuishinmon",
+    label: "瑞心門・辺津宮",
+    xRel: -2005.0,
+    zRel: 694.0,
+    bearingDeg: 218.0,
+    pitchDeg: 12.0,
+    description: "朱鳥居と石段の正面に竜宮造りの瑞心門全体を見上げる視点",
+  },
+  seacandle_summit: {
+    id: "seacandle_summit",
+    label: "シーキャンドル展望",
+    // シーキャンドル (-2145.9, +753.4, 全高 59.8m) から 48.9m 離れ、VFOV 74° で基部〜頂上まで一括フレーミング
+    xRel: -2102.0,
+    zRel: 775.0,
+    bearingDeg: 296.0,
+    pitchDeg: 18.0,
+    description: "サムエル・コッキング苑の山頂テラスからシーキャンドル全景を見上げる視点",
+  },
+  chigogafuchi_iwaya: {
+    id: "chigogafuchi_iwaya",
+    label: "稚児ヶ淵・岩屋",
+    xRel: -2542.0,
+    zRel: 992.0,
+    bearingDeg: 230.0,
+    pitchDeg: -6.0,
+    description: "海蝕台地の稚児ヶ淵から荒磯の白波と西陽の水平線を望む視点",
+  },
+  yacht_harbor: {
+    id: "yacht_harbor",
+    label: "ヨットハーバー",
+    // 湘南港水際レール際 (17_yacht_harbor_promenade.jpg) から泊地・係留ヨット・防波堤灯台を一望
+    xRel: -1548.0,
+    zRel: 822.0,
+    bearingDeg: 112.0,
+    pitchDeg: 0.0,
+    description: "湘南港プロムナードから静穏な泊地・係留ヨット・防波堤灯台を望む視点",
+  },
 };
 
 export interface WalkInputState {
@@ -118,10 +182,10 @@ export interface HeadbobOffset {
 const DEFAULT_ANCHOR_X = -19088.55;
 const DEFAULT_ANCHOR_Z = 39426.27;
 const DEFAULT_BOUNDS: WalkBoundsRelative = {
-  minXRel: -320,
-  maxXRel: 260,
-  minZRel: -165,
-  maxZRel: 95,
+  minXRel: -2900,
+  maxXRel: 850,
+  minZRel: -650,
+  maxZRel: 1250,
 };
 
 /**
@@ -346,10 +410,17 @@ export class FirstPersonWalkController {
       }
     }
 
-    // 階段・縁石を滑らかに追従するための高速指数スムージング
+    // 急峻な参道石段（青銅鳥居 +9m → 瑞心門 +46m → 中津宮 +61m）や弁天橋デッキ境界への滑らかな追従
     const targetGroundY = this.safeSampleGroundY(this.groundPos.x, this.groundPos.y);
-    const groundLerp = 1.0 - Math.exp(-18.0 * dt);
-    this.smoothedGroundY = THREE.MathUtils.lerp(this.smoothedGroundY, targetGroundY, groundLerp);
+    const groundDelta = Math.abs(targetGroundY - this.smoothedGroundY);
+    const isLargeBridgeOrTeleportJump = groundDelta > 3.5;
+    if (isLargeBridgeOrTeleportJump) {
+      this.smoothedGroundY = targetGroundY;
+    } else {
+      const followRate = groundDelta > 0.35 ? 24.0 : 18.0;
+      const groundLerp = 1.0 - Math.exp(-followRate * dt);
+      this.smoothedGroundY = THREE.MathUtils.lerp(this.smoothedGroundY, targetGroundY, groundLerp);
+    }
 
     // 歩行ヘッドボブ（2×ステップ周波数上下 + 1×左右揺れ + 踵着地ロール）＆待機呼吸揺れ
     this.breathPhase += dt * Math.PI * 2.0 * 0.24;

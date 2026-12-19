@@ -2,10 +2,14 @@ import * as THREE from "three";
 import { assetManager } from "../assets/assetManager";
 import { localToWgs84, wgs84ToLocal } from "../openData/geoCoords";
 import {
+  ENOSHIMA_BRIDGE_SPEC,
+  ENOSHIMA_COASTAL_FLOORS,
   ENOSHIMA_CROSSING_LOCAL,
+  ENOSHIMA_ISLAND_HERO_EXCLUSIONS,
   ENOSHIMA_TERRAIN_BOUNDS,
   isInsideEnoshimaHeroBox,
   isInsideEnoshimaRegion,
+  sampleEnoshimaBridgeY,
   sampleEnoshimaTerrainY,
 } from "../openData/enoshimaTerrain";
 import {
@@ -37,6 +41,136 @@ export function isTileEntirelyInMarunouchiRotated(
     maxX <= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.maxX &&
     minZ >= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.minZ &&
     maxZ <= MARUNOUCHI_ROTATED_AERIAL_BOUNDS.maxZ
+  );
+}
+
+const ENOSHIMA_BRIDGE_NORTH_REL_X = ENOSHIMA_BRIDGE_SPEC.northLocal.x - ENOSHIMA_CROSSING_LOCAL.x;
+const ENOSHIMA_BRIDGE_NORTH_REL_Z = ENOSHIMA_BRIDGE_SPEC.northLocal.z - ENOSHIMA_CROSSING_LOCAL.z;
+const ENOSHIMA_BRIDGE_SOUTH_REL_X = ENOSHIMA_BRIDGE_SPEC.southLocal.x - ENOSHIMA_CROSSING_LOCAL.x;
+const ENOSHIMA_BRIDGE_SOUTH_REL_Z = ENOSHIMA_BRIDGE_SPEC.southLocal.z - ENOSHIMA_CROSSING_LOCAL.z;
+
+const ENOSHIMA_AERIAL_DIP_RECTS_REL = [
+  // 鎌倉高校前〜七里ヶ浜クラフト域
+  { minX: -240, maxX: 240, minZ: -150, maxZ: 65 },
+  // 湘南港ヨットハーバー・マリーナ水面・浮き桟橋・東/南防波堤
+  { minX: -1650, maxX: -1365, minZ: 680, maxZ: 945 },
+  // えのすぱ・島側駐車場
+  { minX: -1830, maxX: -1705, minZ: 535, maxZ: 620 },
+  // 片瀬江ノ島駅 竜宮造り駅前広場 (52×72m, zRel ∈ [-316.4, -244.4] + 8m 余白)
+  { minX: -1782, maxX: -1711, minZ: -328, maxZ: -236 },
+] as const;
+
+const ENOSHIMA_NAKAMISE_SHRINE_CORRIDOR_REL: ReadonlyArray<readonly [number, number]> = [
+  [ENOSHIMA_BRIDGE_SOUTH_REL_X, ENOSHIMA_BRIDGE_SOUTH_REL_Z],
+  [-1904.3, 550.4], // 青銅の鳥居
+  [-1977.2, 644.7], // 仲見世中央
+  [-2012.0, 696.0], // 朱塗の鳥居
+  [-2027.4, 722.4], // 瑞心門
+  [-2040.0, 742.0], // 辺津宮
+  [-2100.3, 794.5], // 中津宮
+];
+
+const ENOSHIMA_SEACANDLE_PLAZA_REL = { x: -2145.9, z: 753.4, radiusM: 38.0 } as const;
+const ENOSHIMA_NAKAMISE_DIP_HALF_WIDTH_M = 18.0;
+const ENOSHIMA_BRIDGE_AERIAL_HALF_WIDTH_M = 24.0;
+const ENOSHIMA_COASTAL_AERIAL_MARGIN_M = 8.0;
+
+function distanceToSegment2D(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const lenSq = abx * abx + abz * abz;
+  if (lenSq < 1e-6) {
+    return Math.hypot(px - ax, pz - az);
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / lenSq));
+  return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
+}
+
+function isNearBridgeSpanForAerialDip(relX: number, relZ: number): boolean {
+  const dx = ENOSHIMA_BRIDGE_SOUTH_REL_X - ENOSHIMA_BRIDGE_NORTH_REL_X;
+  const dz = ENOSHIMA_BRIDGE_SOUTH_REL_Z - ENOSHIMA_BRIDGE_NORTH_REL_Z;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-6) {
+    return false;
+  }
+  const px = relX - ENOSHIMA_BRIDGE_NORTH_REL_X;
+  const pz = relZ - ENOSHIMA_BRIDGE_NORTH_REL_Z;
+  const t = (px * dx + pz * dz) / lenSq;
+  const isOutsideExtendedSpan = t < -0.03 || t > 1.03;
+  if (isOutsideExtendedSpan) {
+    return false;
+  }
+  const perpDist = Math.abs(-px * dz + pz * dx) / Math.sqrt(lenSq);
+  return perpDist <= ENOSHIMA_BRIDGE_AERIAL_HALF_WIDTH_M;
+}
+
+/**
+ * zoom=16 ライブ空中写真タイルを -0.25m へ沈めるべき江ノ島クラフト域かを判定する。
+ * Why 7.8m タイル頂点間隔に余白を持たせるか: 境界を跨ぐ三角形の補間面が広場舗装・橋梁・
+ * マリーナ水面へ Z-fight しながら浮かび上がるのを確実に防ぐため。
+ */
+export function isInsideEnoshimaCraftedDipZone(wx: number, wz: number): boolean {
+  if (isInsideEnoshimaHeroBox(wx, wz)) {
+    return true;
+  }
+  if (sampleEnoshimaBridgeY(wx, wz) !== null) {
+    return true;
+  }
+
+  const relX = wx - ENOSHIMA_CROSSING_LOCAL.x;
+  const relZ = wz - ENOSHIMA_CROSSING_LOCAL.z;
+  const inCraftedRect = ENOSHIMA_AERIAL_DIP_RECTS_REL.some(
+    (rect) => relX >= rect.minX && relX <= rect.maxX && relZ >= rect.minZ && relZ <= rect.maxZ,
+  );
+  if (inCraftedRect) {
+    return true;
+  }
+  if (isNearBridgeSpanForAerialDip(relX, relZ)) {
+    return true;
+  }
+
+  const inIslandHeroExclusion = ENOSHIMA_ISLAND_HERO_EXCLUSIONS.some(
+    (box) => wx >= box.minX && wx <= box.maxX && wz >= box.minZ && wz <= box.maxZ,
+  );
+  if (inIslandHeroExclusion) {
+    return true;
+  }
+
+  const distSeaCandlePlaza = Math.hypot(
+    relX - ENOSHIMA_SEACANDLE_PLAZA_REL.x,
+    relZ - ENOSHIMA_SEACANDLE_PLAZA_REL.z,
+  );
+  if (distSeaCandlePlaza <= ENOSHIMA_SEACANDLE_PLAZA_REL.radiusM) {
+    return true;
+  }
+
+  for (let i = 0; i < ENOSHIMA_NAKAMISE_SHRINE_CORRIDOR_REL.length - 1; i += 1) {
+    const start = ENOSHIMA_NAKAMISE_SHRINE_CORRIDOR_REL[i]!;
+    const end = ENOSHIMA_NAKAMISE_SHRINE_CORRIDOR_REL[i + 1]!;
+    const dist = distanceToSegment2D(relX, relZ, start[0], start[1], end[0], end[1]);
+    if (dist <= ENOSHIMA_NAKAMISE_DIP_HALF_WIDTH_M) {
+      return true;
+    }
+  }
+
+  const distChigo = Math.hypot(
+    wx - ENOSHIMA_COASTAL_FLOORS.chigogafuchi.x,
+    wz - ENOSHIMA_COASTAL_FLOORS.chigogafuchi.z,
+  );
+  const distIwaya = Math.hypot(
+    wx - ENOSHIMA_COASTAL_FLOORS.iwaya.x,
+    wz - ENOSHIMA_COASTAL_FLOORS.iwaya.z,
+  );
+  return (
+    distChigo <= ENOSHIMA_COASTAL_FLOORS.chigogafuchi.radiusM + ENOSHIMA_COASTAL_AERIAL_MARGIN_M ||
+    distIwaya <= ENOSHIMA_COASTAL_FLOORS.iwaya.radiusM + ENOSHIMA_COASTAL_AERIAL_MARGIN_M
   );
 }
 
@@ -100,15 +234,12 @@ export function buildLiveAerialTileGeometry(bounds: {
         const y = sampleShibuyaTerrainY(wx, wz) + computeShibuyaVisualTerrainOffset(wx, wz) + 0.015;
         pos.setY(i, y);
       } else if (overlapsEnoshima && isInsideEnoshimaRegion(wx, wz)) {
-        // Why 海面 (y <= 0.1m) と鎌倉高校前〜七里ヶ浜〜駅の全クラフト領域 (x_rel ∈ [-240, 240], z_rel ∈ [-150, 65]) で -0.25m へ沈めるか:
-        // zoom=16 空中写真の平坦タイルが相模湾の波シェーダー・七里ヶ浜砂浜・駅ホーム・日坂/踏切/R134精密路面を突き抜けてグレー帯を出すのを防ぐため。
-        const relX = wx - ENOSHIMA_CROSSING_LOCAL.x;
-        const relZ = wz - ENOSHIMA_CROSSING_LOCAL.z;
-        const inCraftedCorridor =
-          isInsideEnoshimaHeroBox(wx, wz) ||
-          (relX >= -240 && relX <= 240 && relZ >= -150 && relZ <= 65);
-        const terrainY = inCraftedCorridor ? -0.25 : sampleEnoshimaTerrainY(wx, wz);
-        const isOpenSeaOrCrafted = inCraftedCorridor || terrainY <= 0.1;
+        // Why 海面 (y <= 0.1m)・橋梁スパン・鎌倉高校前〜七里ヶ浜・湘南港マリーナ・片瀬広場・
+        // 仲見世/瑞心門参道・サムエルコッキング苑・稚児ヶ淵/岩屋で -0.25m へ沈めるか:
+        // zoom=16 空中写真の平坦タイルが EnoshimaIslandBuilder のデッキ・舗装・水面と Z-fight するのを防ぐため。
+        const shouldDipUnder = isInsideEnoshimaCraftedDipZone(wx, wz);
+        const terrainY = shouldDipUnder ? -0.25 : sampleEnoshimaTerrainY(wx, wz);
+        const isOpenSeaOrCrafted = shouldDipUnder || terrainY <= 0.1;
         pos.setY(i, isOpenSeaOrCrafted ? -0.25 : terrainY + 0.02);
       } else {
         pos.setY(i, overlapsEnoshima ? -0.25 : -0.005);

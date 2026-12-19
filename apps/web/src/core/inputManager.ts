@@ -841,18 +841,32 @@ export class InputManager {
     }
 
     const isTitleScreenOpen = this.isTitleScreenOverlayOpen();
+    const walkViewpointKeyMap: Record<string, number> = {
+      "1": 1,
+      "2": 2,
+      "3": 3,
+      "4": 4,
+      "5": 5,
+      "6": 6,
+      "7": 7,
+      "8": 8,
+      "9": 9,
+      "0": 10,
+      "-": 11,
+    };
+    const mappedWalkViewpointIndex = walkViewpointKeyMap[key];
     const isWalkViewpointKey =
-      (key === "1" || key === "2" || key === "3" || key === "4" || key === "5") &&
+      mappedWalkViewpointIndex !== undefined &&
       !e.ctrlKey &&
       !e.metaKey &&
       !e.shiftKey &&
       (e.altKey || this.isWalkModeActive);
     if (isWalkViewpointKey && !this.isModalDialogOpen() && !isTitleScreenOpen) {
-      // Why 歩行モード時（または Alt 併用時）のみ 1〜5 を視点プリセットへ割り当てるか:
-      // 運転モードでの既存ショートカット [1] 交通ルール / [2] オートパイロットを破壊せず共存させるため。
+      // Why 歩行モード時（または Alt 併用時）のみ 1〜0 / - を視点プリセットへ割り当てるか:
+      // 運転モードでの既存ショートカット [1] 交通ルール / [2] オートパイロット / [0] 正面視線を破壊せず共存させるため。
       e.preventDefault();
       if (!e.repeat) {
-        this.emitEvent("walkViewpoint", Number(key));
+        this.emitEvent("walkViewpoint", mappedWalkViewpointIndex);
       }
       return;
     }

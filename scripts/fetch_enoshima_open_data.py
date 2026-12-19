@@ -59,6 +59,13 @@ WIDE_STEP_M = 40.0
 CORE_HALF_SIZE_M = 200.0
 CORE_STEP_M = 4.0
 
+# 江ノ島・片瀬高精細グリッド（1.6km x 1.6km @ 8.0m, 201x201）
+ISLAND_X_MIN = -21900.0
+ISLAND_X_MAX = -20300.0
+ISLAND_Z_MIN = 39050.0
+ISLAND_Z_MAX = 40650.0
+ISLAND_STEP_M = 8.0
+
 LANDMARKS_WGS84: dict[str, tuple[float, float]] = {
     "crossing": (35.306611, 139.502083),
     "kamakuraKokoMaeSta": (35.306724, 139.500500),
@@ -181,6 +188,7 @@ def build_dem_grid(
     z_min: float,
     z_max: float,
     step_m: float,
+    decimals: int = 2,
 ) -> dict[str, Any]:
     cols = round((x_max - x_min) / step_m) + 1
     rows = round((z_max - z_min) / step_m) + 1
@@ -196,7 +204,7 @@ def build_dem_grid(
             x = x_min + c_idx * step_m
             lat, lon = global_local_to_wgs84(x, z)
             val, _layer = sampler.sample(lat, lon)
-            elev = val if val is not None else 0.0
+            elev = round(val, decimals) if val is not None else 0.0
             if val is not None:
                 land_samples += 1
                 if elev < min_tp:
@@ -359,6 +367,20 @@ def main() -> None:
         f"  Wide grid {wide_grid['cols']}x{wide_grid['rows']} @ {WIDE_STEP_M}m: "
         f"land={wide_grid['landSamples']}, tp={wide_grid['minElevationTpM']}..{wide_grid['maxElevationTpM']}m"
     )
+
+    island_grid = build_dem_grid(
+        sampler,
+        ISLAND_X_MIN,
+        ISLAND_X_MAX,
+        ISLAND_Z_MIN,
+        ISLAND_Z_MAX,
+        ISLAND_STEP_M,
+        decimals=1,
+    )
+    print(
+        f"  Island grid {island_grid['cols']}x{island_grid['rows']} @ {ISLAND_STEP_M}m: "
+        f"land={island_grid['landSamples']}, tp={island_grid['minElevationTpM']}..{island_grid['maxElevationTpM']}m"
+    )
     print(f"  DEM tile hits by layer: {sampler.layer_hits}")
 
     landmarks: dict[str, Any] = {}
@@ -390,6 +412,7 @@ def main() -> None:
         "demLayerHits": sampler.layer_hits,
         "coreDemGrid": core_grid,
         "wideDemGrid": wide_grid,
+        "islandDemGrid": island_grid,
         "enodenTracks": enoden_tracks,
     }
 

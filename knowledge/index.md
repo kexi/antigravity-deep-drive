@@ -15,9 +15,11 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 66本）
+## 現行アーキテクチャ SSOT（Active: 68本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
+- [090-enoshima-photoreal-modeling-pbr-overhaul.md](./090-enoshima-photoreal-modeling-pbr-overhaul.md): 江の島 フォトリアル刷新 — Blender PBR 造形・アーキテクチャ/植物キット・トライプラナー地形/建物・IGN 雲 & 距離減衰海波（2ラウンド収束）
+- [089-enoshima-full-island-plateau-3dtiles11.md](./089-enoshima-full-island-plateau-3dtiles11.md): 江の島全域対応 — 8m DEM1A・3D Tiles 1.1 (.glb)・11ランドマーク・距離場サーフフォーム・11視点/3ドライブワープ（3ラウンド収束）
 - [088-enoshima-kamakura-plateau-hdr-gi-bodycam.md](./088-enoshima-kamakura-plateau-hdr-gi-bodycam.md): 江ノ島・鎌倉高校前1号踏切 PLATEAU 25自治体統合・HDR GI/相模湾シェーダー・Bodycam 歩行モード（3ラウンド実写比較収束）
 - [084-plateau-all-roads-and-buildings-23-wards-physics.md](./084-plateau-all-roads-and-buildings-23-wards-physics.md): Project PLATEAU 2025 全23区・全道路MVT立体化・建物Rapier物理衝突・層別LRU・40km×40km地盤統合
 - [083-plateau-2025-all-23-wards-22-layers-utilization.md](./083-plateau-2025-all-23-wards-22-layers-utilization.md): Project PLATEAU 2025 全23区・全22データセット種別統合活用基盤（10層3D Tiles・MVT都市計画・GeoJSON/CZML防災・テーマ着色）

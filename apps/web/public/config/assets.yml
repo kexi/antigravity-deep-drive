@@ -241,6 +241,50 @@ models:
       seaCandleBeacon: "SeaCandleBeacon"
     fallbackColor: 0x1e3a22
 
+  - id: "enoshima_island_landmarks"
+    path: "/models/enoshima_island_landmarks.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      bronzeTorii: "BronzeTorii"
+      vermilionTorii: "VermilionTorii"
+      zuishinmonGate: "ZuishinmonGate"
+      enoshimaShrineHall: "EnoshimaShrineHall"
+      seaCandleTower: "SeaCandleTower"
+      seaCandleBeacon: "SeaCandleBeacon"
+      kataseDragonStation: "KataseDragonStation"
+      yachtHarborLighthouse: "YachtHarborLighthouse"
+      mooredYacht: "MooredYacht"
+      ryurenBellPavilion: "RyurenBellPavilion"
+      bentenBridgeLamp: "BentenBridgeLamp"
+      shrineStoneLantern: "ShrineStoneLantern"
+    fallbackColor: 0xc7281a
+
+  - id: "enoshima_architecture_kit"
+    path: "/models/enoshima_architecture_kit.glb"
+    scale: [1.0, 1.0, 1.0]
+    offset: [0.0, 0.0, 0.0]
+    subparts:
+      nakamiseShopA: "NakamiseShop_A"
+      nakamiseShopB: "NakamiseShop_B"
+      nakamiseShopC: "NakamiseShop_C"
+      samuelCockingPavilion: "SamuelCockingPavilion"
+      coastalPineTree: "CoastalPineTree"
+      coastalPineTrunk: "CoastalPineTree_Trunk"
+      coastalPineFoliage: "CoastalPineTree_Foliage"
+      coastalEvergreenTree: "CoastalEvergreenTree"
+      coastalEvergreenTrunk: "CoastalEvergreenTree_Trunk"
+      coastalEvergreenFoliage: "CoastalEvergreenTree_Foliage"
+      coastalShrubCluster: "CoastalShrubCluster"
+      coastalShrubTrunk: "CoastalShrubCluster_Trunk"
+      coastalShrubFoliage: "CoastalShrubCluster_Foliage"
+      coastalPalmTree: "CoastalPalmTree"
+      coastalPalmTrunk: "CoastalPalmTree_Trunk"
+      coastalPalmFoliage: "CoastalPalmTree_Foliage"
+      harborBoatTrailer: "HarborBoatTrailer"
+      marinaTwinLamp: "MarinaTwinLamp"
+    fallbackColor: 0x3b4d34
+
 textures3d:
   - id: "asphalt_3d"
     resolution: 64

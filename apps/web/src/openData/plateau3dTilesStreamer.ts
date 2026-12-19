@@ -34,6 +34,198 @@ const BRIDGE_FOUNDATION_EMBED_M = 0.5;
 /** 橋脚を持たず実地盤から大きく浮いた橋梁スラブ断片を除外する閾値 (m) */
 const MAX_UNSUPPORTED_BRIDGE_BASE_CLEARANCE_M = 2.2;
 
+export const FACADE_PROGRAM_CACHE_ID = "plateau-bldg-lod2-facade-v1";
+
+/**
+ * 無テクスチャの PLATEAU `bldg_lod2` 建物メッシュに対し、
+ * ワールド空間トリプラナー建築ファサード（コンクリート/漆喰粒状感・階別窓ベイ・ブラインド・コーニス・
+ * 屋上スレート・夜間室内暖色発光）を注入する。
+ * `USE_COLOR`（テーマ着色モード）が有効な場合は自動的に標準頂点カラーへ譲る。
+ */
+export function applyUntexturedFacadeShader(
+  mat: THREE.MeshStandardMaterial,
+  nightUniform: { value: number },
+): void {
+  if (mat.userData.hasFacadeShader === true) {
+    return;
+  }
+  mat.userData.hasFacadeShader = true;
+  mat.customProgramCacheKey = () => FACADE_PROGRAM_CACHE_ID;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFacadeNightFactor = nightUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+varying vec3 vFacadeWorldPos;
+varying vec3 vFacadeWorldNormal;`,
+      )
+      .replace(
+        "#include <beginnormal_vertex>",
+        `#include <beginnormal_vertex>
+vec3 pFacadeLocalNormal = objectNormal;
+#ifdef USE_INSTANCING
+  mat3 pFacadeInstNormalMat = mat3(instanceMatrix);
+  vFacadeWorldNormal = normalize(mat3(modelMatrix) * (pFacadeInstNormalMat * pFacadeLocalNormal));
+#else
+  vFacadeWorldNormal = normalize(mat3(modelMatrix) * pFacadeLocalNormal);
+#endif`,
+      )
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+vec4 pFacadeLocalPos = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  pFacadeLocalPos = instanceMatrix * pFacadeLocalPos;
+#endif
+vFacadeWorldPos = (modelMatrix * pFacadeLocalPos).xyz;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+uniform float uFacadeNightFactor;
+varying vec3 vFacadeWorldPos;
+varying vec3 vFacadeWorldNormal;
+
+float pFacadeHash21(vec2 p) {
+  vec2 q = fract(p * vec2(123.34, 456.21));
+  q += dot(q, q + 45.32);
+  return fract(q.x * q.y);
+}
+
+float pFacadeNoise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = pFacadeHash21(i);
+  float b = pFacadeHash21(i + vec2(1.0, 0.0));
+  float c = pFacadeHash21(i + vec2(0.0, 1.0));
+  float d = pFacadeHash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+vec4 pFacadeSampleWall(vec2 uv, float bSeed, float floorTintSeed) {
+  // 階高 3.35m / 窓ベイ幅 2.95m
+  vec2 cellScale = vec2(2.95, 3.35);
+  vec2 gridUv = uv / cellScale;
+  vec2 cellId = floor(gridUv);
+  vec2 f = fract(gridUv);
+
+  float cellRand = pFacadeHash21(cellId + vec2(bSeed * 19.7, floorTintSeed * 7.3));
+  float hasWindowX = step(0.18, f.x) * (1.0 - step(0.82, f.x));
+  float hasWindowY = step(0.24, f.y) * (1.0 - step(0.79, f.y));
+  float windowMask = hasWindowX * hasWindowY;
+
+  // 窓枠アルミマリオン（中央縦桟と下枠）
+  float centerMullion = (1.0 - smoothstep(0.0, 0.028, abs(f.x - 0.5))) * windowMask;
+  float frameOuterX = (step(0.155, f.x) * (1.0 - step(0.845, f.x))) - hasWindowX;
+  float frameOuterY = (step(0.215, f.y) * (1.0 - step(0.815, f.y))) - hasWindowY;
+  float frameMask = clamp(max(frameOuterX * step(0.215, f.y) * (1.0 - step(0.815, f.y)), frameOuterY * step(0.155, f.x) * (1.0 - step(0.845, f.x))), 0.0, 1.0);
+  float sillShadow = (1.0 - smoothstep(0.14, 0.23, f.y)) * step(0.16, f.x) * (1.0 - step(0.84, f.x)) * (1.0 - windowMask);
+
+  // 階ごとのコーニス・スラブ陰影
+  float slabBand = 1.0 - smoothstep(0.0, 0.055, abs(f.y - 0.02));
+  float dripShadow = (1.0 - smoothstep(0.05, 0.16, 1.0 - f.y)) * 0.12;
+
+  // 戻り値: x=windowGlass, y=frameOrMullion, z=corniceAO, w=cellRand
+  float glass = clamp(windowMask - centerMullion * 0.85, 0.0, 1.0);
+  float frame = clamp(frameMask + centerMullion * 0.85, 0.0, 1.0);
+  float ao = clamp(slabBand * 0.18 + sillShadow * 0.22 + dripShadow, 0.0, 0.45);
+  return vec4(glass, frame, ao, cellRand);
+}`,
+      )
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+#ifndef USE_COLOR
+  vec3 pFacN = abs(vFacadeWorldNormal);
+  float pFacRoofBlend = smoothstep(0.48, 0.62, pFacN.y);
+  float pFacWallLen = max(pFacN.x + pFacN.z, 0.001);
+  float pFacBlendX = smoothstep(0.32, 0.68, pFacN.x / pFacWallLen);
+
+  float pFacBldgSeed = pFacadeHash21(floor(vFacadeWorldPos.xz / 18.0));
+  float pFacFineGrain = pFacadeNoise2(vFacadeWorldPos.xz * 2.4 + vFacadeWorldPos.y * 1.9);
+  float pFacStreak = pFacadeNoise2(vec2((pFacBlendX > 0.5 ? vFacadeWorldPos.z : vFacadeWorldPos.x) * 1.15, vFacadeWorldPos.y * 0.16));
+
+  // 日本の都市・沿岸建築に馴染む落ち着いた漆喰・コンクリート外壁パレット（linear 色空間）
+  vec3 pFacStuccoA = vec3(0.52, 0.49, 0.43);
+  vec3 pFacStuccoB = vec3(0.40, 0.43, 0.46);
+  vec3 pFacStuccoC = vec3(0.48, 0.41, 0.32);
+  vec3 pFacWallBase = mix(mix(pFacStuccoA, pFacStuccoB, clamp(pFacBldgSeed * 1.4, 0.0, 1.0)), pFacStuccoC, smoothstep(0.55, 0.95, pFacBldgSeed));
+  pFacWallBase *= mix(0.84, 1.04, pFacFineGrain) * mix(0.86, 1.03, pFacStreak);
+
+  vec4 pFacSampleX = pFacadeSampleWall(vFacadeWorldPos.zy, pFacBldgSeed, 1.7);
+  vec4 pFacSampleZ = pFacadeSampleWall(vFacadeWorldPos.xy, pFacBldgSeed, 4.3);
+  vec4 pFacWallFeat = mix(pFacSampleZ, pFacSampleX, pFacBlendX);
+
+  float pFacGlass = pFacWallFeat.x;
+  float pFacFrame = pFacWallFeat.y;
+  float pFacAO = pFacWallFeat.z;
+  float pFacCellRand = pFacWallFeat.w;
+
+  // 窓ガラス（暗色ティント＋ブラインド/カーテン変化、linear 色空間）
+  float pFacHasBlind = step(0.42, pFacCellRand);
+  vec3 pFacGlassTint = mix(vec3(0.015, 0.022, 0.034), vec3(0.13, 0.12, 0.10), pFacHasBlind * 0.65);
+  vec3 pFacFrameCol = vec3(0.20, 0.22, 0.24);
+
+  vec3 pFacWallFinal = pFacWallBase * (1.0 - pFacAO);
+  pFacWallFinal = mix(pFacWallFinal, pFacFrameCol, pFacFrame * 0.85);
+  pFacWallFinal = mix(pFacWallFinal, pFacGlassTint, pFacGlass);
+
+  // 屋上（風化ダークスレート／コンクリート防水層、linear 色空間）
+  float pFacRoofGrain = pFacadeNoise2(vFacadeWorldPos.xz * 0.55);
+  vec2 pFacRoofGrid = abs(fract(vFacadeWorldPos.xz / 6.0) - 0.5);
+  float pFacRoofSeam = 1.0 - smoothstep(0.46, 0.50, max(pFacRoofGrid.x, pFacRoofGrid.y));
+  vec3 pFacRoofCol = mix(vec3(0.085, 0.095, 0.115), vec3(0.15, 0.16, 0.18), pFacRoofGrain);
+  pFacRoofCol *= mix(0.86, 1.0, pFacRoofSeam);
+
+  diffuseColor.rgb = mix(pFacWallFinal, pFacRoofCol, pFacRoofBlend);
+#endif`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+#ifndef USE_COLOR
+  vec3 pFacRN = abs(vFacadeWorldNormal);
+  float pFacRRoof = smoothstep(0.48, 0.62, pFacRN.y);
+  float pFacRWallLen = max(pFacRN.x + pFacRN.z, 0.001);
+  float pFacRBlendX = smoothstep(0.32, 0.68, pFacRN.x / pFacRWallLen);
+  float pFacRSeed = pFacadeHash21(floor(vFacadeWorldPos.xz / 18.0));
+  vec4 pFacRSX = pFacadeSampleWall(vFacadeWorldPos.zy, pFacRSeed, 1.7);
+  vec4 pFacRSZ = pFacadeSampleWall(vFacadeWorldPos.xy, pFacRSeed, 4.3);
+  float pFacRGlass = mix(pFacRSZ.x, pFacRSX.x, pFacRBlendX);
+  float pFacRFrame = mix(pFacRSZ.y, pFacRSX.y, pFacRBlendX);
+  float pFacWallRough = mix(0.86, 0.42, pFacRFrame);
+  pFacWallRough = mix(pFacWallRough, 0.14, pFacRGlass);
+  roughnessFactor = mix(pFacWallRough, 0.90, pFacRRoof);
+#endif`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+#ifndef USE_COLOR
+  if (uFacadeNightFactor > 0.01) {
+    vec3 pFacEN = abs(vFacadeWorldNormal);
+    float pFacERoof = smoothstep(0.48, 0.62, pFacEN.y);
+    float pFacEWallLen = max(pFacEN.x + pFacEN.z, 0.001);
+    float pFacEBlendX = smoothstep(0.32, 0.68, pFacEN.x / pFacEWallLen);
+    float pFacESeed = pFacadeHash21(floor(vFacadeWorldPos.xz / 18.0));
+    vec4 pFacESX = pFacadeSampleWall(vFacadeWorldPos.zy, pFacESeed, 1.7);
+    vec4 pFacESZ = pFacadeSampleWall(vFacadeWorldPos.xy, pFacESeed, 4.3);
+    vec4 pFacEF = mix(pFacESZ, pFacESX, pFacEBlendX);
+    float pFacLit = step(0.60, pFacEF.w) * pFacEF.x * (1.0 - pFacERoof);
+    vec3 pFacWarmGlow = mix(vec3(1.0, 0.56, 0.20), vec3(0.62, 0.78, 1.0), step(0.86, pFacEF.w));
+    totalEmissiveRadiance += pFacWarmGlow * pFacLit * uFacadeNightFactor * 0.85;
+  }
+#endif`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
 /**
  * 東京駅・丸の内コアは独自回転ローカル座標系 (az=284.9°) で構築されており、
  * 単一グローバル GIS 座標系 `(wgs84ToLocal)` の `(0, 0)` 付近（港区・青山）と重なるため、
@@ -680,6 +872,115 @@ function extractBatchFeatures(
     });
   }
   return features;
+}
+
+/**
+ * 3D Tiles 1.1 生 `.glb` パケットを解析し、glTF ノードの ECEF (glTF Y-up) `translation` から
+ * `rtcCenter = [tx, -tz, ty]` を抽出してノード側平行移動をゼロ化する。
+ * Three.js `GLTFLoader.parse()` + `computeB3dmLocalTransformMatrix()` へそのまま渡せる形式に正規化する。
+ */
+export function parseGlbTilePacket(arrayBuffer: ArrayBuffer): B3dmParsedPacket {
+  const isTooShort = arrayBuffer.byteLength < 20;
+  if (isTooShort) {
+    throw new Error("Invalid GLB tile: buffer smaller than 20-byte header");
+  }
+
+  const view = new DataView(arrayBuffer);
+  const glbMagic = view.getUint32(0, true);
+  // 0x46546c67 === "glTF"
+  const isGlb = glbMagic === 0x46546c67;
+  if (!isGlb) {
+    throw new Error(`Invalid GLB tile magic: 0x${glbMagic.toString(16)}`);
+  }
+
+  const version = view.getUint32(4, true);
+  const jsonChunkLen = view.getUint32(12, true);
+  const jsonChunkType = view.getUint32(16, true);
+  const decoder = new TextDecoder("utf-8");
+  const jsonBytes = new Uint8Array(arrayBuffer, 20, jsonChunkLen);
+  const jsonText = decoder.decode(jsonBytes).replace(/\0+$/, "").trim();
+  const gltf = JSON.parse(jsonText) as {
+    scene?: number;
+    scenes?: Array<{ nodes?: number[] }>;
+    nodes?: Array<{ translation?: number[] }>;
+    extensions?: { CESIUM_RTC?: { center?: number[] } };
+    extensionsRequired?: string[];
+    extensionsUsed?: string[];
+  };
+
+  let rtcCenter: [number, number, number] | null = null;
+  const extRtc = gltf.extensions?.CESIUM_RTC?.center;
+  if (Array.isArray(extRtc) && extRtc.length === 3) {
+    rtcCenter = [Number(extRtc[0]), Number(extRtc[1]), Number(extRtc[2])];
+  }
+
+  const nodes = Array.isArray(gltf.nodes) ? gltf.nodes : [];
+  const defaultSceneIdx = typeof gltf.scene === "number" ? gltf.scene : 0;
+  const rootNodeIndices = gltf.scenes?.[defaultSceneIdx]?.nodes ?? nodes.map((_, i) => i);
+  const candidateIndices = rootNodeIndices.length > 0 ? rootNodeIndices : nodes.map((_, i) => i);
+
+  for (let i = 0; i < candidateIndices.length; i++) {
+    const node = nodes[candidateIndices[i]];
+    const tr = node?.translation;
+    const hasEcefTranslation =
+      Array.isArray(tr) && tr.length === 3 && Math.hypot(tr[0], tr[1], tr[2]) > 1e5;
+    if (!hasEcefTranslation || !tr) {
+      continue;
+    }
+    if (!rtcCenter) {
+      // glTF Y-up ECEF (tx, ty, tz) -> ECEF Z-up (tx, -tz, ty)
+      rtcCenter = [Number(tr[0]), -Number(tr[2]), Number(tr[1])];
+    }
+    node.translation = [0, 0, 0];
+  }
+
+  if (Array.isArray(gltf.extensionsRequired)) {
+    gltf.extensionsRequired = gltf.extensionsRequired.filter((e) => e !== "CESIUM_RTC");
+  }
+  if (Array.isArray(gltf.extensionsUsed)) {
+    gltf.extensionsUsed = gltf.extensionsUsed.filter((e) => e !== "CESIUM_RTC");
+  }
+
+  const encoder = new TextEncoder();
+  const encodedJson = encoder.encode(JSON.stringify(gltf));
+  const paddedJsonLen = Math.ceil(encodedJson.byteLength / 4) * 4;
+  const binTail = new Uint8Array(arrayBuffer, 20 + jsonChunkLen);
+  const totalLen = 12 + 8 + paddedJsonLen + binTail.byteLength;
+
+  const outBytes = new Uint8Array(totalLen);
+  const outView = new DataView(outBytes.buffer);
+  outView.setUint32(0, glbMagic, true);
+  outView.setUint32(4, version, true);
+  outView.setUint32(8, totalLen, true);
+  outView.setUint32(12, paddedJsonLen, true);
+  outView.setUint32(16, jsonChunkType, true);
+  outBytes.set(encodedJson, 20);
+  for (let i = encodedJson.byteLength; i < paddedJsonLen; i++) {
+    outBytes[20 + i] = 0x20;
+  }
+  outBytes.set(binTail, 20 + paddedJsonLen);
+
+  return {
+    glbBuffer: outBytes.buffer,
+    rtcCenter,
+    batchCount: 0,
+    gmlIds: [],
+    names: [],
+    features: [],
+  };
+}
+
+/**
+ * 3D Tiles 1.0 `.b3dm` / 1.1 `.glb` バイナリを magic で自動判別して正規化する。
+ */
+export function parse3dTilePacket(arrayBuffer: ArrayBuffer): B3dmParsedPacket {
+  if (arrayBuffer.byteLength >= 4) {
+    const magic = new DataView(arrayBuffer).getUint32(0, true);
+    if (magic === 0x46546c67) {
+      return parseGlbTilePacket(arrayBuffer);
+    }
+  }
+  return parseB3dmPacket(arrayBuffer);
 }
 
 /**
@@ -1551,6 +1852,7 @@ export class Plateau3DTilesStreamer {
   private inFlightCount = 0;
   private failedRequests = 0;
   private nightFactor = 0.0;
+  private readonly facadeNightUniform = { value: 0.0 };
   private lastScanMs = 0;
   private disposed = false;
 
@@ -1695,6 +1997,7 @@ export class Plateau3DTilesStreamer {
 
   public setNightFactor(nightFactor: number): void {
     this.nightFactor = Math.max(0, Math.min(1, nightFactor));
+    this.facadeNightUniform.value = this.nightFactor;
     for (const entry of this.loadedLeaves.values()) {
       for (let i = 0; i < entry.emissiveMaterials.length; i++) {
         const mat = entry.emissiveMaterials[i];
@@ -2164,8 +2467,10 @@ export class Plateau3DTilesStreamer {
     }
 
     const isLeafNode = children.length === 0;
-    const isLeafB3dm = isLeafNode && Boolean(uri) && Boolean(uri?.endsWith(".b3dm"));
-    if (isLeafB3dm && uri) {
+    const lowerUri = uri?.toLowerCase() ?? "";
+    const isLeafB3dmOrGlb =
+      isLeafNode && Boolean(uri) && (lowerUri.endsWith(".b3dm") || lowerUri.endsWith(".glb"));
+    if (isLeafB3dmOrGlb && uri) {
       const fullUrl = resolveRelativeUrl(baseUrl, uri);
       const circle = boundingVolumeToLocalCircle(node.boundingVolume);
       if (circle) {
@@ -2289,7 +2594,7 @@ export class Plateau3DTilesStreamer {
       if (this.disposed) {
         return;
       }
-      const packet = parseB3dmPacket(rawBuf);
+      const packet = parse3dTilePacket(rawBuf);
       const loader = createGltfLoader({ withDraco: true });
       const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
         loader.parse(packet.glbBuffer, "", resolve, reject);
@@ -2354,8 +2659,9 @@ export class Plateau3DTilesStreamer {
               mat.emissiveIntensity = 0.03 + this.nightFactor * 0.42;
               emissiveMaterials.push(mat);
             } else {
-              // 無テクスチャの下層壁プリミティブが純白で地平線フォグに溶け込み上層だけ浮いて見えるのを防ぐ
-              mat.color.setHex(0xb8c2cc);
+              // 無テクスチャの下層壁・一般建築プリミティブにワールド空間ファサードシェーダーを注入
+              mat.color.setHex(0xffffff);
+              applyUntexturedFacadeShader(mat, this.facadeNightUniform);
             }
           } else if (tile.layer === "brid_lod2") {
             mat.roughness = 0.78;
@@ -2373,15 +2679,24 @@ export class Plateau3DTilesStreamer {
             mat.polygonOffsetFactor = 1;
             mat.polygonOffsetUnits = 1;
           } else if (tile.layer === "tran_lod3") {
-            mat.color.setHex(0x22d3ee);
-            mat.emissive = new THREE.Color(0x0891b2);
-            mat.emissiveIntensity = 0.25;
-            mat.transparent = true;
-            mat.opacity = 0.52;
-            mat.depthWrite = false;
-            mat.polygonOffset = true;
-            mat.polygonOffsetFactor = -1;
-            mat.polygonOffsetUnits = -1;
+            const isTexturedCoastalRoad = tile.wardCode === "14205" && Boolean(mat.map);
+            if (isTexturedCoastalRoad) {
+              mat.roughness = 0.86;
+              mat.metalness = 0.05;
+              mat.polygonOffset = true;
+              mat.polygonOffsetFactor = -1;
+              mat.polygonOffsetUnits = -1;
+            } else {
+              mat.color.setHex(0x22d3ee);
+              mat.emissive = new THREE.Color(0x0891b2);
+              mat.emissiveIntensity = 0.25;
+              mat.transparent = true;
+              mat.opacity = 0.52;
+              mat.depthWrite = false;
+              mat.polygonOffset = true;
+              mat.polygonOffsetFactor = -1;
+              mat.polygonOffsetUnits = -1;
+            }
           } else if (tile.layer === "ubld") {
             mat.color.setHex(0x38bdf8);
             mat.emissive = new THREE.Color(0x06b6d4);

@@ -21,6 +21,13 @@ import {
   ENOSHIMA_CROSSING_RAIL_TOP_Y,
   ENOSHIMA_TRAIN_LENGTH_M,
 } from "./enoshimaCrossingController";
+import {
+  EnoshimaIslandBuilder,
+  ENOSHIMA_PHASE2_SPAWNS,
+  type EnoshimaSpawnTransform,
+} from "./enoshimaIslandBuilder";
+
+export { EnoshimaIslandBuilder, ENOSHIMA_PHASE2_SPAWNS, type EnoshimaSpawnTransform };
 
 /**
  * 鎌倉高校前1号踏切・日坂・国道134号・七里ヶ浜・江の島 フォトリアル海岸シーンビルダー。
@@ -98,6 +105,7 @@ const MODEL_PATHS = {
   props: "/models/enoshima_crossing_props.glb",
   island: "/models/enoshima_island_landmark.glb",
   npc: "/models/npc_vehicles.glb",
+  archKit: "/models/enoshima_architecture_kit.glb",
 } as const;
 
 function mulberry32(seed: number): () => number {
@@ -228,24 +236,26 @@ function createTetrapodGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * 距離近傍を高密度にした非線形相模湾オーシャンメッシュ（10km E-W × 6.5km offshore）。
+ * 距離近傍を高密度にした非線形相模湾オーシャンメッシュ（7km E-W × 5.7km offshore、鎌倉高校前〜江の島/片瀬湾の双方を高解像度化）。
  */
 function createSagamiBayGeometry(): THREE.BufferGeometry {
-  const segX = 128;
-  const segZ = 128;
-  const minX = -5000.0;
-  const maxX = 5000.0;
-  const minZ = 48.0;
-  const maxZ = 6550.0;
+  const segX = 220;
+  const segZ = 180;
+  const minX = -4600.0;
+  const maxX = 2400.0;
+  const centerX = (minX + maxX) * 0.5; // -1100.0 (鎌倉高校前 0 と江の島 -2146 の中間)
+  const halfSpanX = (maxX - minX) * 0.5; // 3500.0
+  const minZ = -140.0;
+  const maxZ = 5600.0;
 
   const sampleX = (i: number): number => {
-    const u = (i / segX) * 2.0 - 1.0; // -1..1
-    const curved = Math.sign(u) * Math.abs(u) ** 2.35;
-    return curved * (maxX - minX) * 0.5;
+    const t = (i / segX) * 2.0 - 1.0; // -1..1
+    const curved = Math.sign(t) * (0.45 * Math.abs(t) + 0.55 * Math.abs(t) ** 2.4);
+    return centerX + curved * halfSpanX;
   };
   const sampleZ = (j: number): number => {
     const v = j / segZ; // 0..1
-    return minZ + (maxZ - minZ) * v ** 2.65;
+    return minZ + (maxZ - minZ) * (0.14 * v + 0.86 * v ** 2.45);
   };
 
   const vertCount = (segX + 1) * (segZ + 1);
@@ -297,6 +307,7 @@ export class EnoshimaSceneBuilder {
   public readonly group: THREE.Group;
   public readonly crossingController: EnoshimaCrossingController;
   public readonly oceanMaterial: EnoshimaOceanMaterial;
+  public readonly islandBuilder: EnoshimaIslandBuilder;
 
   private readonly textures: EnoshimaTextureSuite;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
@@ -316,10 +327,14 @@ export class EnoshimaSceneBuilder {
   private islandTownLightsMat: THREE.MeshStandardMaterial | null = null;
   private propsSlotsGroup: THREE.Group;
   private fallbackPropsGroup: THREE.Group;
+  private fallbackFoliageGroup = new THREE.Group();
+  private archKitFoliageGroup = new THREE.Group();
+  private readonly nissakaPineMatrices: THREE.Matrix4[] = [];
+  private readonly nissakaShrubMatrices: THREE.Matrix4[] = [];
   private glbLoadPromise: Promise<void> | null = null;
   private glbPropsLoaded = false;
   private glbTrainLoaded = false;
-  private glbIslandLoaded = false;
+  private glbArchKitLoaded = false;
   private disposed = false;
 
   private physicsBody: RAPIER.RigidBody | null = null;
@@ -364,8 +379,24 @@ export class EnoshimaSceneBuilder {
       shoreZ: 55.0,
       waveHeight: 1.0,
       waveSpeed: 1.0,
+      // hdr-gi-camera (#43): 江の島周囲・稚児ヶ淵・湘南港・片瀬海岸の砕波距離場リングを有効化
+      islandSurfEnabled: true,
+      kataseSurfEnabled: true,
+      islandCenterXZ: [-2150.0, 770.0],
+      islandRadiiXZ: [405.0, 255.0],
+      islandRotationRad: -0.34,
+      chigoCenterXZ: [-2552.0, 989.0],
+      chigoRadius: 95.0,
+      harborCenterXZ: [-1540.0, 811.0],
+      harborRadiiXZ: [195.0, 155.0],
+      harborBreakwaterRadius: 220.0,
+      islandFoamIntensity: 1.0,
     });
     this.ownedMaterials.push(this.oceanMaterial);
+
+    this.islandBuilder = new EnoshimaIslandBuilder({
+      deferGlbLoads: options.deferGlbLoads,
+    });
 
     this.propsSlotsGroup = new THREE.Group();
     this.propsSlotsGroup.name = "EnoshimaGlbPropsContainer";
@@ -374,6 +405,9 @@ export class EnoshimaSceneBuilder {
     this.islandGroup = new THREE.Group();
     this.islandGroup.name = "EnoshimaIslandLandmark";
     this.islandGroup.position.copy(ENOSHIMA_ISLAND_REL_POS);
+    // Phase 2 では EnoshimaIslandBuilder が 8m 実測 DEM + 双子橋 + 全11ランドマークを描画するため、
+    // Phase 1 の簡易遠景島シルエットを非表示にして二重描画・Z-fighting を防ぐ。
+    this.islandGroup.visible = false;
 
     this.buildCoastalTerrain();
     this.buildOcean();
@@ -385,12 +419,16 @@ export class EnoshimaSceneBuilder {
     this.buildStationFallback();
     this.buildFallbackCrossingProps();
     this.buildFallbackTrain();
-    this.buildFallbackEnoshimaIsland();
     this.buildCoastalNpcCars();
 
+    this.fallbackFoliageGroup.name = "NissakaFallbackFoliage";
+    this.archKitFoliageGroup.name = "NissakaArchKitFoliage";
     this.group.add(this.fallbackPropsGroup);
     this.group.add(this.propsSlotsGroup);
+    this.group.add(this.fallbackFoliageGroup);
+    this.group.add(this.archKitFoliageGroup);
     this.group.add(this.islandGroup);
+    this.group.add(this.islandBuilder.group);
 
     const shouldLoadGlbs = !options.deferGlbLoads && typeof window !== "undefined";
     if (shouldLoadGlbs) {
@@ -436,6 +474,7 @@ export class EnoshimaSceneBuilder {
         this.textures.brickWall.map,
         this.textures.brickWall.normalMap,
         this.textures.brickWall.roughnessMap,
+        this.textures.brickWall.aoMap,
         this.textures.ballast.map,
         this.textures.ballast.normalMap,
         this.textures.ballast.roughnessMap,
@@ -460,6 +499,8 @@ export class EnoshimaSceneBuilder {
         this.textures.cliffRock.normalMap,
         this.textures.cliffRock.roughnessMap,
         this.textures.coastalFoliage.map,
+        this.textures.coastalFoliage.normalMap,
+        this.textures.coastalFoliage.aoMap,
         this.textures.weatheredWood.map,
         this.textures.tactilePaving.map,
         this.textures.tactilePaving.normalMap,
@@ -548,14 +589,15 @@ export class EnoshimaSceneBuilder {
    * 2. 鎌倉丘陵・七里ヶ浜乾燥砂浜・波打ち際湿潤砂浜のレイヤー地形。
    */
   private buildCoastalTerrain(): void {
-    // 丘陵・背景法面（北側 z_rel -165..+20.2, 道路直下は -0.22m 下げて Z-fighting 根絶）
-    const hillW = 1400;
+    // 丘陵・背景法面（北側 z_rel -165..+20.2, x_rel -245..+700。西側は EnoshimaIslandBuilder へ接続）
+    const hillW = 945;
+    const hillCenterX = 227.5;
     const hillD = 185.2;
-    const hillGeo = this.trackGeo(new THREE.PlaneGeometry(hillW, hillD, 140, 56));
+    const hillGeo = this.trackGeo(new THREE.PlaneGeometry(hillW, hillD, 110, 56));
     hillGeo.rotateX(-Math.PI * 0.5);
     const hillPos = hillGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < hillPos.count; i += 1) {
-      const xRel = hillPos.getX(i);
+      const xRel = hillPos.getX(i) + hillCenterX;
       const zRel = hillPos.getZ(i) - 165.0 + hillD * 0.5;
       const worldX = ENOSHIMA_CROSSING_LOCAL.x + xRel;
       const worldZ = ENOSHIMA_CROSSING_LOCAL.z + zRel;
@@ -572,9 +614,9 @@ export class EnoshimaSceneBuilder {
     hillGeo.computeVertexNormals();
     const hillMat = this.trackMat(
       createEnoshimaStandardMaterial(this.textures.coastalFoliage, {
-        repeatX: 48,
+        repeatX: 36,
         repeatY: 16,
-        colorOverride: 0x6f7c60,
+        colorOverride: 0x9eb084,
         roughnessOverride: 0.94,
       }),
     );
@@ -583,13 +625,13 @@ export class EnoshimaSceneBuilder {
     hillMesh.receiveShadow = true;
     this.group.add(hillMesh);
 
-    // 七里ヶ浜 連続砂浜（乾燥→波打ち際湿潤を頂点カラーで滑らか遷移させ、境目の紫反射帯を根絶）
-    const beachGeo = this.trackGeo(new THREE.PlaneGeometry(3600, 38.0, 96, 28));
+    // 七里ヶ浜 連続砂浜（x_rel -245..+1200、西側の片瀬海岸へ接続）
+    const beachGeo = this.trackGeo(new THREE.PlaneGeometry(1445, 38.0, 72, 28));
     beachGeo.rotateX(-Math.PI * 0.5);
     const beachPos = beachGeo.attributes.position as THREE.BufferAttribute;
     const beachColors = new Float32Array(beachPos.count * 3);
     for (let i = 0; i < beachPos.count; i += 1) {
-      const x = beachPos.getX(i);
+      const x = beachPos.getX(i) + 477.5;
       const z = beachPos.getZ(i) + 43.4; // 24.4..62.4
       const y = z >= 55.0 ? -0.45 * ((z - 55.0) / 7.4) : sampleSlopeY(z);
       beachPos.setXYZ(i, x, y, z);
@@ -646,15 +688,16 @@ export class EnoshimaSceneBuilder {
       }),
     );
 
-    // 長大な傾斜コンクリート護岸 (z_rel = +20.0 -> +25.0, y = 10.2 -> 2.1)
-    const wallSpanX = 2400;
+    // 長大な傾斜コンクリート護岸 (x_rel -245..+1200, z_rel = +20.0 -> +25.0, y = 10.2 -> 2.1)
+    const wallSpanX = 1445;
+    const wallCenterX = 477.5;
     const slopeDx = 5.0;
     const slopeDy = 8.1;
     const slantLen = Math.hypot(slopeDx, slopeDy);
     const wallGeo = this.trackGeo(new THREE.BoxGeometry(wallSpanX, slantLen, 1.4));
     const wall = new THREE.Mesh(wallGeo, wallMat);
     wall.name = "CoastalSeawall";
-    wall.position.set(0, 6.15, 22.5);
+    wall.position.set(wallCenterX, 6.15, 22.5);
     // Why negative X rotation: +Y 軸が北 (+Z とは逆) 側へ傾いて天端が z=20.0、下端が z=25.0 に揃うようにする
     wall.rotation.x = -Math.atan2(slopeDx, slopeDy);
     wall.receiveShadow = true;
@@ -664,7 +707,7 @@ export class EnoshimaSceneBuilder {
     // 護岸天端コーピング（コンクリート笠木）
     const copingGeo = this.trackGeo(new THREE.BoxGeometry(wallSpanX, 0.34, 0.72));
     const coping = new THREE.Mesh(copingGeo, wallMat);
-    coping.position.set(0, 10.25, 20.15);
+    coping.position.set(wallCenterX, 10.25, 20.15);
     coping.receiveShadow = true;
     this.group.add(coping);
 
@@ -1100,16 +1143,32 @@ export class EnoshimaSceneBuilder {
           continue;
         }
         const y = sampleSlopeY(z) + (side < 0 ? 3.1 : 3.3);
+        // フォールバック用低木
         dummy.position.set(x, y, z);
         dummy.rotation.set(rng() * 0.3, rng() * Math.PI * 2, rng() * 0.3);
         dummy.scale.set(1.4 + rng() * 0.9, 1.0 + rng() * 0.8, 1.5 + rng() * 0.9);
         dummy.updateMatrix();
         hedgeMatrices.push(dummy.matrix.clone());
 
+        // GLB CoastalShrubCluster 用アンカー（上段コンクリート擁壁の裏側・天端上へ逃がし葉の突き抜け防止）
+        const shrubX = side > 0 ? 7.15 + rng() * 0.65 : -8.75 - rng() * 0.65;
+        const shrubY = sampleSlopeY(z) + (side > 0 ? 4.3 : 4.1);
+        dummy.position.set(shrubX, shrubY, z);
+        dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+        dummy.scale.setScalar(0.62 + rng() * 0.28);
+        dummy.updateMatrix();
+        this.nissakaShrubMatrices.push(dummy.matrix.clone());
+
         // 風に傾いた沿岸クロマツ
         if (rng() < 0.28) {
           const px = x + side * (1.8 + rng() * 2.2);
           const py = y + 1.4;
+          dummy.position.set(px, py - 0.4, z);
+          dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+          dummy.scale.setScalar(0.78 + rng() * 0.27);
+          dummy.updateMatrix();
+          this.nissakaPineMatrices.push(dummy.matrix.clone());
+
           dummy.position.set(px, py + 1.8, z);
           dummy.rotation.set(0.15 + (rng() - 0.5) * 0.2, rng() * Math.PI, -side * 0.14);
           dummy.scale.set(1, 0.9 + rng() * 0.6, 1);
@@ -1138,6 +1197,12 @@ export class EnoshimaSceneBuilder {
       dummy.scale.set(0.95, 0.72, 1.05);
       dummy.updateMatrix();
       hedgeMatrices.push(dummy.matrix.clone());
+
+      dummy.position.set(-5.75, sampleSlopeY(z), z);
+      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+      dummy.scale.setScalar(0.48);
+      dummy.updateMatrix();
+      this.nissakaShrubMatrices.push(dummy.matrix.clone());
     }
 
     const hedgeInst = new THREE.InstancedMesh(hedgeGeo, foliageMat, hedgeMatrices.length);
@@ -1155,7 +1220,7 @@ export class EnoshimaSceneBuilder {
     if (hedgeInst.instanceColor) {
       hedgeInst.instanceColor.needsUpdate = true;
     }
-    this.group.add(hedgeInst);
+    this.fallbackFoliageGroup.add(hedgeInst);
 
     const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, pineTrunks.length);
     trunkInst.castShadow = true;
@@ -1163,7 +1228,7 @@ export class EnoshimaSceneBuilder {
       trunkInst.setMatrixAt(i, pineTrunks[i]!);
     }
     trunkInst.instanceMatrix.needsUpdate = true;
-    this.group.add(trunkInst);
+    this.fallbackFoliageGroup.add(trunkInst);
 
     const canopyInst = new THREE.InstancedMesh(hedgeGeo, foliageMat, pineCanopies.length);
     canopyInst.name = "CoastalBlackPines";
@@ -1179,7 +1244,7 @@ export class EnoshimaSceneBuilder {
     if (canopyInst.instanceColor) {
       canopyInst.instanceColor.needsUpdate = true;
     }
-    this.group.add(canopyInst);
+    this.fallbackFoliageGroup.add(canopyInst);
   }
 
   private buildUtilityPolesAndWires(): void {
@@ -1255,11 +1320,13 @@ export class EnoshimaSceneBuilder {
    * 6. 国道134号（2車線・オレンジ中央線・横断歩道・海側歩道・沿岸バラスレード・信号・街灯）。
    */
   private buildRoute134(): void {
-    const rSpanX = 2400;
+    // 西端 x_rel=-245 で EnoshimaIslandBuilder の湾曲 R134 西延長区間（腰越〜弁天橋北詰）へシームレス接続
+    const rSpanX = 1445;
+    const rCenterX = 477.5;
     const roadW = 11.4;
     const roadZ = 11.4;
 
-    const r134Geo = this.trackGeo(new THREE.PlaneGeometry(rSpanX, roadW, 64, 1));
+    const r134Geo = this.trackGeo(new THREE.PlaneGeometry(rSpanX, roadW, 48, 1));
     r134Geo.rotateX(-Math.PI * 0.5);
     const r134Mat = this.trackMat(
       createEnoshimaStandardMaterial(this.textures.asphalt, {
@@ -1273,20 +1340,20 @@ export class EnoshimaSceneBuilder {
     for (let i = 0; i < r134Uv.count; i += 1) {
       const u = r134Uv.getX(i);
       const v = r134Uv.getY(i);
-      r134Uv.setXY(i, v * 2.0, u * 180);
+      r134Uv.setXY(i, v * 2.0, u * 110);
     }
     const r134 = new THREE.Mesh(r134Geo, r134Mat);
     r134.name = "Route134Carriageway";
-    r134.position.set(0, ROUTE134_ROAD_Y, roadZ);
+    r134.position.set(rCenterX, ROUTE134_ROAD_Y, roadZ);
     r134.receiveShadow = true;
     this.group.add(r134);
 
     // オレンジ実線中央分離線（06_r134_enoshima_view.jpg 準拠）
     const orangeMat = this.trackMat(createEnoshimaDecalMaterial(this.textures.decalOrangeCenter));
-    const leftLineGeo = this.trackGeo(new THREE.PlaneGeometry(1188, 0.24));
+    const leftLineGeo = this.trackGeo(new THREE.PlaneGeometry(235, 0.24));
     leftLineGeo.rotateX(-Math.PI * 0.5);
     const leftLine = new THREE.Mesh(leftLineGeo, orangeMat);
-    leftLine.position.set(-606, ROUTE134_ROAD_Y + 0.025, roadZ);
+    leftLine.position.set(-127.5, ROUTE134_ROAD_Y + 0.025, roadZ);
     this.group.add(leftLine);
 
     const rightLineGeo = this.trackGeo(new THREE.PlaneGeometry(1188, 0.24));
@@ -1305,11 +1372,11 @@ export class EnoshimaSceneBuilder {
       this.group.add(stripe);
     }
 
-    // 海側プロムナード歩道（z_rel 17.1..20.2, y = +10.30m）
+    // 海側プロムナード歩道（z_rel 17.1..20.2, x_rel -245..+1200, y = +10.30m）
     const promGeo = this.trackGeo(new THREE.BoxGeometry(rSpanX, 0.28, 3.1));
     const promMat = this.trackMat(
       createEnoshimaStandardMaterial(this.textures.retainingConcrete, {
-        repeatX: 160,
+        repeatX: 96,
         repeatY: 1,
         colorOverride: 0xaab0b5,
         roughnessOverride: 0.9,
@@ -1318,7 +1385,7 @@ export class EnoshimaSceneBuilder {
     );
     const prom = new THREE.Mesh(promGeo, promMat);
     prom.name = "Route134SeasidePromenade";
-    prom.position.set(0, ROUTE134_ROAD_Y + 0.02, 18.65);
+    prom.position.set(rCenterX, ROUTE134_ROAD_Y + 0.02, 18.65);
     prom.receiveShadow = true;
     this.group.add(prom);
 
@@ -1991,73 +2058,6 @@ export class EnoshimaSceneBuilder {
   }
 
   /**
-   * 11. 江ノ島本島＆シーキャンドル展望灯台フォールバック（(-2145.92, 0, +753.43) 相対）。
-   */
-  private buildFallbackEnoshimaIsland(): void {
-    const islandGeo = this.trackGeo(new THREE.ConeGeometry(420, 62, 24, 3));
-    islandGeo.scale(1.35, 1.0, 0.78);
-    const islandMat = this.trackMat(
-      createEnoshimaStandardMaterial(this.textures.coastalFoliage, {
-        repeatX: 6,
-        repeatY: 3,
-        colorOverride: 0x3b4d38,
-        roughnessOverride: 0.92,
-      }),
-    );
-    const dome = new THREE.Mesh(islandGeo, islandMat);
-    dome.position.set(0, 29, 0);
-    this.islandGroup.add(dome);
-
-    const towerMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.42, metalness: 0.35 }),
-    );
-    const tower = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(3.2, 8.2, 59.8, 10)),
-      towerMat,
-    );
-    tower.position.set(0, 59.8 + 29.9, 0);
-    this.islandGroup.add(tower);
-
-    const deck = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(11.5, 10.5, 6.2, 16)),
-      towerMat,
-    );
-    deck.position.set(0, 59.8 + 46.5, 0);
-    this.islandGroup.add(deck);
-
-    const beaconMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xfff5d6,
-        emissive: 0xffd07a,
-        emissiveIntensity: 2.8,
-        roughness: 0.1,
-      }),
-    );
-    const beacon = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(4.2, 12, 10)), beaconMat);
-    beacon.name = "SeaCandleBeacon";
-    beacon.position.set(0, 59.8 + 58.0, 0);
-    this.islandGroup.add(beacon);
-    this.seaCandleBeaconMat = beaconMat;
-
-    const beaconHaloMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xffe4a0,
-        transparent: true,
-        opacity: 0.24,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    const beaconHalo = new THREE.Mesh(
-      this.trackGeo(new THREE.SphereGeometry(12.0, 12, 10)),
-      beaconHaloMat,
-    );
-    beaconHalo.position.set(0, 59.8 + 58.0, 0);
-    this.islandGroup.add(beaconHalo);
-    this.seaCandleBeaconHaloMat = beaconHaloMat;
-  }
-
-  /**
    * 12. 国道134号を周回する軽量沿岸 NPC 車両群（左側通行、03_crossing_closeup_south.jpg 準拠）。
    */
   private buildCoastalNpcCars(): void {
@@ -2142,13 +2142,109 @@ export class EnoshimaSceneBuilder {
    * Blender 出力 GLB 3種（江ノ電 305F・踏切/沿岸プロップキット・江の島ランドマーク）を非同期読込・差し替える。
    */
   private async loadAllGlbAssets(): Promise<void> {
+    this.islandBuilder.rebuildDemTerrain();
     const loader = createGltfLoader({ withDraco: true });
     await Promise.allSettled([
       this.loadTrainGlb(loader),
       this.loadCrossingPropsGlb(loader),
-      this.loadIslandGlb(loader),
       this.loadNpcVehiclesGlb(loader),
+      this.loadArchitectureKitGlb(loader),
+      this.islandBuilder.ensureGlbAssetsLoaded(),
     ]);
+  }
+
+  private async loadArchitectureKitGlb(loader: ReturnType<typeof createGltfLoader>): Promise<void> {
+    try {
+      const url = assetManager.resolveAssetUrl(MODEL_PATHS.archKit);
+      const gltf = await loader.loadAsync(url);
+      if (this.disposed || this.glbArchKitLoaded) {
+        return;
+      }
+      const templateByName = new Map<string, THREE.Object3D>();
+      gltf.scene.traverse((obj) => {
+        if (obj.name && obj.parent === gltf.scene) {
+          templateByName.set(obj.name, obj);
+        }
+      });
+      const pineProto = templateByName.get("CoastalPineTree");
+      const shrubProto = templateByName.get("CoastalShrubCluster");
+      if (!pineProto && !shrubProto) {
+        return;
+      }
+      this.glbArchKitLoaded = true;
+      this.fallbackFoliageGroup.visible = false;
+
+      const addInstanced = (
+        proto: THREE.Object3D,
+        matrices: ReadonlyArray<THREE.Matrix4>,
+        name: string,
+        castShadow: boolean,
+      ): void => {
+        if (matrices.length === 0) {
+          return;
+        }
+        proto.updateMatrixWorld(true);
+        const invRoot = proto.matrixWorld.clone().invert();
+        const localMat = new THREE.Matrix4();
+        const combined = new THREE.Matrix4();
+        let idx = 0;
+        proto.traverse((child) => {
+          if (!(child instanceof THREE.Mesh)) {
+            return;
+          }
+          let mat: THREE.Material = child.material;
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            const lower = `${child.name} ${mat.name}`.toLowerCase();
+            const isCutout =
+              Boolean(mat.alphaMap) ||
+              mat.transparent ||
+              lower.includes("cutout") ||
+              lower.includes("leaf") ||
+              lower.includes("needle") ||
+              lower.includes("frond") ||
+              lower.includes("foliage") ||
+              lower.includes("shrub");
+            if (isCutout) {
+              const cloned = mat.clone();
+              cloned.alphaTest = 0.42;
+              cloned.transparent = false;
+              cloned.side = THREE.DoubleSide;
+              cloned.depthWrite = true;
+              this.ownedMaterials.push(cloned);
+              mat = cloned;
+            }
+          }
+          const inst = new THREE.InstancedMesh(child.geometry, mat, matrices.length);
+          inst.name = `${name}_${idx}`;
+          inst.castShadow = castShadow;
+          inst.receiveShadow = true;
+          localMat.multiplyMatrices(invRoot, child.matrixWorld);
+          for (let i = 0; i < matrices.length; i += 1) {
+            combined.multiplyMatrices(matrices[i]!, localMat);
+            inst.setMatrixAt(i, combined);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          this.archKitFoliageGroup.add(inst);
+          idx += 1;
+        });
+      };
+
+      if (pineProto) {
+        addInstanced(pineProto, this.nissakaPineMatrices, "NissakaPineTrees", true);
+      }
+      if (shrubProto) {
+        addInstanced(shrubProto, this.nissakaShrubMatrices, "NissakaShrubClusters", false);
+      }
+      logger.info(
+        "enoshimaScene",
+        "glb.arch_kit_loaded",
+        "Replaced Nissaka foliage with GLB botanicals",
+      );
+    } catch (err) {
+      logger.debug("enoshimaScene", "glb.arch_kit_fallback", "Using fallback Nissaka foliage", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   private async loadNpcVehiclesGlb(loader: ReturnType<typeof createGltfLoader>): Promise<void> {
@@ -2518,68 +2614,6 @@ export class EnoshimaSceneBuilder {
     }
   }
 
-  private async loadIslandGlb(loader: ReturnType<typeof createGltfLoader>): Promise<void> {
-    try {
-      const url = assetManager.resolveAssetUrl(MODEL_PATHS.island);
-      const gltf = await loader.loadAsync(url);
-      if (this.disposed || this.glbIslandLoaded) {
-        return;
-      }
-      this.glbIslandLoaded = true;
-      this.islandGroup.clear();
-      const model = gltf.scene;
-      let beaconMat: THREE.MeshStandardMaterial | null = null;
-      model.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) {
-          return;
-        }
-        if (
-          obj.name.includes("SeaCandleBeacon") &&
-          obj.material instanceof THREE.MeshStandardMaterial
-        ) {
-          beaconMat = obj.material.clone();
-          beaconMat.emissive = new THREE.Color(0xffd07a);
-          obj.material = beaconMat;
-        } else if (
-          obj.name.includes("Enoshima_TownLights") &&
-          obj.material instanceof THREE.MeshStandardMaterial
-        ) {
-          const townClone = obj.material.clone();
-          townClone.emissive = new THREE.Color(0xffcb78);
-          obj.material = townClone;
-          this.islandTownLightsMat = townClone;
-        }
-      });
-      this.islandGroup.add(model);
-      if (beaconMat) {
-        this.seaCandleBeaconMat = beaconMat;
-      }
-      // blender-assets (#14): y_max = +116.30m (展望台シーキャンドル頂部)
-      const beaconHaloMat = this.trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0xffe4a0,
-          transparent: true,
-          opacity: 0.24,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      const beaconHalo = new THREE.Mesh(
-        this.trackGeo(new THREE.SphereGeometry(13.5, 12, 10)),
-        beaconHaloMat,
-      );
-      beaconHalo.position.set(0, 116.3, 0);
-      this.islandGroup.add(beaconHalo);
-      this.seaCandleBeaconHaloMat = beaconHaloMat;
-      this.applyEnvironmentVisuals();
-      logger.info("enoshimaScene", "glb.island_loaded", "Loaded enoshima_island_landmark.glb");
-    } catch (err) {
-      logger.debug("enoshimaScene", "glb.island_fallback", "Using fallback Enoshima island", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-
   /**
    * 歩行・車両双方のための Rapier Trimesh 地盤＆護岸ガードレール物理コライダーを接続する。
    */
@@ -2657,6 +2691,7 @@ export class EnoshimaSceneBuilder {
       this.physicsColliders.push(c);
     }
 
+    this.islandBuilder.attachPhysics(world, rapier);
     logger.info("enoshimaScene", "physics.attached", "Attached Enoshima coastal Rapier colliders", {
       colliderCount: this.physicsColliders.length,
       triangleCount: indices.length / 3,
@@ -2664,6 +2699,7 @@ export class EnoshimaSceneBuilder {
   }
 
   public detachPhysics(): void {
+    this.islandBuilder.detachPhysics();
     if (!this.physicsWorldRef) {
       return;
     }
@@ -2718,6 +2754,7 @@ export class EnoshimaSceneBuilder {
     if (this.islandTownLightsMat) {
       this.islandTownLightsMat.emissiveIntensity = isNight ? 2.4 : isSunset ? 1.4 : 0.08;
     }
+    this.islandBuilder.setEnvironment(this.envState.timeOfDay, this.envState.weather);
   }
 
   public setMuted(muted: boolean): void {
@@ -2750,6 +2787,9 @@ export class EnoshimaSceneBuilder {
       const base = this.envState.timeOfDay === "night" ? 4.8 : 3.2;
       this.seaCandleBeaconMat.emissiveIntensity = base * (0.85 + 0.15 * Math.sin(elapsedSec * 1.4));
     }
+
+    // 江の島全域ランドマーク（ヨット係留揺れ・灯台明滅）
+    this.islandBuilder.update(elapsedSec);
 
     // 国道134号 NPC 車両の循環走行
     const safeDt = Math.max(0, Math.min(0.1, dt));
@@ -2831,6 +2871,7 @@ export class EnoshimaSceneBuilder {
   public dispose(): void {
     this.disposed = true;
     this.detachPhysics();
+    this.islandBuilder.dispose();
     this.crossingController.dispose();
     for (const geo of this.ownedGeometries) {
       geo.dispose();

@@ -35,12 +35,16 @@ import { RoadProps } from "../roads/roadProps";
 
 describe("OpenWorldStreamingSystem & Spatial Chunk Management", () => {
   useSilentTestLogger();
-  it("全50の空間チャンク（大東京48 + 江ノ島・鎌倉2）を網羅し、現在座標から適切なチャンクIDを解決できることを保証する", () => {
-    expect(WORLD_CHUNK_DEFINITIONS.length).toBe(50);
+  it("全51の空間チャンク（大東京48 + 江ノ島・片瀬・鎌倉3）を網羅し、現在座標から適切なチャンクIDを解決できることを保証する", () => {
+    expect(WORLD_CHUNK_DEFINITIONS.length).toBe(51);
     expect(OUTER_GREATER_TOKYO_CHUNK_IDS.size).toBe(28);
     expect(GREATER_TOKYO_WORLD_BOUNDS.areaSqKm).toBeGreaterThanOrEqual(80);
     expect(resolveChunkIdAtPosition(-19088.55, 39426.27)).toBe("enoshima-kamakura-core");
+    expect(resolveChunkIdAtPosition(-20835.1, 39126.8)).toBe("enoshima-katase-gateway");
     expect(resolveChunkIdAtPosition(-21234.47, 40179.7)).toBe("enoshima-island-west");
+    expect(OUTER_GREATER_TOKYO_CHUNK_IDS.has("enoshima-kamakura-core")).toBe(false);
+    expect(OUTER_GREATER_TOKYO_CHUNK_IDS.has("enoshima-katase-gateway")).toBe(false);
+    expect(OUTER_GREATER_TOKYO_CHUNK_IDS.has("enoshima-island-west")).toBe(false);
 
     // 渋谷ストリーム周辺
     expect(resolveChunkIdAtPosition(-750, 480)).toBe("shibuya-core");
