@@ -3,6 +3,8 @@ import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { CROWN_SEDAN_PHYSICS_SPEC, VehiclePhysics } from "../physics/vehicle";
 import { CarModel } from "../vehicle/carModel";
+import mainSourceRaw from "../main.ts?raw";
+import inputManagerSourceRaw from "../core/inputManager.ts?raw";
 import type { WeatherType, WiperMode } from "../types";
 import { createSharedCityMap, useSilentTestLogger, type SharedCityMapContext } from "./testHelpers";
 
@@ -907,10 +909,12 @@ describe("車両およびゲームシステムの仕様検証", () => {
 
   it("URLクエリの緯度経度 (?lat=...&lon=...&heading=...) のローカル座標変換・URL同期・StreetReaderAI 空間コンテキスト算出が正しく機能することを保証する", async () => {
     const {
+      buildShareableLocationUrl,
       buildUrlWithGpsCoordinates,
       computeStreetReaderContext,
       getObserverRelativePosition,
       parseUrlLocationQuery,
+      stripLocationCoordsFromUrl,
     } = await import("../main");
 
     // 1. 渋谷スクランブル交差点付近の緯度経度 URL クエリ解析と渋谷エリア自動推定（非鏡像 +Z=南 -> heading=180 で yaw=0, heading=0 で |yaw|=π）
@@ -924,9 +928,9 @@ describe("車両およびゲームシステムの仕様検証", () => {
     const shibuyaNorthParsed = parseUrlLocationQuery("?lat=35.65959&lon=139.70187&heading=0");
     expect(Math.abs(shibuyaNorthParsed.yawRadians)).toBeCloseTo(Math.PI, 2);
 
-    // 2. ブラウザアドレスバー同期用 URL 生成 (?area=...&lat=...&lon=...&heading=... かつ古い x/z パラメータを除去)
+    // 2. 共有用 URL 生成 (?area=...&lat=...&lon=...&heading=... かつ古い x/z/drive/viewpoint パラメータを除去)
     const syncedUrl = buildUrlWithGpsCoordinates(
-      "http://localhost:3000/?x=-792&z=222&graphics=high",
+      "http://localhost:3000/?x=-792&z=222&drive=slope_classic&viewpoint=crossing_closeup&graphics=high",
       {
         area: "shibuya",
         lat: 35.659591,
@@ -940,6 +944,46 @@ describe("車両およびゲームシステムの仕様検証", () => {
     expect(syncedUrl).toContain("heading=270");
     expect(syncedUrl).toContain("graphics=high");
     expect(syncedUrl).not.toContain("x=-792");
+    expect(syncedUrl).not.toContain("drive=");
+    expect(syncedUrl).not.toContain("viewpoint=");
+
+    // 2b. 明示的共有 URL 生成と往復復元、および走行中 URL 自動同期（syncBrowserUrlWithGps）の廃止回帰チェック
+    const shareUrl = buildShareableLocationUrl(
+      "https://kexi.github.io/antigravity-deep-drive/?area=enoshima&drive=slope_classic",
+      {
+        area: "shibuya",
+        lat: 35.659591,
+        lon: 139.701872,
+        headingDeg: 270,
+      },
+    );
+    expect(shareUrl.startsWith("https://kexi.github.io/antigravity-deep-drive/?")).toBe(true);
+    expect(shareUrl).not.toContain("drive=");
+    const shareFromDrivePage = buildShareableLocationUrl(
+      "https://kexi.github.io/antigravity-deep-drive/drive.html?area=shibuya",
+      {
+        area: "shibuya",
+        lat: 35.659591,
+        lon: 139.701872,
+        headingDeg: 270,
+      },
+    );
+    expect(shareFromDrivePage.startsWith("https://kexi.github.io/antigravity-deep-drive/?")).toBe(
+      true,
+    );
+    expect(shareFromDrivePage).not.toContain("drive.html");
+    const roundTrip = parseUrlLocationQuery(new URL(shareUrl).search);
+    expect(roundTrip.area).toBe("shibuya");
+    expect(roundTrip.lat).toBeCloseTo(35.65959, 4);
+    expect(roundTrip.lon).toBeCloseTo(139.70187, 4);
+    expect(mainSourceRaw).not.toContain("syncBrowserUrlWithGps");
+    expect(mainSourceRaw).toContain("openShareLocationModal");
+    expect(mainSourceRaw).toContain("confirmCopyShareLocationUrl");
+    expect(inputManagerSourceRaw).toContain("#share-location-modal:not(.is-hidden)");
+    const strippedUrl = stripLocationCoordsFromUrl(
+      "https://kexi.github.io/antigravity-deep-drive/?area=shibuya&lat=35.65959&lon=139.70187&lng=139.7&x=-792&z=222&heading=270&graphics=high&time=sunset#top",
+    );
+    expect(strippedUrl).toBe("/antigravity-deep-drive/?area=shibuya&graphics=high&time=sunset#top");
 
     // 3. StreetReaderAI 方式の進行方向基準4象限相対位置 (FRONT LEFT / FRONT RIGHT / BEHIND LEFT / BEHIND RIGHT) と空間コンテキスト
     expect(getObserverRelativePosition(0, 0, 0, -10, 20)).toBe("FRONT RIGHT");

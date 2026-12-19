@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 import indexHtml from "../../index.html?raw";
+import driveHtml from "../../drive.html?raw";
 import entrySource from "../entry.ts?raw";
+import driveEntrySource from "../driveEntry.ts?raw";
 import gateSource from "../core/dataConsentGate.ts?raw";
 import {
+  buildConsentGateUrl,
+  buildDrivePageUrl,
+  consumeConsentHandoff,
+  DATA_CONSENT_HANDOFF_STORAGE_ID,
   DATA_CONSENT_STORAGE_ID,
   getDataConsentCopy,
+  hasDrivePageConsent,
   hasStoredDataConsent,
+  markConsentHandoff,
   requestStartupDataConsent,
   resolveConsentLocale,
   saveStoredDataConsent,
@@ -234,21 +242,125 @@ describe("Startup Data Consent Gate - 起動前大容量データ通信確認ダ
     expect(secondOutcome.wasPrompted).toBe(false);
   });
 
-  it("index.html と軽量エントリ (entry.ts / dataConsentGate.ts) が同意前に 3D・物理・地図モジュールを static import しないことを保証する", () => {
+  it("確認専用ページ (index.html / entry.ts) と本体ページ (drive.html / driveEntry.ts) が物理分離され、同意前に本体通信が発生しないことを保証する", () => {
+    // 確認専用ページはダイアログ・軽量CSS・entry.ts のみを含む
     expect(indexHtml).toContain('id="data-consent-overlay"');
     expect(indexHtml).toContain('id="data-consent-accept-btn"');
     expect(indexHtml).toContain('id="data-consent-cancel-btn"');
     expect(indexHtml).toContain('id="data-consent-remember-checkbox"');
-    expect(indexHtml).toContain('id="title-screen-overlay"');
-    expect(indexHtml).toContain('class="interactive is-hidden"');
+    expect(indexHtml).toContain('href="/src/styles/consent.css"');
     expect(indexHtml).toContain('src="/src/entry.ts"');
+    expect(indexHtml).not.toContain('id="webgl-canvas"');
+    expect(indexHtml).not.toContain('id="ui-overlay"');
+    expect(indexHtml).not.toContain('id="title-screen-overlay"');
+    expect(indexHtml).not.toContain('id="share-location-modal"');
+    expect(indexHtml).not.toContain("/src/styles/main.css");
     expect(indexHtml).not.toContain('src="/src/main.ts"');
 
-    // entry.ts は動的 import("./main") のみを使い、重い依存を static import しない
-    expect(entrySource).toContain('await import("./main")');
-    expect(entrySource).not.toMatch(
+    // 本体ページは確認ダイアログを含まず、driveEntry.ts から起動する
+    expect(driveHtml).toContain('id="webgl-canvas"');
+    expect(driveHtml).toContain('id="title-screen-overlay"');
+    expect(driveHtml).toContain('id="share-location-modal"');
+    expect(driveHtml).toContain('src="/src/driveEntry.ts"');
+    expect(driveHtml).not.toContain('id="data-consent-overlay"');
+    expect(driveHtml).not.toContain('src="/src/main.ts"');
+
+    // entry.ts は main.ts を static でも dynamic でも一切 import せず drive.html へ遷移する
+    expect(entrySource).toContain("markConsentHandoff");
+    expect(entrySource).toContain("buildDrivePageUrl");
+    expect(entrySource).not.toContain("./main");
+    expect(entrySource).not.toMatch(/^\s*import\s+.*from\s+["'](three|@dimforge|react|zod)/m);
+
+    // driveEntry.ts は同意ガード通過後のみ動的 import("./main") を呼ぶ
+    expect(driveEntrySource).toContain("hasDrivePageConsent");
+    expect(driveEntrySource).toContain("buildConsentGateUrl");
+    expect(driveEntrySource).toContain('await import("./main")');
+    expect(driveEntrySource).not.toMatch(
       /^\s*import\s+.*from\s+["'](\.\/main|three|@dimforge|react|zod)/m,
     );
     expect(gateSource).not.toMatch(/^\s*import\s+.*from\s+["'](three|@dimforge|react|zod)/m);
+  });
+
+  it("MPA 遷移 URL 生成 (buildDrivePageUrl / buildConsentGateUrl) と 1 回限りハンドオフ判定がサブパス・SPAルート込みで正しく動作することを保証する", () => {
+    expect(
+      buildDrivePageUrl(
+        {
+          pathname: "/",
+          search: "?area=shibuya&autostart=1&lat=35.65755&lon=139.70362&heading=313&confirmData=1",
+          hash: "#top",
+        },
+        { locale: "en", includeLocaleParam: true },
+      ),
+    ).toBe(
+      "/drive.html?area=shibuya&autostart=1&lat=35.65755&lon=139.70362&heading=313&lang=en#top",
+    );
+
+    expect(
+      buildDrivePageUrl(
+        { pathname: "/antigravity-deep-drive/", search: "?area=tokyo" },
+        { fallbackConsentParam: true },
+      ),
+    ).toBe("/antigravity-deep-drive/drive.html?area=tokyo&_consent=1");
+
+    expect(buildDrivePageUrl({ pathname: "/boost", search: "?area=enoshima" })).toBe(
+      "/drive.html?area=enoshima&boost=1",
+    );
+    expect(buildDrivePageUrl({ pathname: "/boost/assets", search: "" })).toBe(
+      "/drive.html?boost=1&assets=1",
+    );
+    expect(buildDrivePageUrl({ pathname: "/antigravity-deep-drive/asset-manager/" })).toBe(
+      "/antigravity-deep-drive/drive.html?assets=1",
+    );
+
+    expect(
+      buildConsentGateUrl({
+        pathname: "/drive.html",
+        search: "?area=tokyo&autostart=1&_consent=1",
+        hash: "#hud",
+      }),
+    ).toBe("/?area=tokyo&autostart=1#hud");
+    expect(
+      buildConsentGateUrl({
+        pathname: "/antigravity-deep-drive/drive.html",
+        search: "?area=shibuya",
+      }),
+    ).toBe("/antigravity-deep-drive/?area=shibuya");
+
+    const local = createMemoryStorage();
+    const session = createMemoryStorage();
+    expect(hasDrivePageConsent({ search: "", localStorage: local, sessionStorage: session })).toBe(
+      false,
+    );
+    expect(markConsentHandoff(session)).toBe(true);
+    expect(session.getItem(DATA_CONSENT_HANDOFF_STORAGE_ID)).toBe("1");
+    expect(hasDrivePageConsent({ search: "", localStorage: local, sessionStorage: session })).toBe(
+      true,
+    );
+    // ハンドオフは 1 回消費されると無効になる
+    expect(consumeConsentHandoff(session)).toBe(false);
+    expect(hasDrivePageConsent({ search: "", localStorage: local, sessionStorage: session })).toBe(
+      false,
+    );
+    // 永続同意があれば許可されるが ?confirmData=1 指定時は強制で確認ページへ戻す
+    saveStoredDataConsent(true, local);
+    expect(hasDrivePageConsent({ search: "", localStorage: local, sessionStorage: session })).toBe(
+      true,
+    );
+    expect(
+      hasDrivePageConsent({
+        search: "?confirmData=1",
+        localStorage: local,
+        sessionStorage: session,
+      }),
+    ).toBe(false);
+    // ストレージ遮断環境向けフォールバッククエリ
+    saveStoredDataConsent(false, local);
+    expect(
+      hasDrivePageConsent({
+        search: "?_consent=1",
+        localStorage: local,
+        sessionStorage: session,
+      }),
+    ).toBe(true);
   });
 });

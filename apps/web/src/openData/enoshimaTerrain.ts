@@ -183,7 +183,7 @@ export const ENOSHIMA_BEACH_RAMP_POINTS: ReadonlyArray<readonly [number, number,
   [-16.0, 10.2, 18.0],
   [-16.0, 9.5, 22.8],
   [-58.0, 2.35, 27.6],
-  [-48.0, 1.85, 35.5],
+  [-62.0, 1.85, 35.5],
   [-18.0, 1.2, 40.0],
   [-12.0, 1.04, 42.0],
 ];
@@ -307,10 +307,10 @@ export const ENOSHIMA_DRIVE_DECK_PLATFORMS_REL = {
     topY: 23.5,
   },
   zuishinmonHetsumiyaPlaza: {
-    cx: -2034.0,
+    cx: -2036.0,
     cz: 732.0,
-    halfX: 16.0,
-    halfZ: 16.0,
+    halfX: 12.0,
+    halfZ: 14.0,
     topY: 46.0,
   },
   chigogafuchiRockShelf: {

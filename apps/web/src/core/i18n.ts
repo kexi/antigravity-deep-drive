@@ -92,6 +92,18 @@ export interface UiTranslationDictionary {
   gisHeaderSangenjaya: string;
   gisHeaderEnoshima: string;
   gisCoordLabel: string;
+  gpsCopyShareUrlBtn: string;
+  gpsCopyShareUrlTitle: string;
+  gpsCopyShareUrlDone: string;
+  shareLocationBtn: string;
+  shareLocationCopiedBtn: string;
+  shareModalBadge: string;
+  shareModalHeading: string;
+  shareModalBody: string;
+  shareModalPreviewLabel: string;
+  shareModalConfirmBtn: string;
+  shareModalCancelBtn: string;
+  shareModalFootnote: string;
   gisRoadLabel: string;
   gisBldgLabel: string;
   gisPlateauUrbanLabel: string;
@@ -134,6 +146,7 @@ export interface UiTranslationDictionary {
   enoshimaViewpointYachtHarbor: string;
   enoshimaDriveR134Kamakura: string;
   enoshimaDriveR134Koshigoe: string;
+  enoshimaDriveKataseStation: string;
   enoshimaDriveOhashi: string;
   enoshimaDriveParking: string;
   enoshimaDriveHarbor: string;
@@ -1211,6 +1224,21 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     gisHeaderSangenjaya: "東京都 PLATEAU 13112 (世田谷区) × 国土地理院 GIS",
     gisHeaderEnoshima: "神奈川県 PLATEAU 14204 / 14205 (鎌倉市・藤沢市・江ノ島) × 国土地理院 GIS",
     gisCoordLabel: "座標 / 標高:",
+    gpsCopyShareUrlBtn: "共有URLコピー",
+    gpsCopyShareUrlTitle:
+      "現在地の座標付き共有URLを生成してクリップボードにコピー（URL自動同期オフ）",
+    gpsCopyShareUrlDone: "✓ URLコピー完了!",
+    shareLocationBtn: "🔗 共有",
+    shareLocationCopiedBtn: "✓ コピー済",
+    shareModalBadge: "PRIVACY NOTICE · 位置情報の共有確認",
+    shareModalHeading: "共有URLに現在の緯度・経度が含まれます",
+    shareModalBody:
+      "生成される共有URLには、仮想空間上の現在地点の緯度・経度（約1m精度）と向きが含まれます。自宅や職場などプライバシーに関わる場所の周辺にいる場合は、SNS等での公開・共有前に十分ご注意ください。",
+    shareModalPreviewLabel: "生成される共有URL（確認）",
+    shareModalConfirmBtn: "注意を理解してURLをコピー",
+    shareModalCancelBtn: "キャンセル",
+    shareModalFootnote:
+      "※ 本アプリは実機GPSを取得せず、ブラウザのURLバーにも緯度・経度を表示しません。",
     gisRoadLabel: "GSI 道路網:",
     gisBldgLabel: "PLATEAU 建築:",
     gisPlateauUrbanLabel: "都市計画 / 防災:",
@@ -1253,10 +1281,11 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     enoshimaViewpointYachtHarbor: "-: ヨット港",
     enoshimaDriveR134Kamakura: "🚗 鎌倉高校前",
     enoshimaDriveR134Koshigoe: "🚗 R134腰越",
+    enoshimaDriveKataseStation: "🚗 片瀬江ノ島",
     enoshimaDriveOhashi: "🚗 江の島大橋",
     enoshimaDriveParking: "🚗 島駐車場",
     enoshimaDriveHarbor: "🚗 湘南ヨット港",
-    enoshimaDriveHint: "WASD 運転 · C 視点/歩行",
+    enoshimaDriveHint: "全地点運転可 · WASD 運転 · C 視点/歩行",
     enoshimaWalkHint: "WASD 移動 · Shift 走る · 1-0/- 視点 · C 運転",
     plateauRoadMvtBtn: "全道路MVT (23区・鎌倉・藤沢)",
     panelGazePrefix: "視線 (Gaze) [マウス移動 / L·Rスティック / V] — ",
@@ -1478,6 +1507,21 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     gisHeaderSangenjaya: "TOKYO PLATEAU 13112 (Setagaya) × GSI Japan GIS",
     gisHeaderEnoshima: "KANAGAWA PLATEAU 14204 / 14205 (Kamakura · Fujisawa / Enoshima) × GSI GIS",
     gisCoordLabel: "Coord / Elev:",
+    gpsCopyShareUrlBtn: "Copy Share URL",
+    gpsCopyShareUrlTitle:
+      "Generate and copy a shareable URL with current coordinates (URL auto-sync off)",
+    gpsCopyShareUrlDone: "✓ URL Copied!",
+    shareLocationBtn: "🔗 Share",
+    shareLocationCopiedBtn: "✓ Copied",
+    shareModalBadge: "PRIVACY NOTICE · Location Sharing",
+    shareModalHeading: "Shared URL Contains Latitude & Longitude",
+    shareModalBody:
+      "The generated URL includes your current in-world latitude, longitude (~1m precision), and heading. Please double-check before posting publicly if you are near a private place such as home or work.",
+    shareModalPreviewLabel: "Shareable URL Preview",
+    shareModalConfirmBtn: "I Understand — Copy URL",
+    shareModalCancelBtn: "Cancel",
+    shareModalFootnote:
+      "Note: This app never reads real device GPS and does not show coordinates in your browser address bar.",
     gisRoadLabel: "GSI Road:",
     gisBldgLabel: "PLATEAU Bldg:",
     gisPlateauUrbanLabel: "Zoning / Hazard:",
@@ -1520,10 +1564,11 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     enoshimaViewpointYachtHarbor: "-: Yacht Harbor",
     enoshimaDriveR134Kamakura: "🚗 Kamakura R134",
     enoshimaDriveR134Koshigoe: "🚗 R134 Koshigoe",
+    enoshimaDriveKataseStation: "🚗 Katase Sta.",
     enoshimaDriveOhashi: "🚗 Ohashi Bridge",
     enoshimaDriveParking: "🚗 Island Lot",
     enoshimaDriveHarbor: "🚗 Yacht Harbor",
-    enoshimaDriveHint: "WASD Drive · C View/Walk",
+    enoshimaDriveHint: "All Spots Drivable · WASD Drive · C View/Walk",
     enoshimaWalkHint: "WASD Walk · Shift Sprint · 1-0/- Views · C Drive",
     plateauRoadMvtBtn: "All Roads MVT (23W · Kamakura · Fujisawa)",
     panelGazePrefix: "Driver Gaze [Mouse / L·R-Stick / V] — ",
@@ -1745,6 +1790,19 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     gisHeaderSangenjaya: "东京都 PLATEAU 13112 (世田谷区) × 国土地理院 GIS",
     gisHeaderEnoshima: "神奈川县 PLATEAU 14204 / 14205 (镰仓市・藤泽市・江之岛) × 国土地理院 GIS",
     gisCoordLabel: "坐标 / 海拔:",
+    gpsCopyShareUrlBtn: "复制分享链接",
+    gpsCopyShareUrlTitle: "生成并复制含当前坐标的分享链接（已关闭URL自动同步）",
+    gpsCopyShareUrlDone: "✓ 链接已复制!",
+    shareLocationBtn: "🔗 分享",
+    shareLocationCopiedBtn: "✓ 已复制",
+    shareModalBadge: "PRIVACY NOTICE · 位置分享确认",
+    shareModalHeading: "分享链接将包含当前经纬度",
+    shareModalBody:
+      "生成的分享链接包含当前虚拟位置的经纬度（约1米精度）与朝向。若处于住所或工作地点等涉及隐私的区域附近，在社交媒体等公开分享前请务必谨慎确认。",
+    shareModalPreviewLabel: "将生成的分享链接（预览）",
+    shareModalConfirmBtn: "了解风险并复制链接",
+    shareModalCancelBtn: "取消",
+    shareModalFootnote: "※ 本应用不会获取设备真实 GPS，也不会在浏览器地址栏显示经纬度。",
     gisRoadLabel: "GSI 道路网:",
     gisBldgLabel: "PLATEAU 建筑:",
     gisPlateauUrbanLabel: "城市规划 / 防灾:",
@@ -1787,10 +1845,11 @@ export const UI_TRANSLATIONS: Readonly<Record<SupportedLocale, UiTranslationDict
     enoshimaViewpointYachtHarbor: "-: 游艇港",
     enoshimaDriveR134Kamakura: "🚗 镰仓高校前",
     enoshimaDriveR134Koshigoe: "🚗 R134腰越",
+    enoshimaDriveKataseStation: "🚗 片濑江之岛",
     enoshimaDriveOhashi: "🚗 江之岛大桥",
     enoshimaDriveParking: "🚗 岛停车场",
     enoshimaDriveHarbor: "🚗 湘南游艇港",
-    enoshimaDriveHint: "WASD 驾驶 · C 视角/步行",
+    enoshimaDriveHint: "全地点可驾驶 · WASD 驾驶 · C 视角/步行",
     enoshimaWalkHint: "WASD 移动 · Shift 奔跑 · 1-0/- 视角 · C 驾驶",
     plateauRoadMvtBtn: "全道路MVT (23区・镰仓・藤泽)",
     panelGazePrefix: "视线 (Gaze) [鼠标移动 / 左右摇杆 / V] — ",
@@ -2521,6 +2580,19 @@ export function applyDocumentTranslations(
 
   // GIS テレメトリラベル
   setText("#gis-coord-label", dict.gisCoordLabel);
+  setText("#gps-copy-btn", dict.gpsCopyShareUrlBtn);
+  setAttr("#gps-copy-btn", "title", dict.gpsCopyShareUrlTitle);
+  setText("#share-location-btn", dict.shareLocationBtn);
+  setAttr("#share-location-btn", "title", dict.gpsCopyShareUrlTitle);
+  setText("#quick-share-btn", dict.shareLocationBtn);
+  setAttr("#quick-share-btn", "title", dict.gpsCopyShareUrlTitle);
+  setText("#share-modal-badge", dict.shareModalBadge);
+  setText("#share-modal-heading", dict.shareModalHeading);
+  setText("#share-modal-body", dict.shareModalBody);
+  setText("#share-modal-preview-label", dict.shareModalPreviewLabel);
+  setText("#share-modal-confirm-btn", dict.shareModalConfirmBtn);
+  setText("#share-modal-cancel-btn", dict.shareModalCancelBtn);
+  setText("#share-modal-footnote", dict.shareModalFootnote);
   setText("#gis-road-label", dict.gisRoadLabel);
   setText("#gis-bldg-label", dict.gisBldgLabel);
   setText("#gis-plateau-urban-label", dict.gisPlateauUrbanLabel);
@@ -2673,6 +2745,10 @@ export function applyDocumentTranslations(
   setText(
     '#enoshima-drive-warp-buttons [data-enoshima-drive="r134_koshigoe"]',
     dict.enoshimaDriveR134Koshigoe,
+  );
+  setText(
+    '#enoshima-drive-warp-buttons [data-enoshima-drive="katase_subana"]',
+    dict.enoshimaDriveKataseStation,
   );
   setText(
     '#enoshima-drive-warp-buttons [data-enoshima-drive="enoshima_ohashi"]',

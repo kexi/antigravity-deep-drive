@@ -58,9 +58,21 @@ describe("AppStore & parseAppUrlQuery - 型付き状態ストアおよび Zod UR
     for (const driveSpot of [
       "r134_kamakura",
       "r134_koshigoe",
+      "katase_subana",
       "enoshima_ohashi",
       "enoshima_parking",
       "enoshima_harbor",
+      "slope_classic",
+      "crossing_closeup",
+      "r134_enoshima",
+      "beach_lookback",
+      "station_platform",
+      "katase_bridge",
+      "bronze_torii_nakamise",
+      "shrine_zuishinmon",
+      "seacandle_summit",
+      "chigogafuchi_iwaya",
+      "yacht_harbor",
     ]) {
       expect(parseAppUrlQuery(`?area=enoshima&drive=${driveSpot}`).drive).toBe(driveSpot);
     }

@@ -8,8 +8,14 @@ import {
   ENOSHIMA_DRIVE_DECK_PLATFORMS_REL,
   ENOSHIMA_ISLAND_DRIVE_POINTS,
   ENOSHIMA_ISLAND_HERO_EXCLUSIONS,
+  ENOSHIMA_KATASE_STATION_ACCESS_POINTS,
+  ENOSHIMA_KATASE_TO_SUBANA_POINTS,
   ENOSHIMA_R134_WEST_POINTS,
+  ENOSHIMA_SHRINE_SWITCHBACK_POINTS,
+  ENOSHIMA_SUBANA_DORI_POINTS,
+  ENOSHIMA_SUMMIT_LOOP_POINTS,
   ENOSHIMA_TERRAIN_BOUNDS,
+  ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS,
   isInsideEnoshimaHeroBox,
   isInsideEnoshimaRegion,
   sampleEnoshimaBridgeY,
@@ -79,6 +85,61 @@ const ENOSHIMA_AERIAL_DIP_RECTS_REL = [
       ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.cz +
       ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseJunction.halfZ +
       8,
+  },
+  // 弁天橋南詰・朱鳥居・瑞心門辺津宮広場
+  {
+    minX:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza.cx -
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza.halfX -
+      6,
+    maxX:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza.cx +
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza.halfX +
+      6,
+    minZ:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza.cz -
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza.halfZ -
+      6,
+    maxZ:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza.cz +
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza.halfZ +
+      6,
+  },
+  {
+    minX:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza.cx -
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza.halfX -
+      6,
+    maxX:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza.cx +
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza.halfX +
+      6,
+    minZ:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza.cz -
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza.halfZ -
+      6,
+    maxZ:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza.cz +
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza.halfZ +
+      6,
+  },
+  {
+    minX:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza.cx -
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza.halfX -
+      6,
+    maxX:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza.cx +
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza.halfX +
+      6,
+    minZ:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza.cz -
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza.halfZ -
+      6,
+    maxZ:
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza.cz +
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza.halfZ +
+      6,
   },
 ] as const;
 
@@ -198,6 +259,26 @@ export function isInsideEnoshimaCraftedDipZone(wx: number, wz: number): boolean 
     const dist = distanceToSegment2D(relX, relZ, start[0], start[2], end[0], end[2]);
     if (dist <= driveCorridorDipHalfWidthM) {
       return true;
+    }
+  }
+  const extraDriveDipPolylines: ReadonlyArray<ReadonlyArray<readonly [number, number, number]>> = [
+    ENOSHIMA_SUBANA_DORI_POINTS,
+    ENOSHIMA_KATASE_STATION_ACCESS_POINTS,
+    ENOSHIMA_KATASE_TO_SUBANA_POINTS,
+    ENOSHIMA_SHRINE_SWITCHBACK_POINTS,
+    ENOSHIMA_SUMMIT_LOOP_POINTS,
+    ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS,
+  ];
+  const extraDipHalfWidthM = 14.0;
+  for (let r = 0; r < extraDriveDipPolylines.length; r += 1) {
+    const pts = extraDriveDipPolylines[r]!;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const start = pts[i]!;
+      const end = pts[i + 1]!;
+      const dist = distanceToSegment2D(relX, relZ, start[0], start[2], end[0], end[2]);
+      if (dist <= extraDipHalfWidthM) {
+        return true;
+      }
     }
   }
 

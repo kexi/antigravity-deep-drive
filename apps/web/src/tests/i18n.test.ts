@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import indexHtml from "../../index.html?raw";
+import indexHtml from "../../drive.html?raw";
 import {
   applyDocumentTranslations,
   formatGsiRoadTelemetry,
@@ -540,6 +540,18 @@ describe("Multi-language i18n & Browser Default Locale", () => {
       expect(dict.cameraWalkBtn.length).toBeGreaterThan(0);
       expect(dict.enoshimaWalkHint.length).toBeGreaterThan(0);
       expect(dict.enoshimaViewpointSlopeClassic.length).toBeGreaterThan(0);
+      expect(dict.gpsCopyShareUrlBtn.length).toBeGreaterThan(0);
+      expect(dict.gpsCopyShareUrlTitle.length).toBeGreaterThan(0);
+      expect(dict.gpsCopyShareUrlDone.length).toBeGreaterThan(0);
+      expect(dict.shareLocationBtn.length).toBeGreaterThan(0);
+      expect(dict.shareLocationCopiedBtn.length).toBeGreaterThan(0);
+      expect(dict.shareModalBadge.length).toBeGreaterThan(0);
+      expect(dict.shareModalHeading.length).toBeGreaterThan(0);
+      expect(dict.shareModalBody.length).toBeGreaterThan(0);
+      expect(dict.shareModalPreviewLabel.length).toBeGreaterThan(0);
+      expect(dict.shareModalConfirmBtn.length).toBeGreaterThan(0);
+      expect(dict.shareModalCancelBtn.length).toBeGreaterThan(0);
+      expect(dict.shareModalFootnote.length).toBeGreaterThan(0);
     }
 
     expect(localizeGisAreaHeader("enoshima", "ja")).toContain("14204");
@@ -548,6 +560,13 @@ describe("Multi-language i18n & Browser Default Locale", () => {
     expect(indexHtml).toContain('data-area="enoshima"');
     expect(indexHtml).toContain('data-camera="walk"');
     expect(indexHtml).toContain('id="enoshima-viewpoint-bar"');
+    expect(indexHtml).toContain('id="gps-copy-btn"');
+    expect(indexHtml).toContain('id="share-location-btn"');
+    expect(indexHtml).toContain('id="quick-share-btn"');
+    expect(indexHtml).toContain('id="share-location-modal"');
+    expect(indexHtml).toContain('id="share-modal-preview-url"');
+    expect(indexHtml).toContain('id="share-modal-confirm-btn"');
+    expect(indexHtml).toContain('id="share-modal-cancel-btn"');
 
     expect(
       localizeBuildingName(

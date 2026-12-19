@@ -19,19 +19,23 @@ trust_signals:
 
 従来の `<script type="module" src="/src/main.ts">` ではページを開いた直後に `vendor-rapier`（4.3 MB）・`vendor-three`（728 KB）およびオープンデータ・3D タイル通信が自動開始されてしまい、従量課金・モバイル回線ユーザーに意図せぬ大容量通信が発生するリスクがあった。
 
-## 設計（2 段階ブートストラップ）
+## 設計（2 ページ分離 MPA: 超軽量確認ゲート → 本体ページ）
 
-1. **超軽量エントリポイント (`apps/web/src/entry.ts`) とゼロ外部依存ゲート (`apps/web/src/core/dataConsentGate.ts`)**:
-   - `index.html` のエントリスクリプトを `/src/entry.ts` へ変更し、Three.js・Rapier・React・Zod・大規模 i18n 辞書を一切 static import しない軽量バンドルに分離した。
-   - ユーザー同意前（確認ダイアログ表示中・キャンセル待機中）は `import("./main")` を実行しないため、3D エンジン・WASM・GLB・テクスチャ・PLATEAU・GSI タイルへの通信は **0 バイト** に抑えられる。
-2. **起動前確認ダイアログ (`#data-consent-overlay`)**:
-   - 初回起動時は `?area=enoshima&autostart=1` のような共有 URL でも必ず確認ダイアログを表示し、初回読み込み目安（約 30〜70 MB）・走行中リアルタイム配信目安（数十〜数百 MB）・Wi-Fi 推奨を日本語 / English / 中文の 3 言語で明示する。
-   - 「次回からこの確認を省略する（このブラウザに保存）」チェックボックスをユーザーが明示的に ON にして同意した場合のみ `localStorage`（`antigravity_deep_drive_data_consent_v1`）へ保存する。`?confirmData=1` で強制再表示も可能。
-   - 「キャンセル（通信しない）」選択時は 1 バイトも追加通信せずに待機画面を表示し、「確認画面に戻る」からいつでも再開できる。
-   - 同意後に初めて `const { bootstrapApp } = await import("./main")` を動的ロードし、確認ダイアログで選択した言語を `initialLocaleOverride` として本体へ引き継ぐ。
+1. **確認専用ページ (`apps/web/index.html` + `apps/web/src/styles/consent.css` + `apps/web/src/entry.ts`)**:
+   - `index.html` は OGP / Twitter Card メタタグと `#data-consent-overlay` のみを持つ超軽量ページとし、`#webgl-canvas`・HUD・タイトル画面・`main.css`・`main.ts`（静的・動的 import とも）を完全に切り離した。
+   - ユーザー同意前（確認画面表示中・キャンセル待機中）は本体 HTML・CSS・3D エンジン・WASM・GLB・テクスチャ・PLATEAU・GSI タイルへの通信が **0 バイト** に抑えられる。
+2. **シミュレーター本体ページ (`apps/web/drive.html` + `apps/web/src/driveEntry.ts`)**:
+   - `#data-consent-overlay` を持たず、先頭で `hasDrivePageConsent()` を検証する。
+   - 未同意（または `?confirmData=1`）で直接 `drive.html` へアクセスされた場合は、本体モジュール（`main.ts`）を一切ダウンロードせず即座に確認専用ページ（`./?...`）へリダイレクトする。
+   - 同意済み（`localStorage` 記憶済み、または確認ページ直後の 1 回限り `sessionStorage` ハンドオフ消費、またはストレージ遮断時フォールバック `?_consent=1`）の場合のみ、ローディング画面を出して `await import("./main")` で起動する。
+3. **ルート・クエリ引き継ぎと共有 URL の正規化**:
+   - `buildDrivePageUrl()` は `/`・`/antigravity-deep-drive/`・`/boost`・`/boost/assets`・`/asset-manager` の各パスや `area` / `lat` / `lon` / `heading` / `autostart` 等のクエリ、確認画面で切り替えた言語（`lang`）を `drive.html` へ引き継ぐ（無限リダイレクト防止のため `confirmData` / `dataConfirm` は除去）。
+   - `buildShareableLocationUrl()` は末尾 `/drive.html` を `/` へ正規化し、共有リンクの受け手が必ず OGP 付き軽量確認ページに最初に着地するようにする。
+4. **「次回から省略」と強制再表示**:
+   - 「次回からこの確認を省略する（このブラウザに保存）」を ON にして同意した場合のみ `localStorage`（`antigravity_deep_drive_data_consent_v1`）へ保存し、2 回目以降は `index.html` から即座に `drive.html` へ遷移する。`?confirmData=1` でいつでも確認ページを再表示できる。
 
 ## 検証結果（Trust Signals）
 
-- **単体テスト**: `apps/web/src/tests/dataConsentGate.test.ts` で言語解決・同意状態判定・キャンセル/復帰/記憶付き同意フロー・`entry.ts` / `dataConsentGate.ts` のゼロ重量依存インポートを機械的に保証。
-- **本番ビルド HTML 確認**: `dist/index.html` に `vendor-rapier` / `vendor-three` / `main` の `<link rel="modulepreload">` が出力されないことを確認。
-- **実機ネットワーク検証（Playwright MCP）**: 確認ダイアログ表示中のネットワークリクエストが HTML + CSS + 軽量 `entry` JS のみ（GLB・JSON・WASM・PLATEAU・GSI すべて 0 件）であり、同意ボタン押下後に初めて 3D ロードと江の島ドライブが正常起動することを実測確認。
+- **単体テスト**: `apps/web/src/tests/dataConsentGate.test.ts` で言語解決・同意判定・キャンセル/復帰/記憶付き同意フロー・`index.html`/`entry.ts` と `drive.html`/`driveEntry.ts` の物理分離・`buildDrivePageUrl`/`buildConsentGateUrl`・ハンドオフ 1 回消費を保証。`vehicle.test.ts` で共有 URL の `/drive.html` 除去正規化を保証。
+- **本番ビルド HTML 確認**: `dist/index.html` に `vendor-rapier` / `vendor-three` / `main` / `main.css` の参照が出力されないことを確認。
+- **実機ネットワーク検証（Playwright MCP / `vite preview`）**: 確認ページ表示中は `#webgl-canvas` 不在・本体通信 0 件、未同意 `drive.html` 直アクセス時の確認ページリダイレクト、同意後の `drive.html` 遷移＆指定座標スポーン＆URL座標除去＆共有 URL ルート正規化を確認。

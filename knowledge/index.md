@@ -15,9 +15,11 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 72本）
+## 現行アーキテクチャ SSOT（Active: 74本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
+- [095-privacy-opt-in-location-share-url.md](./095-privacy-opt-in-location-share-url.md): 緯度経度プライバシー保護 — 走行中 URL 自動同期廃止と明示的共有 URL 生成・ログからの精密座標除去
+- [094-enoshima-all-viewpoints-drivable-network.md](./094-enoshima-all-viewpoints-drivable-network.md): 江ノ島・鎌倉 全11歩行視点＆片瀬江ノ島駅・全島参道 ドライブ完全対応（SSOT 8連絡路・浜降り/駅連絡スロープ・女坂/山頂南弧/西尾根〜稚児ヶ淵〜岩屋・17地点実Rapier走行＆登坂検証）
 - [092-startup-large-data-consent-gate.md](./092-startup-large-data-consent-gate.md): 起動前 大容量データ通信確認ダイアログと超軽量エントリ分離（同意前 0 バイト遮断・3言語対応・次回省略保存）
 - [091-enoshima-continuous-coastal-drive-overhaul.md](./091-enoshima-continuous-coastal-drive-overhaul.md): 江の島 連続シーサイドドライブ改修 — R134〜江の島大橋〜湘南港ヨットハーバー連続舗装・Rapier 4輪接地/ガードレール物理統合・JDM沿岸交通・運転優先UX
 - [090-enoshima-photoreal-modeling-pbr-overhaul.md](./090-enoshima-photoreal-modeling-pbr-overhaul.md): 江の島 フォトリアル刷新 — Blender PBR 造形・アーキテクチャ/植物キット・トライプラナー地形/建物・IGN 雲 & 距離減衰海波（2ラウンド収束）

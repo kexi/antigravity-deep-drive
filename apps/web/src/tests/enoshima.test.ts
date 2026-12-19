@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import publicAssetsYamlRaw from "../../public/config/assets.yml?raw";
 import enoshimaOpenDataRaw from "../../public/data/enoshima_opendata.json?raw";
 import urbanOpenDataRaw from "../../public/data/tokyo_urban_opendata.json?raw";
+import indexHtmlRaw from "../../drive.html?raw";
 import enoshimaIslandBuilderRaw from "../city/enoshimaIslandBuilder?raw";
 import { buildLiveAerialTileGeometry } from "../city/gsiAerialGroundSystem";
 import {
@@ -22,6 +23,7 @@ import {
 } from "../core/firstPersonWalkController";
 import { getUiTranslations, SUPPORTED_LOCALES } from "../core/i18n";
 import {
+  ENOSHIMA_BEACH_RAMP_POINTS,
   ENOSHIMA_BRIDGE_SPEC,
   ENOSHIMA_COASTAL_FLOORS,
   ENOSHIMA_CROSSING_LOCAL,
@@ -30,9 +32,16 @@ import {
   ENOSHIMA_HERO_EXCLUSION_BOX,
   ENOSHIMA_ISLAND_DRIVE_POINTS,
   ENOSHIMA_ISLAND_HERO_EXCLUSIONS,
+  ENOSHIMA_KATASE_STATION_ACCESS_POINTS,
+  ENOSHIMA_KATASE_TO_SUBANA_POINTS,
+  ENOSHIMA_NISSAKA_SLOPE_POINTS,
   ENOSHIMA_R134_WEST_POINTS,
+  ENOSHIMA_SHRINE_SWITCHBACK_POINTS,
+  ENOSHIMA_STATION_ACCESS_POINTS,
   ENOSHIMA_SUBANA_DORI_POINTS,
+  ENOSHIMA_SUMMIT_LOOP_POINTS,
   ENOSHIMA_TERRAIN_BOUNDS,
+  ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS,
   EnoshimaOpenDataBundleSchema,
   isInsideEnoshimaHeroBox,
   isInsideEnoshimaRegion,
@@ -963,4 +972,215 @@ describe("Enoshima & Kamakura-koko-mae 総合統合検証", () => {
       setEnoshimaOpenDataForTest(null);
     }
   }, 20000);
+
+  it("Phase 5: 全11歩行スポット＋片瀬江ノ島駅・すばな通り・全島連絡路の路面 SSOT・無隙間物理コライダー・実 Rapier 4輪走行＆登坂を保証する", async () => {
+    const parsedBundle = EnoshimaOpenDataBundleSchema.parse(JSON.parse(enoshimaOpenDataRaw));
+    setEnoshimaOpenDataForTest(parsedBundle);
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    world.timestep = 1 / 60;
+    const builder = new EnoshimaSceneBuilder({ deferGlbLoads: true, muted: true });
+    const ax = ENOSHIMA_CROSSING_LOCAL.x;
+    const az = ENOSHIMA_CROSSING_LOCAL.z;
+
+    const allNewSpotIds = [
+      "slope_classic",
+      "crossing_closeup",
+      "r134_enoshima",
+      "beach_lookback",
+      "station_platform",
+      "katase_bridge",
+      "katase_subana",
+      "bronze_torii_nakamise",
+      "shrine_zuishinmon",
+      "seacandle_summit",
+      "chigogafuchi_iwaya",
+      "yacht_harbor",
+    ] as const;
+
+    const allSpotIds = [
+      "r134_kamakura",
+      "r134_koshigoe",
+      "enoshima_ohashi_mid",
+      "enoshima_spa_parking",
+      "enoshima_harbor",
+      ...allNewSpotIds,
+    ] as const;
+
+    try {
+      // 1. 全17ドライブ地点で sampleEnoshimaDriveSurfaceY が非 null かつ塔基部除外が不変
+      for (const id of allSpotIds) {
+        const spot = ENOSHIMA_PHASE2_SPAWNS[id];
+        expect(spot, `Missing spawn ${id}`).toBeDefined();
+        const driveY = sampleEnoshimaDriveSurfaceY(spot!.worldX, spot!.worldZ);
+        expect(driveY, `driveSurfaceY null at ${id}`).not.toBeNull();
+        expect(resolveVehicleSpawnY(spot!.worldX, spot!.worldZ)).toBeGreaterThanOrEqual(
+          driveY! + 0.7,
+        );
+      }
+      expect(isPointOnEnoshimaDriveCorridor(ax - 2145.9, az + 753.4)).toBe(false);
+
+      // 2. 新設 7 本の全ポリラインで Rapier レイキャストに穴・突起がないこと
+      builder.attachPhysics(world, RAPIER);
+      world.step();
+      const drivableSet = new Set(builder.getDrivableColliderHandles());
+      const obstacleSet = new Set(builder.getObstacleColliderHandles());
+      const probeDrivableY = (x: number, z: number): number | null => {
+        const ray = new RAPIER.Ray({ x, y: 120, z }, { x: 0, y: -1, z: 0 });
+        const hit = world.castRay(
+          ray,
+          200,
+          true,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          (c) => {
+            if (obstacleSet.has(c.handle)) {
+              return false;
+            }
+            if (drivableSet.has(c.handle)) {
+              return true;
+            }
+            return c.translation().y <= 0.2;
+          },
+        );
+        return hit ? 120 - hit.timeOfImpact : null;
+      };
+
+      const newRoutes = [
+        { name: "nissaka", pts: ENOSHIMA_NISSAKA_SLOPE_POINTS },
+        { name: "station_access", pts: ENOSHIMA_STATION_ACCESS_POINTS },
+        { name: "beach_ramp", pts: ENOSHIMA_BEACH_RAMP_POINTS },
+        { name: "katase_access", pts: ENOSHIMA_KATASE_STATION_ACCESS_POINTS },
+        { name: "katase_subana", pts: ENOSHIMA_KATASE_TO_SUBANA_POINTS },
+        { name: "shrine_switchback", pts: ENOSHIMA_SHRINE_SWITCHBACK_POINTS },
+        { name: "summit_loop", pts: ENOSHIMA_SUMMIT_LOOP_POINTS },
+        { name: "west_ridge_chigo", pts: ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS },
+      ] as const;
+      const probeIssues: string[] = [];
+      for (const route of newRoutes) {
+        for (let i = 0; i < route.pts.length - 1; i += 1) {
+          const [x0, y0, z0] = route.pts[i]!;
+          const [x1, y1, z1] = route.pts[i + 1]!;
+          for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+            const xr = x0 + (x1 - x0) * t;
+            const yr = y0 + (y1 - y0) * t;
+            const zr = z0 + (z1 - z0) * t;
+            const hitY = probeDrivableY(ax + xr, az + zr);
+            if (hitY === null) {
+              probeIssues.push(
+                `${route.name} NULL (${xr.toFixed(1)}, ${zr.toFixed(1)}) expect=${yr}`,
+              );
+            } else if (Math.abs(hitY - yr) >= 0.35) {
+              probeIssues.push(
+                `${route.name} DIFF (${xr.toFixed(1)}, ${zr.toFixed(1)}) expect=${yr.toFixed(2)} got=${hitY.toFixed(2)}`,
+              );
+            }
+          }
+        }
+      }
+      expect(probeIssues, probeIssues.join("; ")).toEqual([]);
+
+      // 3. 新設12地点すべてで実 Rapier 4輪接地・加速走行が成立すること
+      const firstSpot = ENOSHIMA_PHASE2_SPAWNS.slope_classic!;
+      const vehicle = new VehiclePhysics(
+        world,
+        RAPIER,
+        new THREE.Vector3(
+          firstSpot.worldX,
+          resolveVehicleSpawnY(firstSpot.worldX, firstSpot.worldZ),
+          firstSpot.worldZ,
+        ),
+      );
+      vehicle.setDrivableColliderHandles(builder.getDrivableColliderHandles());
+      vehicle.setObstacleColliderHandles(builder.getObstacleColliderHandles());
+
+      const stepDrive = (steps: number, throttle: number): void => {
+        const dt = 1 / 60;
+        for (let i = 0; i < steps; i += 1) {
+          vehicle.update(dt, { throttle, brake: 0, steer: 0, handbrake: false });
+          world.step();
+        }
+      };
+
+      for (const id of allNewSpotIds) {
+        const spot = ENOSHIMA_PHASE2_SPAWNS[id]!;
+        const startPos = new THREE.Vector3(
+          spot.worldX,
+          resolveVehicleSpawnY(spot.worldX, spot.worldZ),
+          spot.worldZ,
+        );
+        vehicle.resetPosition(startPos, spot.yawRad);
+        // 14% 登坂を含む全12地点でサスペンション接地後の実車加速を確認するため 140 step (2.33s) 走行
+        stepDrive(140, 0.9);
+        const st = vehicle.getState();
+        const travelDist = Math.hypot(st.position.x - startPos.x, st.position.z - startPos.z);
+        expect(
+          st.position.y,
+          `${id} fell into sea (y=${st.position.y.toFixed(2)})`,
+        ).toBeGreaterThan(0.35);
+        expect(
+          st.speedKmh,
+          `${id} failed to accelerate (speed=${st.speedKmh.toFixed(1)})`,
+        ).toBeGreaterThan(12);
+        expect(
+          travelDist,
+          `${id} failed to advance (dist=${travelDist.toFixed(2)})`,
+        ).toBeGreaterThan(3.5);
+      }
+
+      // 4. 連続通過・実車登坂検証（駅ホーム・七里ヶ浜浜降りスロープ上り・女坂スロープ上り）
+      const platStart = new THREE.Vector3(
+        ax - 120.0,
+        resolveVehicleSpawnY(ax - 120.0, az - 7.62),
+        az - 7.62,
+      );
+      vehicle.resetPosition(platStart, Math.atan2(-144.35, -12.54));
+      let minPlatY = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 180; i += 1) {
+        vehicle.update(1 / 60, { throttle: 0.85, brake: 0, steer: 0, handbrake: false });
+        world.step();
+        minPlatY = Math.min(minPlatY, vehicle.getState().position.y);
+      }
+      expect(vehicle.getState().position.x - ax).toBeLessThan(-130.0);
+      expect(minPlatY).toBeGreaterThan(10.7);
+
+      const beachClimbStart = new THREE.Vector3(
+        ax - 54.0,
+        resolveVehicleSpawnY(ax - 54.0, az + 27.14),
+        az + 27.14,
+      );
+      vehicle.resetPosition(beachClimbStart, Math.atan2(42.0, -4.8));
+      stepDrive(240, 1.0);
+      expect(
+        vehicle.getState().position.y,
+        `Beach ramp climb failed: start=${beachClimbStart.y.toFixed(2)}, end=${vehicle.getState().position.y.toFixed(2)}`,
+      ).toBeGreaterThan(beachClimbStart.y + 1.5);
+
+      const switchbackStart = new THREE.Vector3(
+        ax - 2010.0,
+        resolveVehicleSpawnY(ax - 2010.0, az + 696.5),
+        az + 696.5,
+      );
+      vehicle.resetPosition(switchbackStart, Math.atan2(36.0, 8.0));
+      stepDrive(240, 1.0);
+      expect(
+        vehicle.getState().position.y,
+        `Switchback climb failed: start=${switchbackStart.y.toFixed(2)}, end=${vehicle.getState().position.y.toFixed(2)}`,
+      ).toBeGreaterThan(switchbackStart.y + 1.5);
+
+      // 5. 3言語 i18n と index.html の katase_subana ボタン存在確認
+      for (const locale of SUPPORTED_LOCALES) {
+        const dict = getUiTranslations(locale);
+        expect(dict.enoshimaDriveKataseStation.length).toBeGreaterThan(0);
+        expect(dict.enoshimaDriveHint.length).toBeGreaterThan(0);
+      }
+      expect(indexHtmlRaw).toContain('data-enoshima-drive="katase_subana"');
+    } finally {
+      builder.dispose();
+      world.free();
+      setEnoshimaOpenDataForTest(null);
+    }
+  }, 25000);
 });

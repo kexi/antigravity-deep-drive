@@ -4,16 +4,23 @@ import { assetManager } from "../assets/assetManager";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
 import { logger } from "../core/logger";
 import {
+  ENOSHIMA_BEACH_RAMP_POINTS,
   ENOSHIMA_BRIDGE_SPEC,
   ENOSHIMA_COASTAL_FLOORS,
   ENOSHIMA_CROSSING_LOCAL,
   ENOSHIMA_DRIVE_DECK_PLATFORMS_REL,
   ENOSHIMA_ISLAND_DRIVE_POINTS,
+  ENOSHIMA_KATASE_STATION_ACCESS_POINTS,
+  ENOSHIMA_KATASE_TO_SUBANA_POINTS,
   ENOSHIMA_NAKAMISE_POINTS,
   ENOSHIMA_R134_EAST_CORRIDOR,
   ENOSHIMA_R134_WEST_POINTS,
+  ENOSHIMA_SHRINE_SWITCHBACK_POINTS,
+  ENOSHIMA_STATION_ACCESS_POINTS,
   ENOSHIMA_SUBANA_DORI_POINTS,
+  ENOSHIMA_SUMMIT_LOOP_POINTS,
   ENOSHIMA_TERRAIN_BOUNDS,
+  ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS,
   getEnoshimaOpenData,
   isOnEnoshimaIsland,
   sampleEnoshimaBridgeY,
@@ -140,6 +147,61 @@ export const ENOSHIMA_PHASE2_SPAWNS: Readonly<Record<string, EnoshimaSpawnTransf
     // 北岸壁プロムナード東向き（すぐ右手に係留ヨット群・赤白防波堤灯台・相模湾）
     Math.PI * 0.5,
   ),
+  // 旧歩行専用11視点 + 片瀬江ノ島駅・すばな通り連絡（全地点車両運転可能 SSOT）
+  slope_classic: makeSpawn("slope_classic", "日坂・坂道定番", 0.4, 13.01, -27.5, 0),
+  crossing_closeup: makeSpawn("crossing_closeup", "鎌倉高校前1号踏切", -1.5, 11.05, -8.5, 0),
+  r134_enoshima: makeSpawn("r134_enoshima", "R134・江の島望見", -1.5, 10.2, 15.2, -Math.PI * 0.5),
+  beach_lookback: makeSpawn(
+    "beach_lookback",
+    "七里ヶ浜海岸",
+    -18.0,
+    1.2,
+    40.0,
+    Math.atan2(Math.sin(THREE.MathUtils.degToRad(75)), -Math.cos(THREE.MathUtils.degToRad(75))),
+  ),
+  station_platform: makeSpawn(
+    "station_platform",
+    "鎌倉高校前駅ホーム",
+    -126.4,
+    11.04,
+    -8.2,
+    Math.atan2(-144.35, -12.54),
+  ),
+  katase_bridge: makeSpawn("katase_bridge", "弁天橋・片瀬", -1725.2, 4.16, -53.1, BRIDGE_YAW_RAD),
+  katase_subana: makeSpawn("katase_subana", "片瀬江ノ島駅・すばな通り", -1746.5, 2.8, -264.0, 0),
+  bronze_torii_nakamise: makeSpawn(
+    "bronze_torii_nakamise",
+    "青銅鳥居・仲見世",
+    -1900.0,
+    8.75,
+    545.0,
+    Math.atan2(-72.9, 94.3),
+  ),
+  shrine_zuishinmon: makeSpawn(
+    "shrine_zuishinmon",
+    "瑞心門・辺津宮",
+    -1995.3,
+    19.32,
+    671.4,
+    Math.atan2(-34.8, 51.3),
+  ),
+  seacandle_summit: makeSpawn(
+    "seacandle_summit",
+    "シーキャンドル展望",
+    -2102.0,
+    60.2,
+    775.0,
+    Math.atan2(-16.0, -1.0),
+  ),
+  chigogafuchi_iwaya: makeSpawn(
+    "chigogafuchi_iwaya",
+    "稚児ヶ淵・岩屋",
+    -2542.0,
+    1.85,
+    992.0,
+    Math.atan2(2.5, 14.7),
+  ),
+  yacht_harbor: makeSpawn("yacht_harbor", "ヨットハーバー西岸壁", -1548.0, 2.1, 822.0, 0),
 };
 
 const LANDMARKS_MODEL_URL = "/models/enoshima_island_landmarks.glb";
@@ -842,11 +904,16 @@ export class EnoshimaIslandBuilder {
         y = Math.min(y, junctionDeck.topY - 1.0);
       }
 
-      // 国道134号西延長・島内シーサイドドライブ道路・すばな通り下の DEM 突き抜け防止
+      // 国道134号西延長・島内シーサイドドライブ道路・すばな通り・全島連絡参道下の DEM 突き抜け防止
       for (const roadPts of [
         ENOSHIMA_R134_WEST_POINTS,
         ENOSHIMA_ISLAND_DRIVE_POINTS,
         ENOSHIMA_SUBANA_DORI_POINTS,
+        ENOSHIMA_KATASE_STATION_ACCESS_POINTS,
+        ENOSHIMA_KATASE_TO_SUBANA_POINTS,
+        ENOSHIMA_SHRINE_SWITCHBACK_POINTS,
+        ENOSHIMA_SUMMIT_LOOP_POINTS,
+        ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS,
       ]) {
         for (let rIdx = 0; rIdx < roadPts.length - 1; rIdx += 1) {
           const rA = roadPts[rIdx]!;
@@ -860,6 +927,18 @@ export class EnoshimaIslandBuilder {
               y = carveY + (y - carveY) * blend;
             }
           }
+        }
+      }
+      for (const plazaDeck of [
+        ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza,
+        ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza,
+        ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza,
+      ]) {
+        const isInPlazaCarve =
+          Math.abs(xRel - plazaDeck.cx) < plazaDeck.halfX + 6 &&
+          Math.abs(zRel - plazaDeck.cz) < plazaDeck.halfZ + 6;
+        if (isInPlazaCarve) {
+          y = Math.min(y, plazaDeck.topY - 0.85);
         }
       }
 
@@ -1801,7 +1880,8 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     );
     const bollardGeo = this.trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 0.82, 10));
     for (let i = -5; i <= 5; i += 1) {
-      if (Math.abs(i) < 1) {
+      // 中央 12m (i = -1, 0, 1) は片瀬江ノ島駅からの車両進入開口部として空ける
+      if (Math.abs(i) <= 1) {
         continue;
       }
       const bol = new THREE.Mesh(bollardGeo, metalMat);
@@ -1870,6 +1950,22 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     subana.name = "SubanaDoriStreet";
     subana.receiveShadow = true;
     this.group.add(subana);
+
+    // 片瀬江ノ島駅前広場 ↔ 大橋北詰 / すばな通り 車両連絡道路（SSOT 共有）
+    const kataseAccessGroup = new THREE.Group();
+    kataseAccessGroup.name = "KataseStationAccessRoad";
+    for (const accessPts of [
+      ENOSHIMA_KATASE_STATION_ACCESS_POINTS,
+      ENOSHIMA_KATASE_TO_SUBANA_POINTS,
+    ]) {
+      const roadMesh = new THREE.Mesh(
+        this.trackGeo(buildRibbonGeometry(accessPts, 4.2, 0.12)),
+        subanaMat,
+      );
+      roadMesh.receiveShadow = true;
+      kataseAccessGroup.add(roadMesh);
+    }
+    this.group.add(kataseAccessGroup);
   }
 
   /**
@@ -2236,33 +2332,38 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
         }
       }
 
-      // 中央の二重ステンレス手すり＋垂直支柱（14_zuishinmon_vermilion_torii.jpg）
-      for (const railOffX of [-0.08, 0.08]) {
+      // 両側縁の二重ステンレス手すり＋垂直支柱（中央を車両走行空間として開放）
+      for (const side of [-1, 1]) {
+        const edgeOff = side * (seg.halfW - 0.12);
         for (const railY of [0.82, 1.04]) {
           const rail = new THREE.Mesh(
             this.trackGeo(new THREE.CylinderGeometry(0.028, 0.028, curbLen + 0.6, 6)),
             stainlessMat,
           );
           rail.position.set(
-            (seg.from[0] + seg.to[0]) * 0.5 + sx * railOffX,
+            (seg.from[0] + seg.to[0]) * 0.5 + sx * edgeOff,
             (seg.from[1] + seg.to[1]) * 0.5 + railY,
-            (seg.from[2] + seg.to[2]) * 0.5 + sz * railOffX,
+            (seg.from[2] + seg.to[2]) * 0.5 + sz * edgeOff,
           );
           rail.rotation.order = "YXZ";
           rail.rotation.y = yaw;
           rail.rotation.x = Math.PI * 0.5 - pitch;
           this.group.add(rail);
         }
-      }
-      const postCount = Math.max(4, Math.floor(seg.stepCount / 6));
-      for (let p = 0; p <= postCount; p += 1) {
-        const t = p / postCount;
-        const post = new THREE.Mesh(
-          this.trackGeo(new THREE.CylinderGeometry(0.028, 0.032, 1.05, 6)),
-          stainlessMat,
-        );
-        post.position.set(seg.from[0] + dx * t, seg.from[1] + dy * t + 0.52, seg.from[2] + dz * t);
-        this.group.add(post);
+        const postCount = Math.max(4, Math.floor(seg.stepCount / 6));
+        for (let p = 0; p <= postCount; p += 1) {
+          const t = p / postCount;
+          const post = new THREE.Mesh(
+            this.trackGeo(new THREE.CylinderGeometry(0.028, 0.032, 1.05, 6)),
+            stainlessMat,
+          );
+          post.position.set(
+            seg.from[0] + dx * t + sx * edgeOff,
+            seg.from[1] + dy * t + 0.52,
+            seg.from[2] + dz * t + sz * edgeOff,
+          );
+          this.group.add(post);
+        }
       }
     }
 
@@ -2301,23 +2402,55 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     ryurenBase.receiveShadow = true;
     this.group.add(ryurenBase);
 
-    // サムエル・コッキング苑円形テラス（r=31..33m）の縁を貫通しないよう外周接続の2区間に分離
-    const eastApproachPts: ReadonlyArray<readonly [number, number, number]> = [
-      [COORDS.nakatsumiya[0], 60.6, COORDS.nakatsumiya[1]],
-      [COORDS.seaCandle[0] + 28.0, 59.65, COORDS.seaCandle[1] + 21.0],
-    ];
-    this.group.add(
-      new THREE.Mesh(this.trackGeo(buildRibbonGeometry(eastApproachPts, 2.8, 0.3)), nakamiseMat),
+    // 弁天橋南詰・朱鳥居広場・瑞心門辺津宮広場の平坦舗装パッド
+    const harborConcreteMat = this.trackMat(
+      createEnoshimaStandardMaterial(this.textures.harborConcrete, {
+        repeatX: 4,
+        repeatY: 4,
+        normalScaleOverride: 0.24,
+      }),
     );
-    const westRidgePts: ReadonlyArray<readonly [number, number, number]> = [
-      [COORDS.seaCandle[0] - 29.0, 59.5, COORDS.seaCandle[1] + 18.0],
-      [COORDS.yamaFutatsu[0], 44.1, COORDS.yamaFutatsu[1]],
-      [COORDS.okutsumiya[0], 39.2, COORDS.okutsumiya[1]],
-      [COORDS.ryurenBell[0], ryurenGroundY, COORDS.ryurenBell[1]],
-    ];
-    this.group.add(
-      new THREE.Mesh(this.trackGeo(buildRibbonGeometry(westRidgePts, 2.8, 0.3)), nakamiseMat),
+    for (const [name, deck] of [
+      ["BridgeSouthPlazaDeck", ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza],
+      ["VermilionToriiPlazaDeck", ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza],
+      ["ZuishinmonHetsumiyaPlazaDeck", ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza],
+    ] as const) {
+      const pad = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(deck.halfX * 2.0, 0.7, deck.halfZ * 2.0)),
+        nakamiseMat,
+      );
+      pad.name = name;
+      pad.position.set(deck.cx, deck.topY - 0.35, deck.cz);
+      pad.receiveShadow = true;
+      this.group.add(pad);
+    }
+
+    // 女坂（東側緩勾配ドライブ参道: <=20%）およびコッキング苑南弧〜西尾根〜稚児ヶ淵ドライブ道路
+    const switchbackMesh = new THREE.Mesh(
+      this.trackGeo(buildRibbonGeometry(ENOSHIMA_SHRINE_SWITCHBACK_POINTS.slice(0, 5), 3.8, 0.3)),
+      nakamiseMat,
     );
+    switchbackMesh.name = "EnoshimaShrineSwitchbackDrive";
+    switchbackMesh.receiveShadow = true;
+    this.group.add(switchbackMesh);
+
+    const summitLoopMesh = new THREE.Mesh(
+      this.trackGeo(buildRibbonGeometry(ENOSHIMA_SUMMIT_LOOP_POINTS, 3.8, 0.25)),
+      nakamiseMat,
+    );
+    summitLoopMesh.name = "EnoshimaSummitLoopDrive";
+    summitLoopMesh.receiveShadow = true;
+    this.group.add(summitLoopMesh);
+
+    const westRidgeMesh = new THREE.Mesh(
+      this.trackGeo(
+        buildRibbonGeometry(ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS.slice(0, 10), 3.8, 0.25),
+      ),
+      harborConcreteMat,
+    );
+    westRidgeMesh.name = "EnoshimaWestRidgeDrive";
+    westRidgeMesh.receiveShadow = true;
+    this.group.add(westRidgeMesh);
   }
 
   /**
@@ -2351,17 +2484,41 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
         metalnessOverride: 0.65,
       }),
     );
-    const railRing = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(30.6, 0.06, 6, 48)),
-      steelMat,
-    );
-    railRing.rotation.x = Math.PI * 0.5;
-    railRing.position.set(COORDS.seaCandle[0], 60.85, COORDS.seaCandle[1]);
-    this.group.add(railRing);
+    // 外周手すり（東入口 [0.35..0.90] および西出口 [2.30..2.85] を車両進入用に開口）
+    const railArcSpans: ReadonlyArray<readonly [number, number]> = [
+      [0.9, 2.3],
+      [2.85, Math.PI * 2 + 0.35],
+    ];
+    for (const [startA, endA] of railArcSpans) {
+      const arcSegs = Math.max(8, Math.round(((endA - startA) / (Math.PI * 2)) * 48));
+      const arcPts: THREE.Vector3[] = [];
+      for (let i = 0; i <= arcSegs; i += 1) {
+        const a = startA + ((endA - startA) * i) / arcSegs;
+        arcPts.push(
+          new THREE.Vector3(
+            COORDS.seaCandle[0] + Math.cos(a) * 30.6,
+            60.85,
+            COORDS.seaCandle[1] + Math.sin(a) * 30.6,
+          ),
+        );
+      }
+      const arcCurve = new THREE.CatmullRomCurve3(arcPts);
+      this.group.add(
+        new THREE.Mesh(
+          this.trackGeo(new THREE.TubeGeometry(arcCurve, arcSegs, 0.06, 6, false)),
+          steelMat,
+        ),
+      );
+    }
 
     const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.05, 6));
     for (let i = 0; i < 32; i += 1) {
       const a = (i / 32) * Math.PI * 2;
+      const isEastEntry = a >= 0.35 && a <= 0.9;
+      const isWestExit = a >= 2.3 && a <= 2.85;
+      if (isEastEntry || isWestExit) {
+        continue;
+      }
       const p = new THREE.Mesh(postGeo, steelMat);
       p.position.set(
         COORDS.seaCandle[0] + Math.cos(a) * 30.6,
@@ -2371,11 +2528,11 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       this.group.add(p);
     }
 
-    // 石縁花壇・植栽ベッド＋象徴的な風曲がりクロマツ位置（15_seacandle_garden.jpg 右手）
+    // 石縁花壇・植栽ベッド（東西ドライブ入口を避けて配置）＋象徴的な風曲がりクロマツ位置
     const mulchMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x3b2f24, roughness: 0.96 }),
     );
-    const bedAngles = [0.65, 2.35, 4.15];
+    const bedAngles = [-0.25, 3.35, 4.15];
     for (const a of bedAngles) {
       const bx = COORDS.seaCandle[0] + Math.cos(a) * 20.5;
       const bz = COORDS.seaCandle[1] + Math.sin(a) * 20.5;
@@ -2461,6 +2618,16 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       y += flankLift * 1.05;
       const edgeDrop = smoothstepRange(0.76, 1.04, radial);
       y -= edgeDrop * 2.4;
+      // 中央ドライブ帯（岩棚を滑らかに整地しタイヤと完全接地させる）
+      const wxRel = COORDS.chigogafuchi[0] + lx;
+      const wzRel = COORDS.chigogafuchi[1] + lz;
+      const dDriveA = distToSegment2D(wxRel, wzRel, -2522.0, 982.0, -2542.0, 992.0).dist;
+      const dDriveB = distToSegment2D(wxRel, wzRel, -2542.0, 992.0, -2539.5, 1006.7).dist;
+      const dDrive = Math.min(dDriveA, dDriveB);
+      if (dDrive < 6.0) {
+        const blend = smoothstepRange(2.5, 6.0, dDrive);
+        y = 1.82 + (y - 1.82) * blend;
+      }
       pos.setY(i, y);
     }
     shelfGeo.computeVertexNormals();
@@ -2516,11 +2683,12 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       [COORDS.iwaya[0] - 18, 2.2, COORDS.iwaya[1] - 8],
       [COORDS.iwaya[0], 2.2, COORDS.iwaya[1]],
     ];
+    // 車両が赤い欄干の間を余裕をもって走行できるよう有効幅 5.04m（halfW = 2.6m）へ拡幅
     this.group.add(
-      new THREE.Mesh(this.trackGeo(buildRibbonGeometry(walkPts, 1.9, 0.3)), bridgeMat),
+      new THREE.Mesh(this.trackGeo(buildRibbonGeometry(walkPts, 2.6, 0.3)), bridgeMat),
     );
     this.group.add(
-      new THREE.Mesh(this.trackGeo(buildBridgeGirderGeometry(walkPts, 2.0, 0.65)), bridgeMat),
+      new THREE.Mesh(this.trackGeo(buildBridgeGirderGeometry(walkPts, 2.7, 0.65)), bridgeMat),
     );
     for (let i = 0; i < walkPts.length - 1; i += 1) {
       const a = walkPts[i]!;
@@ -2538,9 +2706,9 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       for (const side of [-1, 1]) {
         const rail = new THREE.Mesh(topRailGeo, redRailMat);
         rail.position.set(
-          (a[0] + b[0]) * 0.5 + rx * side * 1.82,
+          (a[0] + b[0]) * 0.5 + rx * side * 2.52,
           (a[1] + b[1]) * 0.5 + 1.04,
-          (a[2] + b[2]) * 0.5 + rz * side * 1.82,
+          (a[2] + b[2]) * 0.5 + rz * side * 2.52,
         );
         rail.rotation.order = "YXZ";
         rail.rotation.y = yaw;
@@ -2549,9 +2717,9 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
 
         const mid = new THREE.Mesh(midRailGeo, redRailMat);
         mid.position.set(
-          (a[0] + b[0]) * 0.5 + rx * side * 1.82,
+          (a[0] + b[0]) * 0.5 + rx * side * 2.52,
           (a[1] + b[1]) * 0.5 + 0.58,
-          (a[2] + b[2]) * 0.5 + rz * side * 1.82,
+          (a[2] + b[2]) * 0.5 + rz * side * 2.52,
         );
         mid.rotation.order = "YXZ";
         mid.rotation.y = yaw;
@@ -2563,9 +2731,9 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
           const u = k / posts;
           const post = new THREE.Mesh(postGeo, redRailMat);
           post.position.set(
-            a[0] + dx * u + rx * side * 1.82,
+            a[0] + dx * u + rx * side * 2.52,
             a[1] + (b[1] - a[1]) * u + 0.52,
-            a[2] + dz * u + rz * side * 1.82,
+            a[2] + dz * u + rz * side * 2.52,
           );
           this.group.add(post);
         }
@@ -3836,6 +4004,13 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       { pts: ENOSHIMA_ISLAND_DRIVE_POINTS, carveRadiusM: 20.0 },
       { pts: ENOSHIMA_SUBANA_DORI_POINTS, carveRadiusM: 18.0 },
       { pts: ENOSHIMA_NAKAMISE_POINTS.slice(1), carveRadiusM: 12.0 },
+      { pts: ENOSHIMA_KATASE_STATION_ACCESS_POINTS, carveRadiusM: 16.0 },
+      { pts: ENOSHIMA_KATASE_TO_SUBANA_POINTS, carveRadiusM: 14.0 },
+      { pts: ENOSHIMA_SHRINE_SWITCHBACK_POINTS, carveRadiusM: 14.0 },
+      { pts: ENOSHIMA_SUMMIT_LOOP_POINTS, carveRadiusM: 14.0 },
+      { pts: ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS, carveRadiusM: 14.0 },
+      { pts: ENOSHIMA_BEACH_RAMP_POINTS, carveRadiusM: 12.0 },
+      { pts: ENOSHIMA_STATION_ACCESS_POINTS, carveRadiusM: 12.0 },
     ];
     const sampleCarvedPhysicsY = (
       xRel: number,
@@ -4034,7 +4209,7 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       );
       registerCol(world.createCollider(slabDesc.setFriction(0.85), body), "drivable");
 
-      // 江の島大橋（車道中心 +6.5m, 幅 ±5.8m → +0.7m..+12.3m）両側の転落防止ガード（弁天橋歩行者通路 -12.6m..-3.0m は開放）
+      // 江の島大橋（車道中心 +6.5m, 幅 ±5.8m → +0.7m..+12.3m）両側の転落防止ガード
       for (const railLatOffset of [0.85, 12.15]) {
         const railDesc = applyQuatIfSupported(
           rapier.ColliderDesc.cuboid(0.25, 0.75, segLen * 0.54).setTranslation(
@@ -4045,6 +4220,21 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
           quat,
         );
         registerCol(world.createCollider(railDesc.setFriction(0.35), body), "obstacle");
+      }
+      // 弁天橋（歩行者/車両兼用デッキ -12.45..-3.15m）両側の転落防止ガード（南北端は接続開放）
+      const isMiddleBridgeSeg = i >= 1 && i <= deckSegs - 2;
+      if (isMiddleBridgeSeg) {
+        for (const railLatOffset of [-12.45, -3.15]) {
+          const railDesc = applyQuatIfSupported(
+            rapier.ColliderDesc.cuboid(0.25, 0.75, segLen * 0.54).setTranslation(
+              cx + BRIDGE_EAST_X * railLatOffset,
+              yMid + 0.75,
+              cz + BRIDGE_EAST_Z * railLatOffset,
+            ),
+            quat,
+          );
+          registerCol(world.createCollider(railDesc.setFriction(0.35), body), "obstacle");
+        }
       }
     }
 
@@ -4127,10 +4317,37 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       }
     };
 
-    addRoadRibbonColliders(ENOSHIMA_R134_WEST_POINTS, 7.2, [6.95, -6.95], (_segIdx, mx, mz) => {
+    addRoadRibbonColliders(ENOSHIMA_R134_WEST_POINTS, 7.2, [6.95, -6.95], (segIdx, mx, mz) => {
+      // segIdx === 0 は鎌倉高校前駅西スロープ合流区間のため北側ガードを外側で別処理
       const distToJunction = Math.hypot(mx - junctionDeck.cx, mz - junctionDeck.cz);
-      return distToJunction < 42.0;
+      return segIdx === 0 || distToJunction < 42.0;
     });
+    // segIdx === 0 の海側（+6.95m）ガードのみ維持し、北側の駅連絡スロープ進入を開放する
+    {
+      const a0 = ENOSHIMA_R134_WEST_POINTS[0]!;
+      const b0 = ENOSHIMA_R134_WEST_POINTS[1]!;
+      const dx0 = b0[0] - a0[0];
+      const dy0 = b0[1] - a0[1];
+      const dz0 = b0[2] - a0[2];
+      const len0 = Math.hypot(dx0, dz0);
+      if (len0 >= 1e-3) {
+        const yaw0 = Math.atan2(dx0, dz0);
+        const pitch0 = Math.atan2(dy0, len0);
+        euler.set(-pitch0, yaw0, 0, "YXZ");
+        quat.setFromEuler(euler);
+        const lx0 = dz0 / len0;
+        const lz0 = -dx0 / len0;
+        const guardDesc = applyQuatIfSupported(
+          rapier.ColliderDesc.cuboid(0.28, 0.75, Math.max(1.0, len0 * 0.5 - 1.6)).setTranslation(
+            (a0[0] + b0[0]) * 0.5 + lx0 * 6.95,
+            (a0[1] + b0[1]) * 0.5 + 0.75,
+            (a0[2] + b0[2]) * 0.5 + lz0 * 6.95,
+          ),
+          quat,
+        );
+        registerCol(world.createCollider(guardDesc.setFriction(0.35), body), "obstacle");
+      }
+    }
 
     // 5. 島内シーサイドドライブ道路（江の島大橋南詰 → えのすぱ駐車場 → 湘南港ヨットハーバー）
     addRoadRibbonColliders(
@@ -4146,6 +4363,56 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     // 車道へ 0.8m 高い参道スロープが被さって走行を妨げるのを防ぐため。
     addRoadRibbonColliders(ENOSHIMA_SUBANA_DORI_POINTS, 5.2, []);
     addRoadRibbonColliders(ENOSHIMA_NAKAMISE_POINTS.slice(1), 3.8, []);
+    // 弁天橋南詰西側 → 青銅鳥居アプローチ（ENOSHIMA_ISLAND_DRIVE_POINTS の西側 13m を通り車道と干渉しない）
+    addRoadRibbonColliders(
+      [
+        [-1888.0, 3.52, 492.0],
+        [-1900.0, 8.75, 545.0],
+        [-1904.3, 9.25, 550.4],
+      ],
+      3.8,
+      [],
+    );
+    addRoadRibbonColliders(ENOSHIMA_KATASE_STATION_ACCESS_POINTS, 4.8, []);
+    addRoadRibbonColliders(ENOSHIMA_KATASE_TO_SUBANA_POINTS, 4.4, []);
+    addRoadRibbonColliders(ENOSHIMA_SHRINE_SWITCHBACK_POINTS, 4.2, []);
+    // 朱鳥居 → 瑞心門の直接石段（踏み入れ時の落下防止・下り補助スロープ）
+    addRoadRibbonColliders(
+      [
+        [COORDS.vermilionTorii[0], 23.5, COORDS.vermilionTorii[1]],
+        [COORDS.zuishinmon[0], 45.8, COORDS.zuishinmon[1]],
+      ],
+      3.6,
+      [],
+    );
+    addRoadRibbonColliders(ENOSHIMA_SUMMIT_LOOP_POINTS, 4.4, []);
+    addRoadRibbonColliders(ENOSHIMA_WEST_RIDGE_CHIGOGAFUCHI_POINTS, 4.0, []);
+
+    // 5c. 片瀬駅前広場・弁天橋南詰・朱鳥居・瑞心門辺津宮・稚児ヶ淵・コッキング苑円形テラスの平坦走行デッキ
+    for (const plazaDeck of [
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.kataseStationPlaza,
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.bridgeSouthPlaza,
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.vermilionToriiPlaza,
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.zuishinmonHetsumiyaPlaza,
+      ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.chigogafuchiRockShelf,
+    ]) {
+      registerCol(
+        world.createCollider(
+          rapier.ColliderDesc.cuboid(plazaDeck.halfX, 0.5, plazaDeck.halfZ)
+            .setTranslation(plazaDeck.cx, plazaDeck.topY - 0.5, plazaDeck.cz)
+            .setFriction(0.9),
+          body,
+        ),
+        "drivable",
+      );
+    }
+    const gardenTerraceDesc = hasCylinderDesc
+      ? rapier.ColliderDesc.cylinder(0.6, 31.0)
+      : rapier.ColliderDesc.cuboid(26.0, 0.6, 26.0);
+    gardenTerraceDesc
+      .setTranslation(COORDS.seaCandle[0], 59.8 - 0.6, COORDS.seaCandle[1])
+      .setFriction(0.9);
+    registerCol(world.createCollider(gardenTerraceDesc, body), "drivable");
 
     // 6. えのすぱ駐車場スラブ + 湘南港ヨットハーバー北/西岸壁スラブ + 岸壁転落防止ガード
     const spaDeck = ENOSHIMA_DRIVE_DECK_PLATFORMS_REL.spaParking;

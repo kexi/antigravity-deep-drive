@@ -7,6 +7,8 @@
  */
 
 export const DATA_CONSENT_STORAGE_ID = "antigravity_deep_drive_data_consent_v1";
+export const DATA_CONSENT_HANDOFF_STORAGE_ID = "antigravity_deep_drive_consent_handoff_v1";
+export const DATA_CONSENT_FALLBACK_QUERY_KEY = "_consent";
 
 export type ConsentLocale = "ja" | "en" | "zh";
 export type DataConsentDecision = "accepted" | "cancelled";
@@ -212,12 +214,228 @@ function safeGetLocalStorage(): Storage | null {
   }
 }
 
+function safeGetSessionStorage(): Storage | null {
+  try {
+    return typeof window !== "undefined" ? window.sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
 function isTruthyQueryFlag(raw: string | null): boolean {
   if (raw === null) {
     return false;
   }
   const normalized = raw.trim().toLowerCase();
   return normalized === "" || normalized === "1" || normalized === "true" || normalized === "on";
+}
+
+function isFalsyQueryFlag(raw: string | null): boolean {
+  if (raw === null) {
+    return false;
+  }
+  const normalized = raw.trim().toLowerCase();
+  return (
+    normalized === "0" || normalized === "false" || normalized === "off" || normalized === "no"
+  );
+}
+
+/**
+ * URL クエリに強制確認再表示フラグ (`?confirmData=1` / `?dataConfirm=1`) が含まれるか判定する。
+ */
+export function isForceConfirmDataQuery(search?: string): boolean {
+  const rawSearch = search ?? (typeof window !== "undefined" ? window.location.search : "");
+  const hasSearch = rawSearch.trim().length > 0;
+  if (!hasSearch) {
+    return false;
+  }
+  const normalizedSearch = rawSearch.startsWith("?") ? rawSearch : `?${rawSearch}`;
+  const params = new URLSearchParams(normalizedSearch);
+  return (
+    isTruthyQueryFlag(params.get("confirmData")) || isTruthyQueryFlag(params.get("dataConfirm"))
+  );
+}
+
+/**
+ * 確認ページで同意した直後に 1 回限りの遷移ハンドオフトークンを sessionStorage へ保存する。
+ */
+export function markConsentHandoff(sessionStorage?: Pick<Storage, "setItem"> | null): boolean {
+  const targetStorage =
+    sessionStorage !== undefined
+      ? sessionStorage
+      : typeof window !== "undefined"
+        ? safeGetSessionStorage()
+        : null;
+  if (!targetStorage) {
+    return false;
+  }
+  try {
+    targetStorage.setItem(DATA_CONSENT_HANDOFF_STORAGE_ID, "1");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 本体ページ（drive.html）起動時に 1 回限りの遷移ハンドオフトークンを消費する。
+ */
+export function consumeConsentHandoff(
+  sessionStorage?: Pick<Storage, "getItem" | "removeItem"> | null,
+): boolean {
+  const targetStorage =
+    sessionStorage !== undefined
+      ? sessionStorage
+      : typeof window !== "undefined"
+        ? safeGetSessionStorage()
+        : null;
+  if (!targetStorage) {
+    return false;
+  }
+  try {
+    const token = targetStorage.getItem(DATA_CONSENT_HANDOFF_STORAGE_ID);
+    const hasToken = token === "1";
+    if (!hasToken) {
+      return false;
+    }
+    targetStorage.removeItem(DATA_CONSENT_HANDOFF_STORAGE_ID);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * シミュレーター本体ページ（drive.html）の読み込みを許可できるか判定する。
+ */
+export function hasDrivePageConsent(options?: {
+  search?: string;
+  localStorage?: Pick<Storage, "getItem"> | null;
+  sessionStorage?: Pick<Storage, "getItem" | "removeItem"> | null;
+}): boolean {
+  const rawSearch =
+    options?.search ?? (typeof window !== "undefined" ? window.location.search : "");
+  const isForced = isForceConfirmDataQuery(rawSearch);
+  if (isForced) {
+    return false;
+  }
+  const hasPersistentConsent = hasStoredDataConsent(options?.localStorage);
+  if (hasPersistentConsent) {
+    return true;
+  }
+  const hasHandoff = consumeConsentHandoff(options?.sessionStorage);
+  if (hasHandoff) {
+    return true;
+  }
+  const hasSearch = rawSearch.trim().length > 0;
+  if (!hasSearch) {
+    return false;
+  }
+  const normalizedSearch = rawSearch.startsWith("?") ? rawSearch : `?${rawSearch}`;
+  const params = new URLSearchParams(normalizedSearch);
+  return isTruthyQueryFlag(params.get(DATA_CONSENT_FALLBACK_QUERY_KEY));
+}
+
+export interface ConsentLocationLike {
+  pathname: string;
+  search?: string;
+  hash?: string;
+}
+
+/**
+ * 確認ページ（index.html）または SPA サブルート（`/boost`, `/asset-manager` 等）から
+ * シミュレーター本体ページ（`drive.html`）への遷移 URL を構築する。
+ */
+export function buildDrivePageUrl(
+  locationLike: ConsentLocationLike,
+  options?: {
+    locale?: ConsentLocale;
+    includeLocaleParam?: boolean;
+    fallbackConsentParam?: boolean;
+  },
+): string {
+  const rawPath = locationLike.pathname || "/";
+  const normalizedPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+  const lowerPath = normalizedPath.toLowerCase();
+
+  let hasBoostSegment = false;
+  let hasAssetsSegment = false;
+  let baseDir = normalizedPath;
+
+  const stripSuffixPatterns: ReadonlyArray<{
+    regex: RegExp;
+    boost?: boolean;
+    assets?: boolean;
+  }> = [
+    { regex: /\/boost\/assets(?:\/index\.html|\/)?$/i, boost: true, assets: true },
+    { regex: /\/boost(?:\/index\.html|\/)?$/i, boost: true },
+    { regex: /\/asset-manager(?:\/index\.html|\/)?$/i, assets: true },
+    { regex: /\/assets(?:\/index\.html|\/)?$/i, assets: true },
+    { regex: /\/index\.html$/i },
+    { regex: /\/drive\.html$/i },
+  ];
+
+  for (const entry of stripSuffixPatterns) {
+    if (entry.regex.test(lowerPath)) {
+      baseDir = normalizedPath.replace(entry.regex, "");
+      hasBoostSegment = Boolean(entry.boost);
+      hasAssetsSegment = Boolean(entry.assets);
+      break;
+    }
+  }
+
+  if (!baseDir.endsWith("/")) {
+    baseDir = `${baseDir}/`;
+  }
+  const drivePath = `${baseDir}drive.html`;
+
+  const rawSearch = locationLike.search ?? "";
+  const normalizedSearch = rawSearch.startsWith("?") ? rawSearch : rawSearch ? `?${rawSearch}` : "";
+  const params = new URLSearchParams(normalizedSearch);
+
+  // 無限リダイレクト防止のため強制再確認クエリは必ず除去する
+  params.delete("confirmData");
+  params.delete("dataConfirm");
+
+  if (hasBoostSegment && !isFalsyQueryFlag(params.get("boost")) && !params.has("boost")) {
+    params.set("boost", "1");
+  }
+  if (hasAssetsSegment && !isFalsyQueryFlag(params.get("assets")) && !params.has("assets")) {
+    params.set("assets", "1");
+  }
+  if (options?.includeLocaleParam && options.locale) {
+    params.set("lang", options.locale);
+  }
+  if (options?.fallbackConsentParam) {
+    params.set(DATA_CONSENT_FALLBACK_QUERY_KEY, "1");
+  } else {
+    params.delete(DATA_CONSENT_FALLBACK_QUERY_KEY);
+  }
+
+  const nextSearch = params.toString();
+  const hash = locationLike.hash ?? "";
+  return `${drivePath}${nextSearch ? `?${nextSearch}` : ""}${hash}`;
+}
+
+/**
+ * 未同意で `drive.html` に直接アクセスされた際に戻す確認専用ページ（`index.html`）URL を構築する。
+ */
+export function buildConsentGateUrl(locationLike: ConsentLocationLike): string {
+  const rawPath = locationLike.pathname || "/";
+  const normalizedPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+  let gatePath = normalizedPath.replace(/drive\.html$/i, "");
+  if (!gatePath.endsWith("/")) {
+    gatePath = `${gatePath}/`;
+  }
+
+  const rawSearch = locationLike.search ?? "";
+  const normalizedSearch = rawSearch.startsWith("?") ? rawSearch : rawSearch ? `?${rawSearch}` : "";
+  const params = new URLSearchParams(normalizedSearch);
+  params.delete(DATA_CONSENT_FALLBACK_QUERY_KEY);
+
+  const nextSearch = params.toString();
+  const hash = locationLike.hash ?? "";
+  return `${gatePath}${nextSearch ? `?${nextSearch}` : ""}${hash}`;
 }
 
 /**
@@ -230,16 +448,9 @@ export function shouldShowDataConsentDialog(options?: {
   search?: string;
   storage?: Pick<Storage, "getItem"> | null;
 }): boolean {
-  const search = options?.search ?? (typeof window !== "undefined" ? window.location.search : "");
-  const hasSearch = search.trim().length > 0;
-  if (hasSearch) {
-    const normalizedSearch = search.startsWith("?") ? search : `?${search}`;
-    const params = new URLSearchParams(normalizedSearch);
-    const forceShow =
-      isTruthyQueryFlag(params.get("confirmData")) || isTruthyQueryFlag(params.get("dataConfirm"));
-    if (forceShow) {
-      return true;
-    }
+  const forceShow = isForceConfirmDataQuery(options?.search);
+  if (forceShow) {
+    return true;
   }
   return !hasStoredDataConsent(options?.storage);
 }

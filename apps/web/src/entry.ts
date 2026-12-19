@@ -1,11 +1,17 @@
-import { getDataConsentCopy, requestStartupDataConsent } from "./core/dataConsentGate";
+import {
+  buildDrivePageUrl,
+  hasStoredDataConsent,
+  markConsentHandoff,
+  requestStartupDataConsent,
+} from "./core/dataConsentGate";
 
 /**
- * 超軽量エントリポイント。
- * 1. 大容量データ通信の確認ダイアログでユーザー同意を取得する（未同意時は一切の 3D/WASM/地図通信を発生させない）。
- * 2. 同意後に初めて `./main`（Three.js / Rapier WASM / PLATEAU 3D Tiles / GSI タイル等）を動的 import して起動する。
+ * 確認専用ページ（index.html）の超軽量エントリポイント。
+ * Why `main.ts` を動的 import すらしないか:
+ * ビルドグラフから Three.js / Rapier WASM / React / 3D シミュレーター本体を物理的に切り離し、
+ * 初回アクセス時は大容量通信の確認画面を最速・最小バイトで一番最初に表示するため。
  */
-async function startEntry(): Promise<void> {
+async function startConsentGatePage(): Promise<void> {
   if (typeof document === "undefined") {
     return;
   }
@@ -16,40 +22,14 @@ async function startEntry(): Promise<void> {
     return;
   }
 
-  const titleScreenOverlay = document.getElementById("title-screen-overlay");
-  const loadingStatusText = document.getElementById("loading-status-text");
-  const loadingPercentText = document.getElementById("loading-percent-text");
-  const loadingProgressFill = document.getElementById("loading-progress-fill");
-  const loadingRetryBtn = document.getElementById("loading-retry-btn") as HTMLButtonElement | null;
-
-  const copy = getDataConsentCopy(outcome.locale);
-  titleScreenOverlay?.classList.remove("is-hidden");
-  titleScreenOverlay?.setAttribute("aria-hidden", "false");
-  if (loadingStatusText) {
-    loadingStatusText.textContent = copy.loadingEngineText;
-  }
-  if (loadingPercentText) {
-    loadingPercentText.textContent = "5%";
-  }
-  if (loadingProgressFill) {
-    loadingProgressFill.style.width = "5%";
-  }
-
-  try {
-    const { bootstrapApp } = await import("./main");
-    await bootstrapApp({ initialLocaleOverride: outcome.locale });
-  } catch (err) {
-    console.error("[entry] Failed to load simulator runtime:", err);
-    if (loadingStatusText) {
-      loadingStatusText.textContent = copy.loadErrorText;
-    }
-    if (loadingRetryBtn) {
-      loadingRetryBtn.classList.add("is-visible");
-      loadingRetryBtn.onclick = () => {
-        window.location.reload();
-      };
-    }
-  }
+  const hasSavedHandoff = markConsentHandoff();
+  const hasPersistentConsent = hasStoredDataConsent();
+  const driveUrl = buildDrivePageUrl(window.location, {
+    locale: outcome.locale,
+    includeLocaleParam: outcome.wasPrompted,
+    fallbackConsentParam: !hasSavedHandoff && !hasPersistentConsent,
+  });
+  window.location.replace(driveUrl);
 }
 
-void startEntry();
+void startConsentGatePage();

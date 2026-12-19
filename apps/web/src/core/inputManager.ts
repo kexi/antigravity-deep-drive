@@ -781,7 +781,10 @@ export class InputManager {
     if (isMissingDoc) {
       return false;
     }
-    return document.querySelector("dialog[open]") !== null;
+    const hasNativeDialogOpen = document.querySelector("dialog[open]") !== null;
+    const hasShareModalOpen =
+      document.querySelector("#share-location-modal:not(.is-hidden)") !== null;
+    return hasNativeDialogOpen || hasShareModalOpen;
   }
 
   private isTitleScreenOverlayOpen(): boolean {
@@ -789,10 +792,7 @@ export class InputManager {
     if (isMissingDoc) {
       return false;
     }
-    return (
-      document.querySelector("#title-screen-overlay:not(.is-hidden)") !== null ||
-      document.querySelector("#data-consent-overlay:not(.is-hidden)") !== null
-    );
+    return document.querySelector("#title-screen-overlay:not(.is-hidden)") !== null;
   }
 
   /**

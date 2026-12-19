@@ -4,7 +4,9 @@ import { assetManager } from "../assets/assetManager";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
 import { logger } from "../core/logger";
 import {
+  ENOSHIMA_BEACH_RAMP_POINTS,
   ENOSHIMA_CROSSING_LOCAL,
+  ENOSHIMA_STATION_ACCESS_POINTS,
   getEnoshimaOpenData,
   sampleEnoshimaTerrainY,
 } from "../openData/enoshimaTerrain";
@@ -718,35 +720,105 @@ export class EnoshimaSceneBuilder {
     coping.receiveShadow = true;
     this.group.add(coping);
 
-    // 砂浜へ降りるコンクリート階段（07_r134_lookback_crossing.jpg 準拠: 西側・東側）
-    const stairCenters = [-16.0, 28.0];
-    const stepCount = 24;
+    // 砂浜へ降りるアクセス構造（東側: 歩行者コンクリート階段、西側: 車両走行可能な海岸アクセススロープ）
     const stepMat = this.trackMat(
       createEnoshimaStandardMaterial(this.textures.retainingConcrete, { repeatX: 2, repeatY: 1 }),
     );
     const stepGeo = this.trackGeo(new THREE.BoxGeometry(3.8, 0.34, 0.56));
     const railGeo = this.trackGeo(new THREE.CylinderGeometry(0.032, 0.032, slantLen + 0.6, 8));
 
-    for (const sx of stairCenters) {
-      const stairGroup = new THREE.Group();
-      stairGroup.name = `BeachAccessStairs_${sx}`;
-      for (let i = 0; i < stepCount; i += 1) {
-        const t = i / (stepCount - 1);
-        const step = new THREE.Mesh(stepGeo, stepMat);
-        step.position.set(sx, 10.0 - t * 7.6, 20.4 + t * 5.2);
-        step.receiveShadow = true;
-        step.castShadow = true;
-        stairGroup.add(step);
-      }
-      // 両側亜鉛めっき手すり
-      for (const side of [-1.75, 1.75]) {
-        const rail = new THREE.Mesh(railGeo, galvMat);
-        rail.position.set(sx + side, 7.15, 23.0);
-        rail.rotation.x = -Math.atan2(5.2, 7.6);
-        stairGroup.add(rail);
-      }
-      this.group.add(stairGroup);
+    const eastStairGroup = new THREE.Group();
+    eastStairGroup.name = "BeachAccessStairs_28";
+    const stepCount = 24;
+    for (let i = 0; i < stepCount; i += 1) {
+      const t = i / (stepCount - 1);
+      const step = new THREE.Mesh(stepGeo, stepMat);
+      step.position.set(28.0, 10.0 - t * 7.6, 20.4 + t * 5.2);
+      step.receiveShadow = true;
+      step.castShadow = true;
+      eastStairGroup.add(step);
     }
+    for (const side of [-1.75, 1.75]) {
+      const rail = new THREE.Mesh(railGeo, galvMat);
+      rail.position.set(28.0 + side, 7.15, 23.0);
+      rail.rotation.x = -Math.atan2(5.2, 7.6);
+      eastStairGroup.add(rail);
+    }
+    this.group.add(eastStairGroup);
+
+    // 西側（xRel = -16.0 → -58.0）コンクリート製・海岸アクセススロープ（勾配 <= 16.9%）
+    const rampGroup = new THREE.Group();
+    rampGroup.name = "ShichirigahamaBeachRamp";
+    const rampDeckMat = this.trackMat(
+      createEnoshimaStandardMaterial(this.textures.retainingConcrete, {
+        repeatX: 1,
+        repeatY: 8,
+        colorOverride: 0x9aa0a6,
+        roughnessOverride: 0.9,
+        normalScaleOverride: 0.2,
+      }),
+    );
+    const rampSegCount = 2; // [-16,10.2,18] -> [-16,9.5,22.8] -> [-58,2.35,27.6]
+    const rampHalfW = 2.7;
+    for (let i = 0; i < rampSegCount; i += 1) {
+      const a = ENOSHIMA_BEACH_RAMP_POINTS[i]!;
+      const b = ENOSHIMA_BEACH_RAMP_POINTS[i + 1]!;
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const dz = b[2] - a[2];
+      const horizLen = Math.hypot(dx, dz);
+      const fullLen = Math.hypot(horizLen, dy);
+      const yaw = Math.atan2(dx, dz);
+      const pitch = Math.atan2(dy, horizLen);
+      const mx = (a[0] + b[0]) * 0.5;
+      const my = (a[1] + b[1]) * 0.5;
+      const mz = (a[2] + b[2]) * 0.5;
+      const rx = -dz / horizLen;
+      const rz = dx / horizLen;
+
+      // 厚肉デッキと下部擁壁スカート（護岸傾斜とのすき間・宙浮きを視覚的にゼロ化）
+      const deckMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(rampHalfW * 2.0, 0.55, fullLen + 0.8)),
+        rampDeckMat,
+      );
+      deckMesh.position.set(mx, my - 0.275, mz);
+      deckMesh.rotation.order = "YXZ";
+      deckMesh.rotation.y = yaw;
+      deckMesh.rotation.x = -pitch;
+      deckMesh.receiveShadow = true;
+      deckMesh.castShadow = true;
+      rampGroup.add(deckMesh);
+
+      const supportHeight = Math.max(1.2, my + 0.5);
+      const supportMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(rampHalfW * 2.0 - 0.2, supportHeight, horizLen + 0.4)),
+        wallMat,
+      );
+      supportMesh.position.set(mx, my - supportHeight * 0.5 - 0.35, mz);
+      supportMesh.rotation.y = yaw;
+      supportMesh.receiveShadow = true;
+      supportMesh.castShadow = true;
+      rampGroup.add(supportMesh);
+
+      // 左右低縁石
+      for (const side of [-1, 1]) {
+        const curb = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(0.28, 0.32, fullLen + 0.6)),
+          wallMat,
+        );
+        curb.position.set(
+          mx + rx * side * (rampHalfW - 0.12),
+          my + 0.14,
+          mz + rz * side * (rampHalfW - 0.12),
+        );
+        curb.rotation.order = "YXZ";
+        curb.rotation.y = yaw;
+        curb.rotation.x = -pitch;
+        curb.castShadow = true;
+        rampGroup.add(curb);
+      }
+    }
+    this.group.add(rampGroup);
   }
 
   /**
@@ -766,10 +838,10 @@ export class EnoshimaSceneBuilder {
     const dummy = new THREE.Object3D();
 
     for (let x = -220; x <= 220; x += 2.6 + rng() * 1.4) {
-      // 階段出口を塞がない
-      const nearWestStairs = x > -20.5 && x < -11.5;
+      // 階段出口・西側海岸アクセススロープ領域 (-64..-10) を塞がない
+      const isOnWestBeachRamp = x >= -64.0 && x <= -10.0;
       const nearEastStairs = x > 23.5 && x < 32.5;
-      if (nearWestStairs || nearEastStairs) {
+      if (isOnWestBeachRamp || nearEastStairs) {
         continue;
       }
       const rows = rng() < 0.55 ? 2 : 1;
@@ -1708,12 +1780,46 @@ export class EnoshimaSceneBuilder {
         this.trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 8)),
         shelterRoofMat,
       );
-      col.position.set(px, 2.2, 0.9);
+      col.position.set(px, 2.2, 1.45);
       shelterGroup.add(col);
     }
     this.stationFallbackShelter = shelterGroup;
     platGroup.add(shelterGroup);
     this.group.add(platGroup);
+
+    // 東西の R134 ↔ 鎌倉高校前駅ホーム 連絡スロープ（勾配 3.5%〜4.3%）
+    const accessRampGroup = new THREE.Group();
+    accessRampGroup.name = "KamakuraKokoMaeStationAccessRamp";
+    const rampAsphaltMat = this.trackMat(
+      createEnoshimaStandardMaterial(this.textures.asphalt, { normalScaleOverride: 0.16 }),
+    );
+    const rampSegments: ReadonlyArray<readonly [number, number]> = [
+      [0, 1],
+      [3, 4],
+    ];
+    for (const [startIdx, endIdx] of rampSegments) {
+      const a = ENOSHIMA_STATION_ACCESS_POINTS[startIdx]!;
+      const b = ENOSHIMA_STATION_ACCESS_POINTS[endIdx]!;
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const dz = b[2] - a[2];
+      const horizLen = Math.hypot(dx, dz);
+      const fullLen = Math.hypot(horizLen, dy);
+      const yaw = Math.atan2(dx, dz);
+      const pitch = Math.atan2(dy, horizLen);
+      const rampMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(5.2, 0.5, fullLen + 0.8)),
+        rampAsphaltMat,
+      );
+      rampMesh.position.set((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 - 0.25, (a[2] + b[2]) * 0.5);
+      rampMesh.rotation.order = "YXZ";
+      rampMesh.rotation.y = yaw;
+      rampMesh.rotation.x = -pitch;
+      rampMesh.receiveShadow = true;
+      rampMesh.castShadow = true;
+      accessRampGroup.add(rampMesh);
+    }
+    this.group.add(accessRampGroup);
   }
 
   /**
@@ -2659,6 +2765,16 @@ export class EnoshimaSceneBuilder {
         if (isUnderR134Slab || isEastOrWestCliffRoadEdge) {
           y = Math.min(y, ROUTE134_ROAD_Y - 0.35);
         }
+        // 鎌倉高校前駅ホーム・連絡スロープ下および西側浜降りスロープ下の突き出し防止
+        const isUnderStationAccess =
+          xRel >= -188.0 && xRel <= -102.0 && zRel >= -15.0 && zRel <= 6.0;
+        if (isUnderStationAccess) {
+          y = Math.min(y, 9.8);
+        }
+        const isUnderBeachRamp = xRel >= -70.0 && xRel <= -8.0 && zRel >= 18.0 && zRel <= 34.0;
+        if (isUnderBeachRamp) {
+          y = Math.min(y, 1.5);
+        }
         const idx = j * (segX + 1) + i;
         verts[idx * 3 + 0] = xRel;
         verts[idx * 3 + 1] = y;
@@ -2703,10 +2819,10 @@ export class EnoshimaSceneBuilder {
       }
     };
 
-    // 護岸手すり落下防止コライダー（階段開口部は開放）
+    // 護岸手すり落下防止コライダー（西側浜降りスロープ 8m 開口・東側階段開口は開放）
     const guardSpans: ReadonlyArray<readonly [number, number]> = [
-      [-180, -18.5],
-      [-13.5, 25.5],
+      [-180, -20.0],
+      [-12.0, 25.5],
       [30.5, 180],
     ];
     for (const [x0, x1] of guardSpans) {
@@ -2765,6 +2881,53 @@ export class EnoshimaSceneBuilder {
       ),
       "obstacle",
     );
+
+    // 鎌倉高校前駅ホーム連絡スロープ & 七里ヶ浜浜降りスロープ連続コライダー（friction 0.90）
+    const rampQuat = new THREE.Quaternion();
+    const rampEuler = new THREE.Euler();
+    const hasCylinderDesc = typeof rapier.ColliderDesc.cylinder === "function";
+    const addLocalDrivableRibbon = (
+      pts: ReadonlyArray<readonly [number, number, number]>,
+      halfWidthM: number,
+    ): void => {
+      const slabHalfHeight = 0.45;
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const a = pts[i]!;
+        const b = pts[i + 1]!;
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const dz = b[2] - a[2];
+        const len = Math.hypot(dx, dz);
+        if (len < 1e-3) {
+          continue;
+        }
+        const yaw = Math.atan2(dx, dz);
+        const pitch = Math.atan2(dy, len);
+        rampEuler.set(-pitch, yaw, 0, "YXZ");
+        rampQuat.setFromEuler(rampEuler);
+        const desc = rapier.ColliderDesc.cuboid(halfWidthM, slabHalfHeight, len * 0.52)
+          .setTranslation(
+            (a[0] + b[0]) * 0.5,
+            (a[1] + b[1]) * 0.5 - slabHalfHeight,
+            (a[2] + b[2]) * 0.5,
+          )
+          .setFriction(0.9);
+        if (typeof desc.setRotation === "function") {
+          desc.setRotation({ x: rampQuat.x, y: rampQuat.y, z: rampQuat.z, w: rampQuat.w });
+        }
+        registerLocalCol(world.createCollider(desc, body), "drivable");
+      }
+      for (let i = 1; i < pts.length - 1; i += 1) {
+        const v = pts[i]!;
+        const jointDesc = hasCylinderDesc
+          ? rapier.ColliderDesc.cylinder(slabHalfHeight, halfWidthM)
+          : rapier.ColliderDesc.cuboid(halfWidthM, slabHalfHeight, halfWidthM);
+        jointDesc.setTranslation(v[0], v[1] - slabHalfHeight, v[2]).setFriction(0.9);
+        registerLocalCol(world.createCollider(jointDesc, body), "drivable");
+      }
+    };
+    addLocalDrivableRibbon(ENOSHIMA_STATION_ACCESS_POINTS, 2.8);
+    addLocalDrivableRibbon(ENOSHIMA_BEACH_RAMP_POINTS, 3.2);
 
     this.islandBuilder.attachPhysics(world, rapier);
     logger.info("enoshimaScene", "physics.attached", "Attached Enoshima coastal Rapier colliders", {

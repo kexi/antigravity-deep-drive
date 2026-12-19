@@ -33,7 +33,7 @@ export function GpsStatusBar({ gps, onCopy }: GpsStatusBarProps) {
       {gps.roadName ? <span className="react-gps-road">{gps.roadName}</span> : null}
       {onCopy ? (
         <button type="button" className="hud-btn" onClick={onCopy}>
-          Copy GPS
+          Share URL
         </button>
       ) : null}
     </div>

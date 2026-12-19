@@ -181,17 +181,28 @@ function getEnoshimaDriveWarpSpots(): Record<
   AppEnoshimaDriveSpotId,
   { xRel: number; zRel: number; yawRad: number }
 > {
-  const kamakura = ENOSHIMA_PHASE2_SPAWNS.r134_kamakura!;
-  const koshigoe = ENOSHIMA_PHASE2_SPAWNS.r134_koshigoe!;
-  const ohashi = ENOSHIMA_PHASE2_SPAWNS.enoshima_ohashi_mid!;
-  const parking = ENOSHIMA_PHASE2_SPAWNS.enoshima_spa_parking!;
-  const harbor = ENOSHIMA_PHASE2_SPAWNS.enoshima_harbor!;
+  const pick = (key: string): { xRel: number; zRel: number; yawRad: number } => {
+    const s = ENOSHIMA_PHASE2_SPAWNS[key]!;
+    return { xRel: s.xRel, zRel: s.zRel, yawRad: s.yawRad };
+  };
   return {
-    r134_kamakura: { xRel: kamakura.xRel, zRel: kamakura.zRel, yawRad: kamakura.yawRad },
-    r134_koshigoe: { xRel: koshigoe.xRel, zRel: koshigoe.zRel, yawRad: koshigoe.yawRad },
-    enoshima_ohashi: { xRel: ohashi.xRel, zRel: ohashi.zRel, yawRad: ohashi.yawRad },
-    enoshima_parking: { xRel: parking.xRel, zRel: parking.zRel, yawRad: parking.yawRad },
-    enoshima_harbor: { xRel: harbor.xRel, zRel: harbor.zRel, yawRad: harbor.yawRad },
+    r134_kamakura: pick("r134_kamakura"),
+    r134_koshigoe: pick("r134_koshigoe"),
+    katase_subana: pick("katase_subana"),
+    enoshima_ohashi: pick("enoshima_ohashi_mid"),
+    enoshima_parking: pick("enoshima_spa_parking"),
+    enoshima_harbor: pick("enoshima_harbor"),
+    slope_classic: pick("slope_classic"),
+    crossing_closeup: pick("crossing_closeup"),
+    r134_enoshima: pick("r134_enoshima"),
+    beach_lookback: pick("beach_lookback"),
+    station_platform: pick("station_platform"),
+    katase_bridge: pick("katase_bridge"),
+    bronze_torii_nakamise: pick("bronze_torii_nakamise"),
+    shrine_zuishinmon: pick("shrine_zuishinmon"),
+    seacandle_summit: pick("seacandle_summit"),
+    chigogafuchi_iwaya: pick("chigogafuchi_iwaya"),
+    yacht_harbor: pick("yacht_harbor"),
   };
 }
 
@@ -276,6 +287,53 @@ export function buildUrlWithGpsCoordinates(
   url.searchParams.set("heading", String(normalizedHeadingDeg));
   url.searchParams.delete("x");
   url.searchParams.delete("z");
+  url.searchParams.delete("drive");
+  url.searchParams.delete("viewpoint");
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/**
+ * 明示的な共有操作（「共有URLコピー」）時のみ呼び出す、現在地の座標付き完全共有 URL を生成する。
+ */
+export function buildShareableLocationUrl(
+  currentLocationHref: string,
+  params: {
+    area: DriveAreaId;
+    lat: number;
+    lon: number;
+    headingDeg: number;
+  },
+): string {
+  const fallbackBase = "http://localhost:3000";
+  const baseHref = /^https?:\/\//i.test(currentLocationHref) ? currentLocationHref : fallbackBase;
+  const relativeUrl = buildUrlWithGpsCoordinates(baseHref, params);
+  const fullUrl = new URL(relativeUrl, baseHref);
+  // Why /drive.html をルートパスへ正規化するか:
+  // 共有リンクを開いた受け手が必ず OGP 付き軽量確認ページ（index.html）へ最初に着地し、
+  // 大容量データ通信に同意したうえで該当座標へスポーンできるようにするため。
+  const isDrivePagePath = fullUrl.pathname.toLowerCase().endsWith("/drive.html");
+  if (isDrivePagePath) {
+    fullUrl.pathname = fullUrl.pathname.replace(/drive\.html$/i, "");
+  }
+  return fullUrl.href;
+}
+
+const LOCATION_COORD_QUERY_KEYS = ["lat", "lon", "lng", "x", "z", "heading"] as const;
+
+function hasLocationCoordsInSearch(search: string): boolean {
+  const params = new URLSearchParams(search.startsWith("?") ? search : `?${search}`);
+  return LOCATION_COORD_QUERY_KEYS.some((key) => params.has(key));
+}
+
+/**
+ * URL クエリから緯度経度・ローカル座標・方位角（lat/lon/lng/x/z/heading）を除去し、
+ * その他のオプション（area/time/weather/camera/graphics/autostart 等）を保持した相対 URL を返す。
+ */
+export function stripLocationCoordsFromUrl(currentLocationHref: string): string {
+  const url = new URL(currentLocationHref, "http://localhost:3000");
+  for (const key of LOCATION_COORD_QUERY_KEYS) {
+    url.searchParams.delete(key);
+  }
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -407,6 +465,22 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   const gpsLiveLatLon = document.getElementById("gps-live-latlon");
   const gpsLiveXyz = document.getElementById("gps-live-xyz");
   const gpsCopyBtn = document.getElementById("gps-copy-btn") as HTMLButtonElement | null;
+  const shareLocationBtn = document.getElementById(
+    "share-location-btn",
+  ) as HTMLButtonElement | null;
+  const quickShareBtn = document.getElementById("quick-share-btn") as HTMLButtonElement | null;
+  const shareLocationModal = document.getElementById(
+    "share-location-modal",
+  ) as HTMLDivElement | null;
+  const shareModalPreviewUrl = document.getElementById(
+    "share-modal-preview-url",
+  ) as HTMLElement | null;
+  const shareModalConfirmBtn = document.getElementById(
+    "share-modal-confirm-btn",
+  ) as HTMLButtonElement | null;
+  const shareModalCancelBtn = document.getElementById(
+    "share-modal-cancel-btn",
+  ) as HTMLButtonElement | null;
   const hudCoordStatus = document.getElementById("hud-coord-status");
   const streamingStatus = document.getElementById("streaming-status");
 
@@ -770,50 +844,15 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     headingDeg: 0,
     roadName: "",
   };
-  let lastUrlSyncTimeMs = -1000;
-  let lastUrlSyncX = Number.NaN;
-  let lastUrlSyncZ = Number.NaN;
-  let lastUrlSyncHeadingDeg = Number.NaN;
-  let lastSyncedUrlString = "";
   let reactHudHandle: ReactHudBridgeHandle | null = null;
   let drivingRuleHudHandle: DrivingRuleHudHandle | null = null;
 
-  const syncBrowserUrlWithGps = (
-    snapshot: { x: number; z: number; lat: number; lon: number; headingDeg: number },
-    force = false,
-  ): void => {
-    if (typeof window.history?.replaceState !== "function") {
-      return;
-    }
-    const nowMs = performance.now();
-    const movedDistM = Math.hypot(snapshot.x - lastUrlSyncX, snapshot.z - lastUrlSyncZ);
-    const headingDeltaDeg = Math.abs(snapshot.headingDeg - lastUrlSyncHeadingDeg);
-    const hasMovedEnough =
-      !Number.isFinite(movedDistM) || movedDistM >= 0.5 || headingDeltaDeg >= 3;
-    if (!force && !(nowMs - lastUrlSyncTimeMs >= 400 && hasMovedEnough)) {
-      return;
-    }
-    const resolvedArea = detectDriveArea(snapshot.x, snapshot.z);
-    const nextUrl = buildUrlWithGpsCoordinates(window.location.href, {
-      area: resolvedArea,
-      lat: snapshot.lat,
-      lon: snapshot.lon,
-      headingDeg: snapshot.headingDeg,
-    });
-    if (nextUrl !== lastSyncedUrlString) {
-      window.history.replaceState(null, "", nextUrl);
-      lastSyncedUrlString = nextUrl;
-    }
-    lastUrlSyncTimeMs = nowMs;
-    lastUrlSyncX = snapshot.x;
-    lastUrlSyncZ = snapshot.z;
-    lastUrlSyncHeadingDeg = snapshot.headingDeg;
-  };
-
+  // Why not 走行中に history.replaceState で ?lat=&lon= を自動更新しないか:
+  // 緯度経度は自宅・職場等のプライバシー情報となり得るため、アドレスバー・ブラウザ履歴への常時露出を避け、
+  // ユーザーが明示的に「共有URLコピー」を実行したときのみ座標付き URL を生成する。
   const updateGpsDisplays = (
     pos: { x: number; z: number },
     headingAngleRad: number,
-    forceUrlSync = false,
   ): {
     snapshot: GpsTelemetrySnapshot;
     telemetry: ReturnType<typeof sampleStreetReaderTelemetry>;
@@ -845,8 +884,6 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       streetscapeContext: telemetry.context,
     };
 
-    syncBrowserUrlWithGps(latestGpsTelemetry, forceUrlSync);
-
     const latLonText = `${wgs.lat.toFixed(5)}°N, ${wgs.lon.toFixed(5)}°E`;
     if (gisCoordDisplay) {
       gisCoordDisplay.textContent = `${latLonText} (TP +${demTp.toFixed(2)}m)`;
@@ -864,38 +901,138 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     return { snapshot: latestGpsTelemetry, telemetry, compassLabel };
   };
 
-  const initialGpsResult = updateGpsDisplays(startPosition, initialLocationQuery.yawRadians, true);
+  const initialGpsResult = updateGpsDisplays(startPosition, initialLocationQuery.yawRadians);
 
-  const handleCopyGps = async (): Promise<void> => {
-    const loc = latestGpsTelemetry;
-    syncBrowserUrlWithGps(loc, true);
-    const copyText = `${loc.lat.toFixed(6)}°N, ${loc.lon.toFixed(6)}°E (X:${loc.x.toFixed(1)}, Z:${loc.z.toFixed(1)}, Yaw:${loc.headingDeg}°, Road:${loc.roadName})`;
+  // 共有 URL 経由で起動した場合も、初期座標復元後はアドレスバーから緯度経度・座標クエリを除去する
+  const stripCoordsFromBrowserAddressBar = (): void => {
+    const canReplaceUrl = typeof window.history?.replaceState === "function";
+    if (!canReplaceUrl || !hasLocationCoordsInSearch(window.location.search)) {
+      return;
+    }
+    window.history.replaceState(null, "", stripLocationCoordsFromUrl(window.location.href));
+  };
+  stripCoordsFromBrowserAddressBar();
+
+  type PendingShareLocationPayload = {
+    shareUrl: string;
+    area: ReturnType<typeof detectDriveArea>;
+    headingDeg: number;
+    roadName: string;
+    triggerBtn: HTMLButtonElement | null;
+  };
+  let pendingSharePayload: PendingShareLocationPayload | null = null;
+
+  const isShareModalOpen = (): boolean =>
+    Boolean(shareLocationModal && !shareLocationModal.classList.contains("is-hidden"));
+
+  const closeShareLocationModal = (): void => {
+    shareLocationModal?.classList.add("is-hidden");
+    const prevTriggerBtn = pendingSharePayload?.triggerBtn ?? null;
+    pendingSharePayload = null;
+    shareModalConfirmBtn?.blur();
+    shareModalCancelBtn?.blur();
+    prevTriggerBtn?.blur();
+  };
+
+  const executeShareLocationCopy = async (payload: PendingShareLocationPayload): Promise<void> => {
+    const feedbackBtn = payload.triggerBtn ?? gpsCopyBtn;
+    const isHeaderShareBtn = feedbackBtn === shareLocationBtn || feedbackBtn === quickShareBtn;
     try {
-      await navigator.clipboard.writeText(copyText);
-      if (gpsCopyBtn) {
-        const prevLabel = gpsCopyBtn.textContent ?? "座標コピー";
-        gpsCopyBtn.textContent = "✓ コピー完了!";
+      await navigator.clipboard.writeText(payload.shareUrl);
+      if (feedbackBtn) {
+        const dict = getUiTranslations(i18n.getLocale());
+        const doneLabel = isHeaderShareBtn ? dict.shareLocationCopiedBtn : dict.gpsCopyShareUrlDone;
+        feedbackBtn.textContent = doneLabel;
         window.setTimeout(() => {
-          if (gpsCopyBtn.textContent === "✓ コピー完了!") {
-            gpsCopyBtn.textContent = prevLabel;
+          const currentDict = getUiTranslations(i18n.getLocale());
+          if (feedbackBtn.textContent === doneLabel) {
+            feedbackBtn.textContent = isHeaderShareBtn
+              ? currentDict.shareLocationBtn
+              : currentDict.gpsCopyShareUrlBtn;
           }
         }, 1600);
       }
     } catch {
       // クリップボード権限非対応時はログのみ記録
     }
-    logger.info("gis", "coord.copied", "現在地の緯度経度・3D座標をクリップボードへコピー", {
+    // プライバシー配慮として構造化ログへ精密な lat/lon は記録しない
+    logger.info("gis", "share_url.copied", "現在地の座標付き共有URLをクリップボードへコピー", {
+      area: payload.area,
+      headingDeg: payload.headingDeg,
+      road: payload.roadName,
+    });
+    feedbackBtn?.blur();
+  };
+
+  const openShareLocationModal = (triggerBtn?: HTMLButtonElement | null): void => {
+    const loc = latestGpsTelemetry;
+    const area = detectDriveArea(loc.x, loc.z);
+    const shareUrl = buildShareableLocationUrl(window.location.href, {
+      area,
       lat: loc.lat,
       lon: loc.lon,
-      x: loc.x,
-      z: loc.z,
       headingDeg: loc.headingDeg,
-      road: loc.roadName,
     });
-    gpsCopyBtn?.blur();
+    const payload: PendingShareLocationPayload = {
+      shareUrl,
+      area,
+      headingDeg: loc.headingDeg,
+      roadName: loc.roadName,
+      triggerBtn: triggerBtn ?? null,
+    };
+    const hasModalDom = shareLocationModal !== null && shareModalConfirmBtn !== null;
+    if (!hasModalDom) {
+      void executeShareLocationCopy(payload);
+      return;
+    }
+    pendingSharePayload = payload;
+    if (shareModalPreviewUrl) {
+      shareModalPreviewUrl.textContent = payload.shareUrl;
+    }
+    shareLocationModal.classList.remove("is-hidden");
+    // Why not 確認ボタンへ初期フォーカスするか:
+    // 運転中の Space(ハンドブレーキ) / Enter 誤押下で即コピー確定される事故を防ぐため、安全なキャンセル側へフォーカスする。
+    shareModalCancelBtn?.focus();
   };
+
+  const confirmCopyShareLocationUrl = async (): Promise<void> => {
+    const payload = pendingSharePayload;
+    closeShareLocationModal();
+    const hasPayload = payload !== null;
+    if (!hasPayload) {
+      return;
+    }
+    await executeShareLocationCopy(payload);
+  };
+
   gpsCopyBtn?.addEventListener("click", () => {
-    void handleCopyGps();
+    openShareLocationModal(gpsCopyBtn);
+  });
+  shareLocationBtn?.addEventListener("click", () => {
+    openShareLocationModal(shareLocationBtn);
+  });
+  quickShareBtn?.addEventListener("click", () => {
+    openShareLocationModal(quickShareBtn);
+  });
+  shareModalConfirmBtn?.addEventListener("click", () => {
+    void confirmCopyShareLocationUrl();
+  });
+  shareModalCancelBtn?.addEventListener("click", () => {
+    closeShareLocationModal();
+  });
+  shareLocationModal?.addEventListener("click", (event) => {
+    const isBackdropClick = event.target === shareLocationModal;
+    if (isBackdropClick) {
+      closeShareLocationModal();
+    }
+  });
+  window.addEventListener("keydown", (event) => {
+    const isEscapeWhileModalOpen = event.key === "Escape" && isShareModalOpen();
+    if (!isEscapeWhileModalOpen) {
+      return;
+    }
+    event.preventDefault();
+    closeShareLocationModal();
   });
 
   // オプション React HUD マウント（`#react-hud-mount` が存在する場合にリアクティブ層を起動）
@@ -913,7 +1050,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
         },
       },
       onCopyGps: () => {
-        void handleCopyGps();
+        openShareLocationModal();
       },
     });
   }
@@ -1424,7 +1561,8 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     const isWalk = cameraController.mode === "walk";
     const activeVp = walkController.currentViewpoint;
     enoshimaViewpointBtns.forEach((btn) => {
-      btn.classList.toggle("active", isWalk && btn.dataset.enoshimaViewpoint === activeVp);
+      const targetKey = isWalk ? activeVp : activeEnoshimaDriveSpot;
+      btn.classList.toggle("active", btn.dataset.enoshimaViewpoint === targetKey);
     });
     enoshimaDriveWarpBtns.forEach((btn) => {
       btn.classList.toggle(
@@ -1525,7 +1663,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
           isEnoshima && nextCameraMode === "walk" ? walkController.position : spawn.position;
         const displayYaw =
           isEnoshima && nextCameraMode === "walk" ? getWalkCompassYawRad() : spawn.yawRadians;
-        updateGpsDisplays(displayPos, displayYaw, true);
+        updateGpsDisplays(displayPos, displayYaw);
 
         if (warpBannerHideTimerId !== null) {
           window.clearTimeout(warpBannerHideTimerId);
@@ -1681,7 +1819,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
         walkController.applyToCamera(cameraController.camera);
         syncEnoshimaViewpointBar();
         const compassYaw = getWalkCompassYawRad();
-        updateGpsDisplays(walkController.position, compassYaw, false);
+        updateGpsDisplays(walkController.position, compassYaw);
         // 視点切替時に 14204/14205 3D Tiles 1.1・道路・航空写真を即時プリウォームする
         gsiAerialGround.prewarmAround(
           walkController.position.x,
@@ -1727,7 +1865,6 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
           ENOSHIMA_CROSSING_LOCAL.z + spot.zRel,
           spot.yawRad,
           0,
-          true,
         );
         syncEnoshimaViewpointBar();
       },
@@ -1745,9 +1882,16 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   enoshimaViewpointBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       const vp = btn.dataset.enoshimaViewpoint as EnoshimaViewpointId | undefined;
-      if (vp && vp in ENOSHIMA_VIEWPOINTS) {
-        applyEnoshimaViewpoint(vp, "shortcut_bar");
+      if (!vp || !(vp in ENOSHIMA_VIEWPOINTS)) {
+        return;
       }
+      // 運転モード中は歩行へ強制切替せず、その地点の車両スポーンへ直接ワープして運転継続させる
+      const isDrivingMode = cameraController.mode !== "walk";
+      if (isDrivingMode) {
+        warpDriveToEnoshimaSpot(vp, "shortcut_bar");
+        return;
+      }
+      applyEnoshimaViewpoint(vp, "shortcut_bar");
     });
   });
   cityMap.enoshimaSceneBuilder?.setViewpointCallback((vp) => {
@@ -1858,11 +2002,31 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       walkController.setViewpoint(urlQuery.viewpoint ?? "slope_classic");
       walkController.applyToCamera(cameraController.camera);
       syncEnoshimaViewpointBar();
-      updateGpsDisplays(walkController.position, getWalkCompassYawRad(), true);
+      updateGpsDisplays(walkController.position, getWalkCompassYawRad());
     } else {
-      activeEnoshimaDriveSpot = urlQuery.drive ?? "r134_kamakura";
-      syncEnoshimaViewpointBar();
-      updateGpsDisplays(startPosition, initialLocationQuery.yawRadians, true);
+      const hasDriveOverrideByViewpoint =
+        !initialLocationQuery.hasCustomCoordinates &&
+        urlQuery.drive === undefined &&
+        urlQuery.viewpoint !== undefined;
+      if (hasDriveOverrideByViewpoint && urlQuery.viewpoint) {
+        const vpDriveSpot = getEnoshimaDriveWarpSpots()[urlQuery.viewpoint];
+        const targetX = ENOSHIMA_CROSSING_LOCAL.x + vpDriveSpot.xRel;
+        const targetZ = ENOSHIMA_CROSSING_LOCAL.z + vpDriveSpot.zRel;
+        const targetPos = new THREE.Vector3(
+          targetX,
+          resolveVehicleSpawnY(targetX, targetZ),
+          targetZ,
+        );
+        activeSpawnTransform = { position: targetPos.clone(), yawRadians: vpDriveSpot.yawRad };
+        vehiclePhysics.resetPosition(targetPos, vpDriveSpot.yawRad);
+        activeEnoshimaDriveSpot = urlQuery.viewpoint;
+        syncEnoshimaViewpointBar();
+        updateGpsDisplays(targetPos, vpDriveSpot.yawRad);
+      } else {
+        activeEnoshimaDriveSpot = urlQuery.drive ?? "r134_kamakura";
+        syncEnoshimaViewpointBar();
+        updateGpsDisplays(startPosition, initialLocationQuery.yawRadians);
+      }
     }
   } else {
     if (urlQuery.time || urlQuery.weather || urlQuery.roadSurface) {
@@ -2219,7 +2383,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     playerAutopilot.reset();
     drivingRuleEngine.notifyTeleportOrReset();
     cityMap.updateDistanceCulling(activeSpawnTransform.position, 380, true);
-    updateGpsDisplays(activeSpawnTransform.position, activeSpawnTransform.yawRadians, true);
+    updateGpsDisplays(activeSpawnTransform.position, activeSpawnTransform.yawRadians);
     logger.info("vehicle", "vehicle.reset", "Vehicle reset to start position", {
       area: store.get("area"),
       x: activeSpawnTransform.position.x,
@@ -2540,13 +2704,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     dismissTitleScreen("url_query");
   }
 
-  const teleportVehicleToLocal = (
-    x: number,
-    z: number,
-    headingRad = 0,
-    speedKmh = 0,
-    forceUrlSync = true,
-  ) => {
+  const teleportVehicleToLocal = (x: number, z: number, headingRad = 0, speedKmh = 0) => {
     const inferredArea = detectDriveArea(x, z);
     if (inferredArea !== store.get("area")) {
       store.setState({ area: inferredArea });
@@ -2580,14 +2738,15 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       Math.max(280, Math.min(420, budgetActiveRadius)),
       true,
     );
-    updateGpsDisplays(targetPos, headingRad, forceUrlSync);
+    updateGpsDisplays(targetPos, headingRad);
     return status;
   };
 
   const handlePopState = (): void => {
     const parsed = parseUrlLocationQuery(window.location.search, store.get("area"));
     if (parsed.hasCustomCoordinates) {
-      teleportVehicleToLocal(parsed.x, parsed.z, parsed.yawRadians, 0, false);
+      teleportVehicleToLocal(parsed.x, parsed.z, parsed.yawRadians, 0);
+      stripCoordsFromBrowserAddressBar();
     } else if (parsed.area !== store.get("area")) {
       setDriveArea(parsed.area);
     }
@@ -2609,7 +2768,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
         return streamingSystem.getStatus();
       },
       teleportVehicle: (x: number, z: number, headingRad = 0, speedKmh = 0) =>
-        teleportVehicleToLocal(x, z, headingRad, speedKmh, true),
+        teleportVehicleToLocal(x, z, headingRad, speedKmh),
       retryFailedChunks: handleManualStreamingRetry,
       forceEvictChunk: (chunkId: WorldChunkId) => streamingSystem.forceEvictChunk(chunkId),
     },
@@ -2619,7 +2778,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       teleportToLatLon: (lat: number, lon: number, headingDeg = 0) => {
         const local = wgs84ToLocal(lat, lon);
         const yawRad = compassHeadingDegToLocalYawRad(lat, lon, headingDeg);
-        return teleportVehicleToLocal(local.x, local.z, yawRad, 0, true);
+        return teleportVehicleToLocal(local.x, local.z, yawRad, 0);
       },
     },
     signals: {
