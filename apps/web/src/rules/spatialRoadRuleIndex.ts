@@ -147,6 +147,8 @@ export class SpatialRoadRuleIndex {
   private readonly scratchJunctionSet = new Set<IndexedJunction>();
   private readonly scratchStopSet = new Set<StopZoneSpec>();
   private readonly scratchSpeedSet = new Set<SpeedLimitZoneSpec>();
+  private readonly scratchUpcomingStopSet = new Set<StopZoneSpec>();
+  private readonly scratchUpcomingSpeedSet = new Set<SpeedLimitZoneSpec>();
 
   constructor(laneGraph: LaneGraph, signs: ReadonlyArray<CreatedRoadSignInstance> = []) {
     this.indexLaneGraph(laneGraph);
@@ -451,5 +453,176 @@ export class SpatialRoadRuleIndex {
       approachingSignalAxis,
       activeStopZone,
     };
+  }
+
+  /**
+   * 車両進行方向前方の一時停止ゾーン（標識 330 および交差点「止まれ」）を先読み距離付きで取得する。
+   * Why 別メソッドにするか: DrivingTrafficRuleEngine 用の queryContext() は -14m の厳密ゾーン契約を維持し、
+   * AI 側のみ 50m 手前から物理制動距離に余裕を持って減速開始できるようにする。
+   */
+  public queryUpcomingStopZone(
+    x: number,
+    z: number,
+    headingRad: number,
+    lookaheadM = 50.0,
+  ): ActiveStopZoneMatch | null {
+    const fwdX = Math.sin(headingRad);
+    const fwdZ = Math.cos(headingRad);
+    const probeDist = Math.min(34.0, lookaheadM * 0.65);
+    const probeX = x + fwdX * probeDist;
+    const probeZ = z + fwdZ * probeDist;
+
+    let bestMatch: ActiveStopZoneMatch | null = null;
+    let bestAhead = false;
+    let bestDist = Infinity;
+
+    const collectTwoPoints = (
+      grid: Map<number, Map<number, StopZoneSpec[]>>,
+      out: Set<StopZoneSpec>,
+    ): void => {
+      out.clear();
+      const cx0 = Math.floor(x / CELL_SIZE_M);
+      const cz0 = Math.floor(z / CELL_SIZE_M);
+      const cx1 = Math.floor(probeX / CELL_SIZE_M);
+      const cz1 = Math.floor(probeZ / CELL_SIZE_M);
+      for (const [cx, cz] of [
+        [cx0, cz0],
+        [cx1, cz1],
+      ] as const) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const col = grid.get(cx + dx);
+          if (!col) {
+            continue;
+          }
+          for (let dz = -1; dz <= 1; dz++) {
+            const bucket = col.get(cz + dz);
+            if (!bucket) {
+              continue;
+            }
+            for (let i = 0; i < bucket.length; i++) {
+              out.add(bucket[i]);
+            }
+          }
+        }
+      }
+    };
+
+    const evaluateCandidate = (zone: StopZoneSpec): void => {
+      const headingDot = fwdX * zone.dirX + fwdZ * zone.dirZ;
+      if (headingDot < 0.45) {
+        return;
+      }
+      const rx = x - zone.x;
+      const rz = z - zone.z;
+      const forwardProj = rx * zone.dirX + rz * zone.dirZ;
+      const lateralOffset = Math.abs(rx * zone.dirZ - rz * zone.dirX);
+      const isInLookahead =
+        forwardProj >= -lookaheadM &&
+        forwardProj <= zone.maxForwardM &&
+        lateralOffset <= zone.maxLateralM;
+      if (!isInLookahead) {
+        return;
+      }
+      const signedPosFromStopLineM = forwardProj - zone.stopLineForwardM;
+      const distToLine = Math.abs(signedPosFromStopLineM);
+      const isAhead = signedPosFromStopLineM <= 0.5;
+      const isBetter =
+        !bestMatch || (isAhead && !bestAhead) || (isAhead === bestAhead && distToLine < bestDist);
+      if (isBetter) {
+        bestMatch = {
+          zone,
+          signedPosFromStopLineM,
+          distanceToStopLineM: distToLine,
+        };
+        bestAhead = isAhead;
+        bestDist = distToLine;
+      }
+    };
+
+    collectTwoPoints(this.signStopGrid, this.scratchUpcomingStopSet);
+    for (const zone of this.scratchUpcomingStopSet) {
+      evaluateCandidate(zone);
+    }
+    collectTwoPoints(this.junctionStopGrid, this.scratchUpcomingStopSet);
+    for (const zone of this.scratchUpcomingStopSet) {
+      evaluateCandidate(zone);
+    }
+
+    return bestMatch;
+  }
+
+  /**
+   * 車両進行方向前方の最高速度標識 (323) を先読みし、最も厳しい制限速度と停止距離を返す。
+   */
+  public queryUpcomingSpeedLimit(
+    x: number,
+    z: number,
+    headingRad: number,
+    lookaheadM = 55.0,
+  ): { speedLimitKmh: number; distanceM: number } | null {
+    const fwdX = Math.sin(headingRad);
+    const fwdZ = Math.cos(headingRad);
+    const probeDist = Math.min(34.0, lookaheadM * 0.65);
+    const probeX = x + fwdX * probeDist;
+    const probeZ = z + fwdZ * probeDist;
+
+    this.scratchUpcomingSpeedSet.clear();
+    const cx0 = Math.floor(x / CELL_SIZE_M);
+    const cz0 = Math.floor(z / CELL_SIZE_M);
+    const cx1 = Math.floor(probeX / CELL_SIZE_M);
+    const cz1 = Math.floor(probeZ / CELL_SIZE_M);
+    for (const [cx, cz] of [
+      [cx0, cz0],
+      [cx1, cz1],
+    ] as const) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const col = this.speedSignGrid.get(cx + dx);
+        if (!col) {
+          continue;
+        }
+        for (let dz = -1; dz <= 1; dz++) {
+          const bucket = col.get(cz + dz);
+          if (!bucket) {
+            continue;
+          }
+          for (let i = 0; i < bucket.length; i++) {
+            this.scratchUpcomingSpeedSet.add(bucket[i]);
+          }
+        }
+      }
+    }
+
+    let bestLimitKmh = Infinity;
+    let bestDistM = Infinity;
+    for (const zone of this.scratchUpcomingSpeedSet) {
+      const headingDot = fwdX * zone.dirX + fwdZ * zone.dirZ;
+      if (headingDot < 0.5) {
+        continue;
+      }
+      const rx = x - zone.x;
+      const rz = z - zone.z;
+      const forwardProj = rx * zone.dirX + rz * zone.dirZ;
+      const lateralOffset = Math.abs(rx * zone.dirZ - rz * zone.dirX);
+      const isInRange =
+        forwardProj >= -lookaheadM &&
+        forwardProj <= zone.maxForwardM &&
+        lateralOffset <= zone.maxLateralM;
+      if (!isInRange) {
+        continue;
+      }
+      const distanceM = Math.max(0, -forwardProj);
+      const isStricter =
+        zone.speedLimitKmh < bestLimitKmh ||
+        (zone.speedLimitKmh === bestLimitKmh && distanceM < bestDistM);
+      if (isStricter) {
+        bestLimitKmh = zone.speedLimitKmh;
+        bestDistM = distanceM;
+      }
+    }
+
+    if (!Number.isFinite(bestLimitKmh)) {
+      return null;
+    }
+    return { speedLimitKmh: bestLimitKmh, distanceM: bestDistM };
   }
 }

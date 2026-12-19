@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import { buildGreaterTokyoLaneGraphEdges } from "../city/greaterTokyoExpansion";
 import { VehiclePhysics } from "../physics/vehicle";
 import type { LaneGraph } from "../roads/lanes/laneSchema";
+import type { CreatedRoadSignInstance } from "../roads/roadSignSystem";
 import type { TrafficSignalController } from "../roads/signals/trafficSignalController";
+import { DrivingTrafficRuleEngine, SpatialRoadRuleIndex } from "../rules";
 import type { VehicleState } from "../types";
 import {
   PlayerAutopilotController,
@@ -597,4 +599,675 @@ describe("PlayerAutopilotController & Pure Helpers", () => {
       expect(Number.isFinite(out.input.throttle)).toBe(true);
     }
   });
+
+  it("標識323(30km/h)・一時停止(330)・スクランブル歩行者青赤信号の全条件で違反ゼロ(score=100)を達成する", async () => {
+    const graph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "rule-in:inbound:0",
+          roadId: "rule-road",
+          roadName: "法令試験通り",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 50,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: "j-scr",
+          samples: Array.from({ length: 15 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+        {
+          laneId: "rule-out:inbound:0",
+          roadId: "rule-road-out",
+          roadName: "法令試験先通り",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 50,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: "j-scr",
+          endJunctionId: null,
+          samples: Array.from({ length: 12 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: 156 + i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+      ],
+      junctions: [
+        {
+          id: "j-scr",
+          name: "スクランブル交点",
+          x: 0,
+          z: 148,
+          widthX: 16,
+          depthZ: 16,
+          boundaryPolygon: [
+            { x: -8, z: 140 },
+            { x: 8, z: 140 },
+            { x: 8, z: 156 },
+            { x: -8, z: 156 },
+          ],
+          arms: [],
+          isScramble: true,
+          hasCenterDiamond: false,
+          hasGuideDots: false,
+          turnGuideArcs: [],
+        },
+      ],
+      junctionArcs: [],
+    };
+
+    const signs = [
+      {
+        id: "sign-30",
+        spec: {
+          type: "speed_limit",
+          speedLimit: 30,
+          position: [7.0, 0, 20],
+          rotationY: Math.PI,
+        },
+      },
+      {
+        id: "sign-stop",
+        spec: {
+          type: "stop",
+          position: [7.0, 0, 62],
+          rotationY: Math.PI,
+        },
+      },
+    ] as unknown as CreatedRoadSignInstance[];
+
+    const spatialRuleIndex = new SpatialRoadRuleIndex(graph, signs);
+    const ruleEngine = new DrivingTrafficRuleEngine(spatialRuleIndex, true);
+    const autopilot = new PlayerAutopilotController(graph);
+    const { world, vehicle } = await createPhysicsHarness(3.5, 10, 0);
+
+    let scramblePed: "green" | "red" = "green";
+    const makeScrambleCtrl = (): TrafficSignalController =>
+      ({
+        getIntersectionSummaries: () => [
+          {
+            intersectionId: "j-scr",
+            isScramble: true,
+            currentState: {
+              phaseName: scramblePed === "green" ? "scramble" : "axis_a_green",
+              // 故意に axisA を green にして、スクランブル歩行者青の優先停止を検証
+              axisA: { vehicle: scramblePed === "green" ? "red" : "green", pedestrian: "red" },
+              axisB: { vehicle: "red", pedestrian: "red" },
+              scramblePedestrian: scramblePed,
+              pedBlinkLit: false,
+            },
+          },
+        ],
+      }) as unknown as TrafficSignalController;
+
+    let minSpeedAtStopKmh = Infinity;
+    let maxSpeedIn30Zone = 0;
+
+    for (let i = 0; i < 1680; i++) {
+      // 17秒経過後にスクランブル青→車両青へ切替
+      if (i === 1020) {
+        scramblePed = "red";
+      }
+      const state = vehicle.getState();
+      const ctrl = makeScrambleCtrl();
+      const out = autopilot.computeControl({
+        dt: 1 / 60,
+        vehicleState: state,
+        trafficSignalController: ctrl,
+        spatialRuleIndex,
+      });
+      vehicle.update(1 / 60, out.input);
+      world.timestep = 1 / 60;
+      world.step();
+
+      const after = vehicle.getState();
+      if (after.position.z >= 52 && after.position.z <= 64) {
+        if (after.speedKmh < minSpeedAtStopKmh) minSpeedAtStopKmh = after.speedKmh;
+      }
+      if (after.position.z >= 22 && after.position.z <= 105) {
+        if (after.speedKmh > maxSpeedIn30Zone) maxSpeedIn30Zone = after.speedKmh;
+      }
+      ruleEngine.update({
+        dt: 1 / 60,
+        enabled: true,
+        position: { x: after.position.x, z: after.position.z },
+        headingRad: after.headingAngle,
+        speedKmh: after.speedKmh,
+        gear: after.gear,
+        turnSignal: out.recommendedTurnSignal,
+        longitudinalG: after.longitudinalG ?? 0,
+        lateralG: after.lateralG ?? 0,
+        trafficSignalController: ctrl,
+      });
+    }
+
+    const snap = ruleEngine.getSnapshot();
+    const finalState = vehicle.getState();
+    expect(snap.totalViolations).toBe(0);
+    expect(snap.score).toBe(100);
+    expect(minSpeedAtStopKmh).toBeLessThan(1.5);
+    expect(maxSpeedIn30Zone).toBeLessThan(36);
+    expect(finalState.position.z).toBeGreaterThan(150);
+  }, 25_000);
+
+  it("直交横断 NPC に対して予測 TTC / AEB が作動して衝突を回避し、puddle 路面でも停止線手前に停止する", async () => {
+    const graph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "aeb-in:inbound:0",
+          roadId: "aeb-road",
+          roadName: "AEB試験道路",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 50,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: "j-aeb",
+          samples: Array.from({ length: 16 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+      ],
+      junctions: [],
+      junctionArcs: [],
+    };
+
+    // 1. AEB 直交横断回避テスト
+    const { world: w1, vehicle: v1 } = await createPhysicsHarness(3.5, 20, 0);
+    const ap1 = new PlayerAutopilotController(graph);
+    let sawAeb = false;
+    let npcActive = false;
+    let npcX = 16;
+    let npcZ = 75;
+    let minDist = Infinity;
+
+    for (let i = 0; i < 420; i++) {
+      const state = v1.getState();
+      if (!npcActive && state.position.z >= 45 && state.speedKmh >= 28) {
+        npcActive = true;
+        npcX = state.position.x + 9.5;
+        npcZ = state.position.z + 18.0;
+      }
+      const npcAgents: PlayerAutopilotNpcTarget[] = npcActive
+        ? [
+            {
+              x: npcX,
+              z: npcZ,
+              yaw: -Math.PI * 0.5,
+              speedMps: 5.5,
+              halfLengthM: 2.3,
+              halfWidthM: 0.9,
+            },
+          ]
+        : [];
+      const out = ap1.computeControl({
+        dt: 1 / 60,
+        vehicleState: state,
+        npcAgents,
+      });
+      if (out.status.aebActive || out.status.mode === "aeb_brake") {
+        sawAeb = true;
+      }
+      v1.update(1 / 60, out.input);
+      w1.timestep = 1 / 60;
+      w1.step();
+      if (npcActive) {
+        npcX -= 5.5 / 60;
+        const d = Math.hypot(v1.getState().position.x - npcX, v1.getState().position.z - npcZ);
+        if (d < minDist) minDist = d;
+      }
+    }
+    expect(sawAeb).toBe(true);
+    expect(minDist).toBeGreaterThan(2.5);
+
+    // 2. puddle 路面での赤信号停止線手前停止テスト（物理摩擦も puddle へ同期）
+    const { world: w2, vehicle: v2 } = await createPhysicsHarness(3.5, 45, 0);
+    v2.setRoadSurfaceCondition("puddle");
+    const ap2 = new PlayerAutopilotController(graph);
+    const redCtrl = makeMockSignalController("j-aeb", "red");
+    for (let i = 0; i < 1080; i++) {
+      const out = ap2.computeControl({
+        dt: 1 / 60,
+        vehicleState: v2.getState(),
+        trafficSignalController: redCtrl,
+        roadSurface: "puddle",
+      });
+      v2.update(1 / 60, out.input);
+      w2.timestep = 1 / 60;
+      w2.step();
+    }
+    const stoppedPuddle = v2.getState();
+    expect(stoppedPuddle.speedKmh).toBeLessThan(1.2);
+    expect(stoppedPuddle.position.z).toBeGreaterThan(130);
+    expect(stoppedPuddle.position.z).toBeLessThan(150);
+  }, 25_000);
+
+  it("前方壁でスタックした際に後退脱出リカバリー (Rギア) を発動し、走行スタイル順 (eco < normal < sport) に巡航速度が変わる", async () => {
+    const graph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "wall:inbound:0",
+          roadId: "wall-road",
+          roadName: "試験道路",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 60,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: null,
+          samples: Array.from({ length: 16 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+      ],
+      junctions: [],
+      junctionArcs: [],
+    };
+
+    const { world, vehicle } = await createPhysicsHarness(3.5, 22, 0);
+    // 前方 4m に固定壁を配置
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(4, 2, 1).setTranslation(3.5, 1.0, 26.0).setFriction(0.8),
+    );
+    const autopilot = new PlayerAutopilotController(graph);
+
+    let sawRecovering = false;
+    let sawReverse = false;
+    for (let i = 0; i < 360; i++) {
+      const out = autopilot.computeControl({ dt: 1 / 60, vehicleState: vehicle.getState() });
+      if (out.status.mode === "recovering") {
+        sawRecovering = true;
+      }
+      vehicle.update(1 / 60, out.input);
+      world.timestep = 1 / 60;
+      world.step();
+      if (vehicle.getState().gear === "R") {
+        sawReverse = true;
+      }
+    }
+    expect(sawRecovering).toBe(true);
+    expect(sawReverse).toBe(true);
+
+    // 走行スタイル別の目標巡航速度順序 (eco < normal < sport <= 60)
+    const mockState: VehicleState = {
+      speedKmh: 20,
+      engineRpm: 1600,
+      gear: "D 2",
+      position: { x: 3.5, y: 0.65, z: 30 },
+      quaternion: { x: 0, y: 0, z: 0, w: 1 },
+      velocity: { x: 0, y: 0, z: 5.5 },
+      headingAngle: 0,
+      steeringAngle: 0,
+      pitchAngle: 0,
+      rollAngle: 0,
+      wheels: [],
+    };
+    const speeds: Record<string, number> = {};
+    for (const style of ["eco", "normal", "sport"] as const) {
+      autopilot.reset();
+      autopilot.setDrivingStyle(style);
+      const out = autopilot.computeControl({ dt: 1 / 60, vehicleState: mockState });
+      speeds[style] = out.status.targetSpeedKmh;
+    }
+    expect(speeds.eco).toBeLessThan(speeds.normal);
+    expect(speeds.normal).toBeLessThan(speeds.sport);
+    expect(speeds.sport).toBeLessThanOrEqual(60);
+  }, 20_000);
+
+  it("50km/h 走行からの標識 330 一時停止・323 減速・途中 3D 赤信号・矢印無し赤右折矢印・斜め分岐合図の全条件で違反ゼロを達成する", async () => {
+    const graph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "comp-in:inbound:0",
+          roadId: "comp-road",
+          roadName: "完全遵守試験路",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight-right",
+          speedLimit: 60,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: "j-comp",
+          samples: Array.from({ length: 23 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+        {
+          laneId: "comp-out:inbound:0",
+          roadId: "comp-out",
+          roadName: "斜め分岐先",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 30,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: "j-comp",
+          endJunctionId: null,
+          samples: Array.from({ length: 12 }, (_, i) => {
+            const ang = (42 * Math.PI) / 180;
+            const tx = Math.sin(ang);
+            const tz = Math.cos(ang);
+            return {
+              x: 3.5 + tx * (20 + i * 10),
+              y: 0,
+              z: 220 + tz * (20 + i * 10),
+              s: i * 10,
+              tx,
+              tz,
+              width: 3.4,
+            };
+          }),
+        },
+      ],
+      junctions: [
+        {
+          id: "j-comp",
+          name: "斜め交点",
+          x: 3.5,
+          z: 228,
+          widthX: 20,
+          depthZ: 18,
+          boundaryPolygon: [
+            { x: -7, z: 220 },
+            { x: 14, z: 220 },
+            { x: 14, z: 236 },
+            { x: -7, z: 236 },
+          ],
+          arms: [],
+          isScramble: false,
+          hasCenterDiamond: false,
+          hasGuideDots: false,
+          turnGuideArcs: [],
+        },
+      ],
+      junctionArcs: [],
+    };
+
+    const signs = [
+      {
+        id: "sign-stop-50",
+        spec: { type: "stop", position: [7.0, 0, 88], rotationY: Math.PI },
+      },
+      {
+        id: "sign-speed-30",
+        spec: { type: "speed_limit", speedLimit: 30, position: [7.0, 0, 128], rotationY: Math.PI },
+      },
+    ] as unknown as CreatedRoadSignInstance[];
+    const spatialRuleIndex = new SpatialRoadRuleIndex(graph, signs);
+    const ruleEngine = new DrivingTrafficRuleEngine(spatialRuleIndex, true);
+    const autopilot = new PlayerAutopilotController(graph);
+    const { world, vehicle } = await createPhysicsHarness(3.5, 10, 0);
+
+    let midblockAspect: "red" | "green" = "red";
+    let junctionAspect: "red" | "red_right_arrow" | "green" = "red_right_arrow";
+    const makeCtrl = (): TrafficSignalController =>
+      ({
+        getIntersectionSummaries: () => [
+          {
+            intersectionId: "j-comp",
+            isScramble: false,
+            axisAHasArrow: false, // 矢印灯器なしの赤右折矢印は赤停止扱い
+            axisBHasArrow: false,
+            currentState: {
+              phaseName: junctionAspect === "green" ? "axis_a_green" : "axis_a_red",
+              axisA: { vehicle: junctionAspect, pedestrian: "red" },
+              axisB: { vehicle: "red", pedestrian: "red" },
+              scramblePedestrian: "red",
+              pedBlinkLit: false,
+            },
+          },
+        ],
+        getSpatialSignals: () => [
+          {
+            id: "midblock_test_1",
+            intersectionId: "midblock_test",
+            worldX: 7.0,
+            worldZ: 170.5,
+            stopLineX: 7.0,
+            stopLineZ: 162.0,
+            dirX: 0,
+            dirZ: 1,
+            maxLateralWidthM: 6.5,
+            aspect: midblockAspect,
+            hasArrowUnit: false,
+          },
+        ],
+      }) as unknown as TrafficSignalController;
+
+    let stoppedForMidblockRed = false;
+    let sawObliqueLeftSignal = false;
+    let maxSpeedAfterSign30 = 0;
+
+    for (let i = 0; i < 3000; i++) {
+      // 28s 後に途中信号青、38s 後に交差点信号青（標識330停止＋30km/h区間の実走行時間に合わせる）
+      if (i === 1680) midblockAspect = "green";
+      if (i === 2280) junctionAspect = "green";
+      const state = vehicle.getState();
+      const ctrl = makeCtrl();
+      const out = autopilot.computeControl({
+        dt: 1 / 60,
+        vehicleState: state,
+        trafficSignalController: ctrl,
+        spatialRuleIndex,
+      });
+      if (state.position.z > 200 && out.recommendedTurnSignal === "left") {
+        sawObliqueLeftSignal = true;
+      }
+      vehicle.update(1 / 60, out.input);
+      world.timestep = 1 / 60;
+      world.step();
+      const after = vehicle.getState();
+      if (i < 1680 && after.position.z > 150 && after.position.z < 163.5 && after.speedKmh < 1.2) {
+        stoppedForMidblockRed = true;
+      }
+      if (after.position.z > 132) {
+        maxSpeedAfterSign30 = Math.max(maxSpeedAfterSign30, after.speedKmh);
+      }
+      ruleEngine.update({
+        dt: 1 / 60,
+        enabled: true,
+        position: { x: after.position.x, z: after.position.z },
+        headingRad: after.headingAngle,
+        speedKmh: after.speedKmh,
+        gear: after.gear,
+        turnSignal: out.recommendedTurnSignal,
+        longitudinalG: after.longitudinalG ?? 0,
+        lateralG: after.lateralG ?? 0,
+        trafficSignalController: ctrl,
+      });
+    }
+
+    const snap = ruleEngine.getSnapshot();
+    expect(snap.totalViolations).toBe(0);
+    expect(snap.score).toBe(100);
+    expect(stoppedForMidblockRed).toBe(true);
+    expect(sawObliqueLeftSignal).toBe(true);
+    expect(maxSpeedAfterSign30).toBeLessThan(32);
+  }, 30_000);
+
+  it("車線変更では横移動開始前に事前合図（ウインカー）を点灯し、赤信号手前 1.8m 以内でもブリッジ進入せず停止継続する", async () => {
+    const dualGraph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "pre:inbound:0",
+          roadId: "pre",
+          roadName: "事前合図路",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 50,
+          leftAdjacentLaneId: "pre:inbound:1",
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: null,
+          samples: Array.from({ length: 26 }, (_, i) => ({
+            x: 2.0,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.5,
+          })),
+        },
+        {
+          laneId: "pre:inbound:1",
+          roadId: "pre",
+          roadName: "事前合図路",
+          direction: "inbound",
+          laneIndex: 1,
+          arrow: "straight",
+          speedLimit: 50,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: "pre:inbound:0",
+          startJunctionId: null,
+          endJunctionId: null,
+          samples: Array.from({ length: 26 }, (_, i) => ({
+            x: 5.5,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.5,
+          })),
+        },
+      ],
+      junctions: [],
+      junctionArcs: [],
+    };
+    const { world: wPre, vehicle: vPre } = await createPhysicsHarness(2.0, 20, 0);
+    const apPre = new PlayerAutopilotController(dualGraph);
+    const blockedNpc: PlayerAutopilotNpcTarget = {
+      x: 2.0,
+      z: 95.0,
+      yaw: 0,
+      speedMps: 0,
+      halfLengthM: 2.3,
+      halfWidthM: 0.9,
+    };
+    let firstBlinkerFrame = -1;
+    let firstLaneChangeFrame = -1;
+    for (let f = 0; f < 600; f++) {
+      const out = apPre.computeControl({
+        dt: 1 / 60,
+        vehicleState: vPre.getState(),
+        npcAgents: [blockedNpc],
+      });
+      if (firstBlinkerFrame < 0 && out.recommendedTurnSignal === "left") {
+        firstBlinkerFrame = f;
+      }
+      if (firstLaneChangeFrame < 0 && out.status.mode === "lane_change") {
+        firstLaneChangeFrame = f;
+      }
+      vPre.update(1 / 60, out.input);
+      wPre.timestep = 1 / 60;
+      wPre.step();
+    }
+    expect(firstBlinkerFrame).toBeGreaterThanOrEqual(0);
+    expect(firstLaneChangeFrame).toBeGreaterThan(firstBlinkerFrame + 30);
+
+    // 赤信号手前 1.0m 付近配置でもエッジ終端からブリッジ進入せず停止を継続すること
+    const redEdgeGraph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "edge-a:inbound:0",
+          roadId: "edge-a",
+          roadName: "停止線直前路",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: "j-hold",
+          samples: [
+            { x: 3.5, y: 0, z: 0, s: 0, tx: 0, tz: 1, width: 3.4 },
+            { x: 3.5, y: 0, z: 60, s: 60, tx: 0, tz: 1, width: 3.4 },
+          ],
+        },
+        {
+          laneId: "edge-b:inbound:0",
+          roadId: "edge-b",
+          roadName: "交差点先",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: "j-hold",
+          endJunctionId: null,
+          samples: [
+            { x: 3.5, y: 0, z: 80, s: 0, tx: 0, tz: 1, width: 3.4 },
+            { x: 3.5, y: 0, z: 160, s: 80, tx: 0, tz: 1, width: 3.4 },
+          ],
+        },
+      ],
+      junctions: [],
+      junctionArcs: [],
+    };
+    const { world: wHold, vehicle: vHold } = await createPhysicsHarness(3.5, 58.6, 0);
+    const apHold = new PlayerAutopilotController(redEdgeGraph);
+    const redHoldCtrl = makeMockSignalController("j-hold", "red");
+    for (let f = 0; f < 300; f++) {
+      const out = apHold.computeControl({
+        dt: 1 / 60,
+        vehicleState: vHold.getState(),
+        trafficSignalController: redHoldCtrl,
+      });
+      vHold.update(1 / 60, out.input);
+      wHold.timestep = 1 / 60;
+      wHold.step();
+    }
+    expect(vHold.getState().position.z).toBeLessThan(61.0);
+    expect(vHold.getState().speedKmh).toBeLessThan(1.0);
+  }, 25_000);
 });

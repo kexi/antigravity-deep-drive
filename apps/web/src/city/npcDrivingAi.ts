@@ -1,8 +1,31 @@
 import type { LaneArrowType, LaneCenterlineSample } from "../roads/lanes/laneSchema";
+import type { RoadSurfaceCondition } from "../types";
 import type { NpcVehicleKind } from "./npcTrafficSystem";
 
+export interface RoadSurfaceAiScale {
+  readonly speedScale: number;
+  readonly comfortDecelScale: number;
+  readonly lateralAccelScale: number;
+  readonly headwayScale: number;
+}
+
+/**
+ * 路面状態（乾燥 / 湿潤 / 水たまり）別の自律運転安全係数。
+ * 摩擦低下時に車速・許容横G・減速度を控えめにし、車頭時間を広げることで停止線オーバーやスリップを防ぐ。
+ */
+export const ROAD_SURFACE_AI_SCALES: Record<RoadSurfaceCondition, RoadSurfaceAiScale> = {
+  dry: { speedScale: 1.0, comfortDecelScale: 1.0, lateralAccelScale: 1.0, headwayScale: 1.0 },
+  wet: { speedScale: 0.9, comfortDecelScale: 0.78, lateralAccelScale: 0.78, headwayScale: 1.18 },
+  puddle: {
+    speedScale: 0.78,
+    comfortDecelScale: 0.62,
+    lateralAccelScale: 0.6,
+    headwayScale: 1.35,
+  },
+};
+
 export type NpcTurnManeuver = "straight" | "left" | "right" | "uturn";
-export type NpcTurnSignalMode = "off" | "left" | "right";
+export type NpcTurnSignalMode = "off" | "left" | "right" | "hazard";
 export type NpcSignalDecision = "go" | "stop" | "commit";
 
 export interface NpcVehicleDimensions {
@@ -69,6 +92,29 @@ export function resolveNpcVehicleDimensions(kind: NpcVehicleKind): NpcVehicleDim
   return { halfLengthM: 2.3, halfWidthM: 0.9, heightM: 1.45 };
 }
 
+export interface NpcColliderShape {
+  readonly halfWidthM: number;
+  readonly halfHeightM: number;
+  readonly halfLengthM: number;
+  readonly centerYOffsetM: number;
+}
+
+/**
+ * 車種別寸法から Rapier 直方体コライダー寸法と接地クリアランス付き中心高さオフセットを算出する。
+ * 路面クリアランス 0.25m を確保しつつ、プレイヤーシャシー高さ帯 (`y ∈ [0.48, 1.24]m`) と確実に重なる。
+ */
+export function resolveNpcColliderShape(kind: NpcVehicleKind): NpcColliderShape {
+  const dims = resolveNpcVehicleDimensions(kind);
+  const bottomClearanceM = 0.25;
+  const halfHeightM = Math.max(0.55, (dims.heightM - bottomClearanceM) * 0.5);
+  return {
+    halfWidthM: dims.halfWidthM,
+    halfHeightM,
+    halfLengthM: dims.halfLengthM,
+    centerYOffsetM: bottomClearanceM + halfHeightM,
+  };
+}
+
 /**
  * 決定論的な個体差ドライバー特性（IDM + MOBIL + 旋回限界）を生成する。
  */
@@ -99,8 +145,9 @@ export function createNpcDriverProfile(agentIndex: number, kind: NpcVehicleKind)
   const isVan = kind === "van";
   const isTaxi = kind === "taxi";
   const rCruise = hash01(1);
-  const baseCruise = isVan ? 0.84 : isTaxi ? 0.92 : 0.86;
-  const cruiseSpan = isVan ? 0.16 : isTaxi ? 0.16 : 0.22;
+  // Why <= 0.96: 旧値（最大 1.08）は制限速度超過を起こすため全車種で法定速度未満に収める
+  const baseCruise = isVan ? 0.8 : isTaxi ? 0.85 : 0.82;
+  const cruiseSpan = isVan ? 0.1 : isTaxi ? 0.1 : 0.12;
 
   return {
     cruiseFactor: baseCruise + rCruise * cruiseSpan,
@@ -208,6 +255,444 @@ export function computeEdgeCurvatureProfile(
 }
 
 /**
+ * 車線サンプル列の各頂点における符号付き 2D 曲率 (rad/m) を事前計算する。
+ * Three.js 右手系 (`yaw = atan2(tx, tz)`) では左カーブ = 正、右カーブ = 負。
+ */
+export function computeSignedEdgeCurvatureProfile(
+  samples: ReadonlyArray<LaneCenterlineSample>,
+): Float32Array {
+  const n = samples.length;
+  const curvatures = new Float32Array(n);
+  if (n < 3) {
+    return curvatures;
+  }
+
+  for (let i = 1; i < n - 1; i++) {
+    const prev = samples[i - 1];
+    const next = samples[i + 1];
+    const ds = Math.max(0.5, next.s - prev.s);
+    const angleDiff = normalizeAngleDelta(
+      Math.atan2(prev.tx, prev.tz),
+      Math.atan2(next.tx, next.tz),
+    );
+    const rawKappa = angleDiff / ds;
+    const clampedKappa = Number.isFinite(rawKappa) ? Math.max(-0.25, Math.min(0.25, rawKappa)) : 0;
+    curvatures[i] = clampedKappa;
+    if (i === 1) {
+      curvatures[0] = clampedKappa * 0.5;
+    }
+    if (i === n - 2) {
+      curvatures[n - 1] = clampedKappa * 0.5;
+    }
+  }
+  return curvatures;
+}
+
+export interface PredictiveTtcConflictResult {
+  readonly hasConflict: boolean;
+  readonly ttcSec: number;
+  readonly minSeparationM: number;
+  readonly recommendedBrakeMps2: number;
+  readonly isEmergencyAeb: boolean;
+}
+
+/**
+ * 等速直線予測による 2D 衝突余裕時間 (TTC) および AEB 推奨減速度を算出する。
+ * 交差点内の直交横断車や割り込み車との T ボーン衝突を未然回避する。
+ */
+export function computePredictiveTtcConflict(params: {
+  egoX: number;
+  egoZ: number;
+  egoYaw: number;
+  egoSpeedMps: number;
+  egoHalfLengthM: number;
+  egoHalfWidthM: number;
+  targetX: number;
+  targetZ: number;
+  targetYaw: number;
+  targetSpeedMps: number;
+  targetHalfLengthM: number;
+  targetHalfWidthM: number;
+  maxBrakeMps2: number;
+  horizonSec?: number;
+}): PredictiveTtcConflictResult {
+  const {
+    egoX,
+    egoZ,
+    egoYaw,
+    egoSpeedMps,
+    egoHalfLengthM,
+    egoHalfWidthM,
+    targetX,
+    targetZ,
+    targetYaw,
+    targetSpeedMps,
+    targetHalfLengthM,
+    targetHalfWidthM,
+    maxBrakeMps2,
+    horizonSec = 2.6,
+  } = params;
+
+  const noConflict: PredictiveTtcConflictResult = {
+    hasConflict: false,
+    ttcSec: Infinity,
+    minSeparationM: Infinity,
+    recommendedBrakeMps2: 0,
+    isEmergencyAeb: false,
+  };
+
+  const egoFwdX = Math.sin(egoYaw);
+  const egoFwdZ = Math.cos(egoYaw);
+  const egoRightX = egoFwdZ;
+  const egoRightZ = -egoFwdX;
+
+  const targetFwdX = Math.sin(targetYaw);
+  const targetFwdZ = Math.cos(targetYaw);
+  const targetRightX = targetFwdZ;
+  const targetRightZ = -targetFwdX;
+
+  const r0x = targetX - egoX;
+  const r0z = targetZ - egoZ;
+  const fwd0 = r0x * egoFwdX + r0z * egoFwdZ;
+
+  const targetHalfExtentAlongFwd =
+    Math.abs(targetFwdX * egoFwdX + targetFwdZ * egoFwdZ) * targetHalfLengthM +
+    Math.abs(targetRightX * egoFwdX + targetRightZ * egoFwdZ) * targetHalfWidthM;
+  const targetHalfExtentAlongRight =
+    Math.abs(targetFwdX * egoRightX + targetFwdZ * egoRightZ) * targetHalfLengthM +
+    Math.abs(targetRightX * egoRightX + targetRightZ * egoRightZ) * targetHalfWidthM;
+
+  const padLongM = 0.65;
+  const padLatM = 0.55;
+  const combinedLong = egoHalfLengthM + targetHalfExtentAlongFwd + padLongM;
+  const combinedLat = egoHalfWidthM + targetHalfExtentAlongRight + padLatM;
+
+  // 停車・微速時でも発進直後に前方横断車へ突っ込まないよう仮想クリープ速度と停車状態の双方で予測する
+  const isEgoNearlyStopped = egoSpeedMps <= 0.3;
+  if (isEgoNearlyStopped) {
+    const isTargetNearlyStopped = targetSpeedMps <= 0.4;
+    const isTargetBehindEgo = fwd0 < -(egoHalfLengthM + targetHalfLengthM);
+    if (isTargetNearlyStopped || isTargetBehindEgo) {
+      return noConflict;
+    }
+
+    const vx2Stop = targetFwdX * targetSpeedMps;
+    const vz2Stop = targetFwdZ * targetSpeedMps;
+    const probeSpeeds = [0, 2.2];
+    const probeMaxFwd = egoHalfLengthM + targetHalfExtentAlongFwd + 4.5;
+    let stopFound = false;
+    let stopBestT = Infinity;
+    let stopBestSep = Infinity;
+
+    for (let sIdx = 0; sIdx < probeSpeeds.length; sIdx++) {
+      const egoProbeSpeed = probeSpeeds[sIdx];
+      const probeVx = vx2Stop - egoFwdX * egoProbeSpeed;
+      const probeVz = vz2Stop - egoFwdZ * egoProbeSpeed;
+      for (let t = 0; t <= 1.801; t += 0.3) {
+        const dx = r0x + probeVx * t;
+        const dz = r0z + probeVz * t;
+        const fwd = dx * egoFwdX + dz * egoFwdZ;
+        const lat = Math.abs(dx * egoRightX + dz * egoRightZ);
+        const entersImmediateFrontPath = fwd >= -0.2 && fwd <= probeMaxFwd && lat < combinedLat;
+        if (!entersImmediateFrontPath) {
+          continue;
+        }
+        const actualSep = Math.max(
+          Math.abs(fwd) - (egoHalfLengthM + targetHalfExtentAlongFwd),
+          lat - (egoHalfWidthM + targetHalfExtentAlongRight),
+        );
+        if (
+          !stopFound ||
+          t < stopBestT ||
+          (Math.abs(t - stopBestT) < 0.05 && actualSep < stopBestSep)
+        ) {
+          stopFound = true;
+          stopBestT = t;
+          stopBestSep = actualSep;
+        }
+      }
+    }
+
+    if (!stopFound) {
+      return noConflict;
+    }
+    return {
+      hasConflict: true,
+      ttcSec: stopBestT,
+      minSeparationM: stopBestSep,
+      recommendedBrakeMps2: -Math.abs(maxBrakeMps2),
+      isEmergencyAeb: true,
+    };
+  }
+
+  const vx1 = egoFwdX * egoSpeedMps;
+  const vz1 = egoFwdZ * egoSpeedMps;
+  const vx2 = targetFwdX * targetSpeedMps;
+  const vz2 = targetFwdZ * targetSpeedMps;
+
+  const vrx = vx2 - vx1;
+  const vrz = vz2 - vz1;
+  const vrSq = vrx * vrx + vrz * vrz;
+  const tStar =
+    vrSq > 1e-4 ? Math.max(0, Math.min(horizonSec, -(r0x * vrx + r0z * vrz) / vrSq)) : 0;
+
+  const fwdAtTStar = (r0x + vrx * tStar) * egoFwdX + (r0z + vrz * tStar) * egoFwdZ;
+  if (fwd0 < -(egoHalfLengthM + targetHalfLengthM) && fwdAtTStar < 0) {
+    return noConflict;
+  }
+
+  const probeTimes = [0, Math.min(tStar, 0.4), tStar];
+  let bestT = Infinity;
+  let bestMinSep = Infinity;
+  let found = false;
+
+  for (let i = 0; i < probeTimes.length; i++) {
+    const t = probeTimes[i];
+    const dx = r0x + vrx * t;
+    const dz = r0z + vrz * t;
+    const fwd = dx * egoFwdX + dz * egoFwdZ;
+    if (fwd <= -egoHalfLengthM * 0.4) {
+      continue;
+    }
+    const lat = Math.abs(dx * egoRightX + dz * egoRightZ);
+    const sepLong = Math.abs(fwd) - combinedLong;
+    const sepLat = lat - combinedLat;
+    if (sepLong < 0 && sepLat < 0) {
+      const actualSep = Math.max(
+        Math.abs(fwd) - (egoHalfLengthM + targetHalfExtentAlongFwd),
+        lat - (egoHalfWidthM + targetHalfExtentAlongRight),
+      );
+      if (!found || t < bestT || (Math.abs(t - bestT) < 0.05 && actualSep < bestMinSep)) {
+        found = true;
+        bestT = t;
+        bestMinSep = actualSep;
+      }
+    }
+  }
+
+  if (!found) {
+    return noConflict;
+  }
+
+  const isEmergencyAeb = bestT <= 1.25 || bestMinSep <= 0.35;
+  const absMaxBrake = Math.abs(maxBrakeMps2);
+  const stopDist = Math.max(1.5, egoSpeedMps * Math.max(0.35, bestT - 0.35));
+  const recommendedBrakeMps2 = isEmergencyAeb
+    ? -absMaxBrake
+    : Math.max(-absMaxBrake, Math.min(-0.9, -(egoSpeedMps * egoSpeedMps) / (2 * stopDist)));
+
+  return {
+    hasConflict: true,
+    ttcSec: bestT,
+    minSeparationM: bestMinSep,
+    recommendedBrakeMps2,
+    isEmergencyAeb,
+  };
+}
+
+/**
+ * Pure Pursuit × Stanley 横偏差制御 × 曲率フィードフォワードのハイブリッド操舵入力 (`[-1, 1]`, 左負/右正) を算出する。
+ */
+export function computeHybridPathSteer(params: {
+  posX: number;
+  posZ: number;
+  headingRad: number;
+  speedMps: number;
+  speedKmh: number;
+  targetX: number;
+  targetZ: number;
+  closestX: number;
+  closestZ: number;
+  pathTx: number;
+  pathTz: number;
+  pathCurvatureRadPerM: number;
+  wheelbaseM: number;
+  maxSteerAngleRad?: number;
+}): number {
+  const {
+    posX,
+    posZ,
+    headingRad,
+    speedMps,
+    speedKmh,
+    targetX,
+    targetZ,
+    closestX,
+    closestZ,
+    pathTx,
+    pathTz,
+    pathCurvatureRadPerM,
+    wheelbaseM,
+    maxSteerAngleRad = 0.52,
+  } = params;
+
+  const tLen = Math.hypot(pathTx, pathTz);
+  const nTx = tLen > 1e-5 ? pathTx / tLen : Math.sin(headingRad);
+  const nTz = tLen > 1e-5 ? pathTz / tLen : Math.cos(headingRad);
+
+  // leftNormal2D(tx, tz) = (+tz, -tx): 正 = 車線中心より左側 → 右操舵 (負の wheelSteerRad)
+  const crossTrackError = (posX - closestX) * nTz + (posZ - closestZ) * -nTx;
+  const headingError = normalizeAngleDelta(headingRad, Math.atan2(nTx, nTz));
+
+  const dx = targetX - posX;
+  const dz = targetZ - posZ;
+  const dist = Math.hypot(dx, dz);
+  const rawAlpha = dist >= 0.1 ? normalizeAngleDelta(headingRad, Math.atan2(dx, dz)) : 0;
+  const effectiveAlpha =
+    Math.abs(rawAlpha) > Math.PI * 0.5 ? Math.sign(rawAlpha) * (Math.PI * 0.5) : rawAlpha;
+  const ppWheel = Math.atan2(2.0 * wheelbaseM * Math.sin(effectiveAlpha), Math.max(3.5, dist));
+
+  const stanleyRaw =
+    headingError + Math.atan2(-1.15 * crossTrackError, Math.max(0, speedMps) + 2.8);
+  const stanleyWheel = Math.max(-maxSteerAngleRad, Math.min(maxSteerAngleRad, stanleyRaw));
+  const ffWheel = Math.max(-0.35, Math.min(0.35, Math.atan(wheelbaseM * pathCurvatureRadPerM)));
+
+  let stanleyWeight = Math.max(0.25, Math.min(0.65, 0.25 + (Math.max(0, speedKmh) / 55.0) * 0.45));
+  if (Math.abs(crossTrackError) > 2.2 || Math.abs(rawAlpha) > 0.6) {
+    stanleyWeight *= 0.45;
+  }
+  const wheelSteerRad =
+    ppWheel * (1.0 - stanleyWeight) + (stanleyWheel + ffWheel * 0.65) * stanleyWeight;
+
+  const speedRatio = Math.min(Math.max(0, speedKmh) / 140.0, 1.0);
+  const effectiveMaxSteer = Math.max(0.18, maxSteerAngleRad * (1.0 - speedRatio * 0.58));
+  // VehiclePhysics 規約: input.steer < 0 で左旋回 (+Y 回転 = +wheelSteerRad)
+  return Math.max(-1.0, Math.min(1.0, -wheelSteerRad / effectiveMaxSteer));
+}
+
+/**
+ * 停止線・信号手前への連続減速包絡線（路面摩擦係数考慮・段差ゼロ）による目標加速度 [m/s²] を算出する。
+ */
+export function computeSmoothStopApproachAccel(
+  speedMps: number,
+  desiredCruiseMps: number,
+  distToStopLineM: number,
+  profile: NpcDriverProfile,
+  roadSurface: RoadSurfaceCondition = "dry",
+): number {
+  const surface = ROAD_SURFACE_AI_SCALES[roadSurface];
+  const comfortDecel = Math.max(0.8, profile.comfortDecelMps2 * surface.comfortDecelScale);
+  const absMaxBrake = Math.abs(profile.maxBrakeMps2);
+  const stopMarginM = 1.4;
+
+  if (distToStopLineM <= stopMarginM) {
+    return speedMps > 0.12 ? -Math.min(absMaxBrake, 4.8 * surface.comfortDecelScale) : -1.5;
+  }
+
+  const remainingToMargin = Math.max(0.05, distToStopLineM - stopMarginM);
+  const envelopeSpeed = Math.sqrt(2.0 * (comfortDecel * 0.85) * remainingToMargin);
+  const boundedSpeed = Math.min(desiredCruiseMps, envelopeSpeed);
+  if (speedMps <= boundedSpeed) {
+    return computeIdmAcceleration(speedMps, boundedSpeed, Infinity, 0, profile);
+  }
+  const reqDecel =
+    -(speedMps * speedMps - envelopeSpeed * envelopeSpeed) / Math.max(0.8, 2.0 * remainingToMargin);
+  return Math.max(-absMaxBrake, Math.min(-0.6, reqDecel));
+}
+
+/**
+ * 登降坂時の重力勾配成分を補償した目標加速度 [m/s²] を算出する。
+ * `VehiclePhysics`: `pitchAngleRad > 0` = 上り坂（機首上げ）、`< 0` = 下り坂。
+ */
+export function computeGradeCompensatedAccel(
+  desiredAccelMps2: number,
+  pitchAngleRad: number,
+): number {
+  const clampedPitch = Math.max(
+    -0.25,
+    Math.min(0.25, Number.isFinite(pitchAngleRad) ? pitchAngleRad : 0),
+  );
+  return desiredAccelMps2 + 9.81 * Math.sin(clampedPitch);
+}
+
+/**
+ * 縦方向加速度の急変（ジャーク）を抑制して乗り心地を滑らかにする（緊急 AEB / 信号・一時停止時は高速立ち下げ）。
+ */
+export function applyLongitudinalJerkLimit(
+  prevAccel: number,
+  targetAccel: number,
+  dt: number,
+  isEmergency: boolean,
+  isUrgentStop = false,
+): number {
+  if (dt <= 0) {
+    return targetAccel;
+  }
+  const maxUpStep = 4.5 * dt;
+  // Why 16.0 for urgent stop: 信号の黄赤変化や一時停止線接近時に通常 5.5 m/s^3 のままだと制動立ち上がりが 1.2s 以上遅れて停止線を越えるため
+  const maxDownRate = isEmergency ? 22.0 : isUrgentStop ? 16.0 : 5.5;
+  const maxDownStep = maxDownRate * dt;
+  const delta = targetAccel - prevAccel;
+  if (delta > maxUpStep) {
+    return prevAccel + maxUpStep;
+  }
+  if (delta < -maxDownStep) {
+    return prevAccel - maxDownStep;
+  }
+  return targetAccel;
+}
+
+export interface TransitionCandidateLike {
+  readonly edgeIndex: number;
+  readonly turnKind: NpcTurnManeuver;
+  readonly allowedByArrow: boolean;
+}
+
+/**
+ * 2ホップ先読み（行き止まり回避・路線バス幹線優先・直進バイアス）で交差点の次進行車線を選定する。
+ */
+export function selectBestTransitionWithLookahead<T extends TransitionCandidateLike>(params: {
+  transitions: ReadonlyArray<T>;
+  getOutgoingCount: (edgeIdx: number) => number;
+  getEdgeLength: (edgeIdx: number) => number;
+  preferStraightBias?: number;
+  isBus?: boolean;
+  rand01: () => number;
+}): T | null {
+  const {
+    transitions,
+    getOutgoingCount,
+    getEdgeLength,
+    preferStraightBias = 0.65,
+    isBus = false,
+    rand01,
+  } = params;
+  if (transitions.length === 0) {
+    return null;
+  }
+
+  const allowed = transitions.filter((t) => t.allowedByArrow);
+  let pool: ReadonlyArray<T> = allowed.length > 0 ? allowed : transitions;
+
+  // 行き止まりを避け、次エッジが存在する連続ルートを優先
+  const continuous = pool.filter((t) => getOutgoingCount(t.edgeIndex) > 0);
+  if (continuous.length > 0) {
+    pool = continuous;
+  }
+
+  if (isBus && pool.length > 1) {
+    const busPreferred = pool.filter(
+      (t) =>
+        (t.turnKind === "straight" || getEdgeLength(t.edgeIndex) >= 32.0) && t.turnKind !== "uturn",
+    );
+    if (busPreferred.length > 0) {
+      pool = busPreferred;
+    }
+  }
+
+  const straightPool = pool.filter((t) => t.turnKind === "straight");
+  if (
+    straightPool.length > 0 &&
+    pool.length > straightPool.length &&
+    rand01() < preferStraightBias
+  ) {
+    return straightPool[Math.floor(rand01() * straightPool.length)]!;
+  }
+
+  return pool[Math.floor(rand01() * pool.length)]!;
+}
+
+/**
  * 曲率上限と許容横加速度から安全走行速度 [m/s] を算出する。
  */
 export function computeCurvatureSpeedLimit(
@@ -262,6 +747,40 @@ export function classifyTurnManeuver(
 }
 
 /**
+ * 交差点遷移時のウインカー推奨方向（左折・右折・Uターン=右・34°以上の斜め分岐対応）を返す。
+ */
+export function computeRecommendedTurnSignalForTransition(
+  fromTx: number,
+  fromTz: number,
+  toTx: number,
+  toTz: number,
+  turnKind: NpcTurnManeuver,
+): "off" | "left" | "right" {
+  if (turnKind === "left") {
+    return "left";
+  }
+  // 日本の左側通行では U ターン（転回）も右折合図を用いる
+  if (turnKind === "right" || turnKind === "uturn") {
+    return "right";
+  }
+  const fLen = Math.hypot(fromTx, fromTz);
+  const tLen = Math.hypot(toTx, toTz);
+  if (fLen <= 1e-5 || tLen <= 1e-5) {
+    return "off";
+  }
+  const angleDelta = normalizeAngleDelta(
+    Math.atan2(fromTx / fLen, fromTz / fLen),
+    Math.atan2(toTx / tLen, toTz / tLen),
+  );
+  // DrivingTrafficRuleEngine の 50° 判定より十分手前から合図して斜め分岐の合図不履行を防ぐ
+  const obliqueSignalThresholdRad = (34 * Math.PI) / 180;
+  if (Math.abs(angleDelta) >= obliqueSignalThresholdRad) {
+    return angleDelta > 0 ? "left" : "right";
+  }
+  return "off";
+}
+
+/**
  * 路面進行方向別通行区分矢印 (`LaneArrowType`) に基づいて遷移が許可されるか判定する。
  */
 export function isTurnAllowedByLaneArrow(
@@ -292,6 +811,7 @@ export function isTurnAllowedByLaneArrow(
 
 /**
  * 信号現示（青・黄・赤・赤右折矢印・スクランブル）とジレンマゾーンを考慮した進行判断。
+ * `remainingToStopLineM` は符号付き距離（正 = 停止線手前、0以下 = 停止線越え）。
  */
 export function evaluateSignalDecision(
   aspect: string,
@@ -299,9 +819,16 @@ export function evaluateSignalDecision(
   turn: NpcTurnManeuver,
   speedMps: number,
   remainingToStopLineM: number,
+  hasArrowUnit = true,
+  isRightTurnCapableLane = true,
 ): NpcSignalDecision {
+  // Why 停止線手前や微速では絶対に "commit" しないか:
+  // 旧実装の remainingToStopLineM <= 1.2 ? "commit" : "stop" では停止線前で減速した NPC が
+  // ブレーキを解除して赤信号へ飛び出してしまうため、既通過かつ高速時のみクリア走行を許可する。
+  const isAlreadyPastStopLineAtSpeed = remainingToStopLineM <= -0.5 && speedMps >= 4.5;
+
   if (isScramble && aspect === "red") {
-    return remainingToStopLineM <= 1.2 ? "commit" : "stop";
+    return isAlreadyPastStopLineAtSpeed ? "commit" : "stop";
   }
 
   if (aspect === "green") {
@@ -309,24 +836,23 @@ export function evaluateSignalDecision(
   }
 
   if (aspect === "red_right_arrow") {
-    if (turn === "right") {
+    const canTurnRightOnArrow = turn === "right" && hasArrowUnit && isRightTurnCapableLane;
+    if (canTurnRightOnArrow) {
       return "go";
     }
-    return remainingToStopLineM <= 1.2 ? "commit" : "stop";
+    return isAlreadyPastStopLineAtSpeed ? "commit" : "stop";
   }
 
   if (aspect === "yellow") {
-    if (remainingToStopLineM <= 2.2) {
-      return "commit";
-    }
-    const comfortableStoppingDist = (speedMps * speedMps) / (2 * 4.5);
-    if (comfortableStoppingDist <= remainingToStopLineM + 1.5) {
+    const isSlowOrStopped = speedMps < 4.0;
+    if (isSlowOrStopped) {
       return "stop";
     }
-    return "commit";
+    const safeStopDist = (speedMps * speedMps) / (2 * 4.2);
+    return remainingToStopLineM < safeStopDist ? "commit" : "stop";
   }
 
-  return remainingToStopLineM <= 1.2 ? "commit" : "stop";
+  return isAlreadyPastStopLineAtSpeed ? "commit" : "stop";
 }
 
 /**

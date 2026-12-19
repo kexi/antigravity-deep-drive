@@ -156,6 +156,7 @@ export class VehiclePhysics {
   private longitudinalG = 0;
   private lateralG = 0;
   private obstacleColliderHandleSet = new Set<number>();
+  private dynamicObstacleColliderHandleSet = new Set<number>();
   private drivableColliderHandleSet = new Set<number>();
   private readonly chassisColliderHandle: number;
   private readonly wheelRaycastFilter: (collider: RAPIER.Collider) => boolean;
@@ -248,6 +249,10 @@ export class VehiclePhysics {
       if (isRegisteredObstacle) {
         return false;
       }
+      const isDynamicObstacle = this.dynamicObstacleColliderHandleSet.has(collider.handle);
+      if (isDynamicObstacle) {
+        return false;
+      }
       const isRegisteredDrivable = this.drivableColliderHandleSet.has(collider.handle);
       if (isRegisteredDrivable) {
         return true;
@@ -333,6 +338,17 @@ export class VehiclePhysics {
    */
   public setObstacleColliderHandles(handles: Iterable<number>): void {
     this.obstacleColliderHandleSet = new Set(handles);
+  }
+
+  /**
+   * 動的車両障害物（NPC 交通車両）のコライダーハンドルを静的障害物とは別セットで登録し、
+   * 4輪サスペンションの下向きレイキャストから常時除外する。
+   * Why not `setObstacleColliderHandles` へ合流しないか:
+   * `cityMap.onObstacleCollidersChanged` がチャンク読込・標識追加のたびに静的障害物セットを
+   * 全置換するため、合流すると NPC コライダーが除外リストから脱落し、接触時に車輪がルーフ上を踏み上がってしまうため。
+   */
+  public setDynamicObstacleColliderHandles(handles: Iterable<number>): void {
+    this.dynamicObstacleColliderHandleSet = new Set(handles);
   }
 
   /**

@@ -50,6 +50,13 @@ export interface TrafficSignalHandle {
   currentVehicleAspect: VehicleSignalAspect;
   currentPedAspect: PedestrianSignalAspect;
   currentPedBlinkLit: boolean;
+  /** 区間途中・カーブ・単独信号機など LaneGraph 交差点外の 3D 信号のワールド配置メタデータ */
+  worldX?: number;
+  worldZ?: number;
+  worldRotationY?: number;
+  stopLineBeforePoleM?: number;
+  maxLateralWidthM?: number;
+  isMidblockSpatial?: boolean;
   applyAspect: (
     vehicleAspect: VehicleSignalAspect,
     pedAspect: PedestrianSignalAspect,

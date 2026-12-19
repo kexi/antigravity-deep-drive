@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyLongitudinalJerkLimit,
   buildJunctionBezierCurve,
   classifyTurnManeuver,
   computeCurvatureSpeedLimit,
   computeEdgeCurvatureProfile,
+  computeGradeCompensatedAccel,
+  computeHybridPathSteer,
   computeIdmAcceleration,
+  computePredictiveTtcConflict,
+  computeRecommendedTurnSignalForTransition,
+  computeSignedEdgeCurvatureProfile,
+  computeSmoothStopApproachAccel,
   computeSmoothstep01,
   computeStopLineIdmAcceleration,
   createNpcDriverProfile,
@@ -15,6 +22,8 @@ import {
   isTurnAllowedByLaneArrow,
   normalizeAngleDelta,
   resolveNpcVehicleDimensions,
+  ROAD_SURFACE_AI_SCALES,
+  selectBestTransitionWithLookahead,
 } from "../city/npcDrivingAi";
 import type { LaneCenterlineSample } from "../roads/lanes/laneSchema";
 
@@ -43,6 +52,13 @@ describe("npcDrivingAi", () => {
     expect(busProfile.timeHeadwaySec).toBeGreaterThan(p1.timeHeadwaySec);
     expect(busProfile.minGapM).toBeGreaterThan(p1.minGapM);
     expect(busProfile.maxLateralAccelMps2).toBeLessThan(p1.maxLateralAccelMps2);
+
+    for (const kind of ["sedan", "taxi", "van", "bus_toei", "bus_tokyu"] as const) {
+      for (let id = 0; id < 20; id++) {
+        const p = createNpcDriverProfile(id, kind);
+        expect(p.cruiseFactor).toBeLessThanOrEqual(0.96);
+      }
+    }
   });
 
   it("computes IDM acceleration smoothly across free-flow, following, and emergency gap", () => {
@@ -139,19 +155,31 @@ describe("npcDrivingAi", () => {
   it("evaluates green, red, red_right_arrow, yellow dilemma zone, and scramble signals", () => {
     expect(evaluateSignalDecision("green", false, "straight", 10, 12)).toBe("go");
     expect(evaluateSignalDecision("red", false, "straight", 8, 12)).toBe("stop");
-    expect(evaluateSignalDecision("red", false, "straight", 8, 0.8)).toBe("commit");
+    // 停止線手前（+0.8m）や微速状態では赤信号で絶対に発進・進入せず停止する
+    expect(evaluateSignalDecision("red", false, "straight", 8, 0.8)).toBe("stop");
+    expect(evaluateSignalDecision("red", false, "straight", 0.5, -0.8)).toBe("stop");
+    // 既通過（-0.8m）かつ高速時のみ交差点クリア走行を許可
+    expect(evaluateSignalDecision("red", false, "straight", 8, -0.8)).toBe("commit");
 
-    // 赤＋右折青矢印: 右折車のみ進行許可、直進・左折は停止
-    expect(evaluateSignalDecision("red_right_arrow", false, "right", 0, 5)).toBe("go");
+    // 赤＋右折青矢印: 矢印ありかつ右折可能車線の右折車のみ進行許可
+    expect(evaluateSignalDecision("red_right_arrow", false, "right", 0, 5, true, true)).toBe("go");
+    expect(evaluateSignalDecision("red_right_arrow", false, "right", 0, 5, false, true)).toBe(
+      "stop",
+    );
+    expect(evaluateSignalDecision("red_right_arrow", false, "right", 0, 5, true, false)).toBe(
+      "stop",
+    );
     expect(evaluateSignalDecision("red_right_arrow", false, "straight", 5, 10)).toBe("stop");
     expect(evaluateSignalDecision("red_right_arrow", false, "left", 5, 10)).toBe("stop");
 
-    // 黄色ジレンマゾーン: 手前で余裕があれば停止、停止線直前かつ高速なら通過
+    // 黄色ジレンマゾーン: 微速は停止線直前でも停止、高速かつ停止不能距離のみ通過
+    expect(evaluateSignalDecision("yellow", false, "straight", 2, 1.0)).toBe("stop");
     expect(evaluateSignalDecision("yellow", false, "straight", 8, 18)).toBe("stop");
     expect(evaluateSignalDecision("yellow", false, "straight", 13, 4)).toBe("commit");
 
     // スクランブル全赤
     expect(evaluateSignalDecision("red", true, "right", 4, 8)).toBe("stop");
+    expect(evaluateSignalDecision("red", true, "right", 0.2, 0.2)).toBe("stop");
   });
 
   it("constructs arc-length parameterized cubic Bezier junction turns with smooth tangents", () => {
@@ -211,5 +239,179 @@ describe("npcDrivingAi", () => {
     expect(evaluateLaneChangeSafety(10, 4.0, 4, 30, 8, profile)).toBe(false);
     // 後方から高速接近する車がいる場合は割込禁止
     expect(evaluateLaneChangeSafety(6, 35, 12, 8.0, 16, profile)).toBe(false);
+  });
+
+  it("extracts signed curvature (+ left / - right) and computes hybrid Stanley+PP+FF steer", () => {
+    const leftSamples: LaneCenterlineSample[] = Array.from({ length: 7 }, (_, i) => {
+      const theta = (i / 6) * (Math.PI / 2);
+      return {
+        x: Math.sin(theta) * 20,
+        y: 0,
+        z: Math.cos(theta) * 20,
+        s: theta * 20,
+        tx: Math.sin(theta),
+        tz: Math.cos(theta),
+        width: 3.4,
+      };
+    });
+    const rightSamples: LaneCenterlineSample[] = leftSamples.map((s) => ({
+      ...s,
+      x: -s.x,
+      tx: -s.tx,
+    }));
+    const leftSigned = computeSignedEdgeCurvatureProfile(leftSamples);
+    const rightSigned = computeSignedEdgeCurvatureProfile(rightSamples);
+    expect(leftSigned[3]).toBeGreaterThan(0.03);
+    expect(rightSigned[3]).toBeLessThan(-0.03);
+
+    // 車線中心より左 (+X) にずれている場合は右操舵 (steer > 0) で戻す
+    const steerRightToCenter = computeHybridPathSteer({
+      posX: 1.5,
+      posZ: 10,
+      headingRad: 0,
+      speedMps: 10,
+      speedKmh: 36,
+      targetX: 0,
+      targetZ: 22,
+      closestX: 0,
+      closestZ: 10,
+      pathTx: 0,
+      pathTz: 1,
+      pathCurvatureRadPerM: 0,
+      wheelbaseM: 2.78,
+    });
+    expect(steerRightToCenter).toBeGreaterThan(0.08);
+
+    // 左カーブフィードフォワード（中心・方位一致でも左操舵 steer < 0 を出力）
+    const steerLeftFf = computeHybridPathSteer({
+      posX: 0,
+      posZ: 10,
+      headingRad: 0,
+      speedMps: 10,
+      speedKmh: 36,
+      targetX: 0,
+      targetZ: 22,
+      closestX: 0,
+      closestZ: 10,
+      pathTx: 0,
+      pathTz: 1,
+      pathCurvatureRadPerM: 0.05,
+      wheelbaseM: 2.78,
+    });
+    expect(steerLeftFf).toBeLessThan(-0.05);
+  });
+
+  it("detects perpendicular TTC conflict and ignores safe trailing traffic", () => {
+    const crossing = computePredictiveTtcConflict({
+      egoX: 0,
+      egoZ: 0,
+      egoYaw: 0,
+      egoSpeedMps: 10,
+      egoHalfLengthM: 2.36,
+      egoHalfWidthM: 0.92,
+      targetX: 10,
+      targetZ: 15,
+      targetYaw: -Math.PI * 0.5,
+      targetSpeedMps: 6.5,
+      targetHalfLengthM: 2.3,
+      targetHalfWidthM: 0.9,
+      maxBrakeMps2: 6.5,
+    });
+    expect(crossing.hasConflict).toBe(true);
+    expect(crossing.ttcSec).toBeLessThan(2.0);
+    expect(crossing.recommendedBrakeMps2).toBeLessThan(-2.0);
+
+    // 停車中 (egoSpeedMps = 0) の直交横断車も発進抑止のために検知する
+    const stoppedCrossing = computePredictiveTtcConflict({
+      egoX: 0,
+      egoZ: 0,
+      egoYaw: 0,
+      egoSpeedMps: 0,
+      egoHalfLengthM: 2.36,
+      egoHalfWidthM: 0.92,
+      targetX: 6,
+      targetZ: 5.5,
+      targetYaw: -Math.PI * 0.5,
+      targetSpeedMps: 6.0,
+      targetHalfLengthM: 2.3,
+      targetHalfWidthM: 0.9,
+      maxBrakeMps2: 6.5,
+    });
+    expect(stoppedCrossing.hasConflict).toBe(true);
+    expect(stoppedCrossing.isEmergencyAeb).toBe(true);
+
+    const trailingBehind = computePredictiveTtcConflict({
+      egoX: 0,
+      egoZ: 20,
+      egoYaw: 0,
+      egoSpeedMps: 10,
+      egoHalfLengthM: 2.36,
+      egoHalfWidthM: 0.92,
+      targetX: 0,
+      targetZ: 5,
+      targetYaw: 0,
+      targetSpeedMps: 8,
+      targetHalfLengthM: 2.3,
+      targetHalfWidthM: 0.9,
+      maxBrakeMps2: 6.5,
+    });
+    expect(trailingBehind.hasConflict).toBe(false);
+  });
+
+  it("applies surface-aware smooth stop envelope, grade compensation, jerk limits, and 2-hop lookahead", () => {
+    const profile = createNpcDriverProfile(3, "sedan");
+    expect(ROAD_SURFACE_AI_SCALES.puddle.speedScale).toBeLessThan(
+      ROAD_SURFACE_AI_SCALES.wet.speedScale,
+    );
+    const dryStop = computeSmoothStopApproachAccel(10, 12, 22, profile, "dry");
+    const puddleStop = computeSmoothStopApproachAccel(10, 12, 22, profile, "puddle");
+    expect(dryStop).toBeLessThan(0);
+    expect(puddleStop).toBeLessThan(dryStop);
+
+    // 上り坂 (+pitch) は補償加速が正方向に加算、下り坂 (-pitch) は減算
+    expect(computeGradeCompensatedAccel(0, 0.08)).toBeGreaterThan(0.5);
+    expect(computeGradeCompensatedAccel(0, -0.08)).toBeLessThan(-0.5);
+
+    // 通常ジャーク制限 vs 信号・一時停止急減速 vs 緊急 AEB 立ち下げ
+    const normalLimited = applyLongitudinalJerkLimit(0, -6.5, 0.1, false);
+    const urgentLimited = applyLongitudinalJerkLimit(0, -6.5, 0.1, false, true);
+    const aebLimited = applyLongitudinalJerkLimit(0, -6.5, 0.1, true);
+    expect(normalLimited).toBeCloseTo(-0.55, 3);
+    expect(urgentLimited).toBeCloseTo(-1.6, 3);
+    expect(aebLimited).toBeLessThan(urgentLimited);
+
+    // 交差点遷移ウインカー推奨: Uターン=右、45°斜め分岐（左/右）でも点灯
+    expect(computeRecommendedTurnSignalForTransition(0, 1, 0, -1, "uturn")).toBe("right");
+    expect(
+      computeRecommendedTurnSignalForTransition(
+        0,
+        1,
+        Math.sin((42 * Math.PI) / 180),
+        Math.cos((42 * Math.PI) / 180),
+        "straight",
+      ),
+    ).toBe("left");
+    expect(
+      computeRecommendedTurnSignalForTransition(
+        0,
+        1,
+        -Math.sin((42 * Math.PI) / 180),
+        Math.cos((42 * Math.PI) / 180),
+        "straight",
+      ),
+    ).toBe("right");
+    expect(computeRecommendedTurnSignalForTransition(0, 1, 0.1, 0.99, "straight")).toBe("off");
+
+    // 2ホップ先読み: 行き止まり (outgoing=0) を避けて連続ルートを選ぶ
+    const picked = selectBestTransitionWithLookahead({
+      transitions: [
+        { edgeIndex: 1, turnKind: "straight", allowedByArrow: true },
+        { edgeIndex: 2, turnKind: "left", allowedByArrow: true },
+      ],
+      getOutgoingCount: (idx) => (idx === 1 ? 0 : 2),
+      getEdgeLength: () => 50,
+      rand01: () => 0.1,
+    });
+    expect(picked?.edgeIndex).toBe(2);
   });
 });

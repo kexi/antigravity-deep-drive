@@ -15,6 +15,38 @@ export interface EvaluatedIntersectionAspects {
   pedBlinkLit: boolean;
 }
 
+export interface SpatialTrafficSignalEntry {
+  readonly id: string;
+  readonly intersectionId: string;
+  readonly worldX: number;
+  readonly worldZ: number;
+  readonly stopLineX: number;
+  readonly stopLineZ: number;
+  /** 接近ドライバーの進行方向単位ベクトル（灯器正面の逆向き = (-sin(worldRotationY), -cos(worldRotationY))） */
+  readonly dirX: number;
+  readonly dirZ: number;
+  readonly maxLateralWidthM: number;
+  readonly aspect: VehicleSignalAspect;
+  readonly hasArrowUnit: boolean;
+}
+
+interface SpatialSignalBinding {
+  readonly handle: TrafficSignalHandle;
+  readonly entry: {
+    id: string;
+    intersectionId: string;
+    worldX: number;
+    worldZ: number;
+    stopLineX: number;
+    stopLineZ: number;
+    dirX: number;
+    dirZ: number;
+    maxLateralWidthM: number;
+    aspect: VehicleSignalAspect;
+    hasArrowUnit: boolean;
+  };
+}
+
 interface ManagedIntersectionGroup {
   intersectionId: string;
   timing: IntersectionTimingConfig;
@@ -35,6 +67,8 @@ interface ManagedIntersectionGroup {
  */
 export class TrafficSignalController {
   private readonly groups = new Map<string, ManagedIntersectionGroup>();
+  private readonly spatialBindings: SpatialSignalBinding[] = [];
+  private readonly spatialEntriesView: SpatialTrafficSignalEntry[] = [];
   private elapsedSeconds = 0;
   private isPaused = false;
 
@@ -72,6 +106,36 @@ export class TrafficSignalController {
     }
 
     group.handles.push(handle);
+    const hasSpatialMetadata =
+      handle.isMidblockSpatial === true &&
+      typeof handle.worldX === "number" &&
+      Number.isFinite(handle.worldX) &&
+      typeof handle.worldZ === "number" &&
+      Number.isFinite(handle.worldZ) &&
+      typeof handle.worldRotationY === "number" &&
+      Number.isFinite(handle.worldRotationY);
+    if (hasSpatialMetadata) {
+      const worldX = handle.worldX!;
+      const worldZ = handle.worldZ!;
+      const dirX = -Math.sin(handle.worldRotationY!);
+      const dirZ = -Math.cos(handle.worldRotationY!);
+      const stopLineBeforePoleM = handle.stopLineBeforePoleM ?? 7.5;
+      const entry = {
+        id: handle.id,
+        intersectionId: handle.intersectionId,
+        worldX,
+        worldZ,
+        stopLineX: worldX - dirX * stopLineBeforePoleM,
+        stopLineZ: worldZ - dirZ * stopLineBeforePoleM,
+        dirX,
+        dirZ,
+        maxLateralWidthM: handle.maxLateralWidthM ?? 10.0,
+        aspect: handle.currentVehicleAspect,
+        hasArrowUnit: handle.hasArrowUnit,
+      };
+      this.spatialBindings.push({ handle, entry });
+      this.spatialEntriesView.push(entry);
+    }
     this.syncGroup(group, this.elapsedSeconds);
   }
 
@@ -291,6 +355,14 @@ export class TrafficSignalController {
     return all;
   }
 
+  public getSpatialSignals(): ReadonlyArray<SpatialTrafficSignalEntry> {
+    for (let i = 0; i < this.spatialBindings.length; i++) {
+      const binding = this.spatialBindings[i];
+      binding.entry.aspect = binding.handle.currentVehicleAspect;
+    }
+    return this.spatialEntriesView;
+  }
+
   public getIntersectionSummaries(): Array<{
     intersectionId: string;
     signalCount: number;
@@ -298,6 +370,8 @@ export class TrafficSignalController {
     timing: IntersectionTimingConfig;
     currentState: EvaluatedIntersectionAspects;
     axes: SignalAxisGroup[];
+    axisAHasArrow: boolean;
+    axisBHasArrow: boolean;
   }> {
     const result: Array<{
       intersectionId: string;
@@ -306,12 +380,20 @@ export class TrafficSignalController {
       timing: IntersectionTimingConfig;
       currentState: EvaluatedIntersectionAspects;
       axes: SignalAxisGroup[];
+      axisAHasArrow: boolean;
+      axisBHasArrow: boolean;
     }> = [];
     for (const group of this.groups.values()) {
       const currentState =
         group.manualOverride ??
         TrafficSignalController.evaluateCycleAt(group.timing, this.elapsedSeconds);
       const axes = Array.from(new Set(group.handles.map((h) => h.axisGroup)));
+      const axisAHandles = group.handles.filter((h) => h.axisGroup === "axis_a");
+      const axisBHandles = group.handles.filter((h) => h.axisGroup === "axis_b");
+      const axisAHasArrow =
+        axisAHandles.length === 0 || axisAHandles.some((h) => h.hasArrowUnit === true);
+      const axisBHasArrow =
+        axisBHandles.length === 0 || axisBHandles.some((h) => h.hasArrowUnit === true);
       result.push({
         intersectionId: group.intersectionId,
         signalCount: group.handles.length,
@@ -319,6 +401,8 @@ export class TrafficSignalController {
         timing: group.timing,
         currentState,
         axes,
+        axisAHasArrow,
+        axisBHasArrow,
       });
     }
     return result;

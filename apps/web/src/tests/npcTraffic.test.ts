@@ -3,7 +3,9 @@ import * as THREE from "three";
 import { buildGreaterTokyoLaneGraphEdges } from "../city/greaterTokyoExpansion";
 import { NpcTrafficSystem, isNpcSpawnBlockedByView } from "../city/npcTrafficSystem";
 import type { LaneGraph, LaneGraphEdge } from "../roads/lanes/laneSchema";
+import type { CreatedRoadSignInstance } from "../roads/roadSignSystem";
 import type { TrafficSignalController } from "../roads/signals/trafficSignalController";
+import { SpatialRoadRuleIndex } from "../rules";
 
 async function parseGlbJsonChunk(relativeUrl: string): Promise<{
   extensionsUsed?: string[];
@@ -842,7 +844,8 @@ describe("NpcTrafficSystem - Instanced NPC交通車両システム仕様検証",
     let collided = false;
     const lane0StarterIds = new Set<number>();
 
-    for (let step = 0; step < 280; step++) {
+    // 法定速度順守（cruiseFactor <= 0.94）と車線変更前ウインカー事前合図（0.85s）を含めて追い越し完了を検証
+    for (let step = 0; step < 360; step++) {
       traffic.update({
         dt: 0.05,
         playerPos: parkedPos,
@@ -1057,5 +1060,537 @@ describe("NpcTrafficSystem - Instanced NPC交通車両システム仕様検証",
     }
 
     traffic.dispose();
+  });
+
+  it("スクランブル歩行者青は axisA=green でも赤停止扱いとし、30m黄実線区間では車線変更を抑止、puddle路面では減速走行する", () => {
+    // 1. スクランブル歩行者青で NPC が停止線手前に停止すること
+    const scrGraph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "scr-in:inbound:0",
+          roadId: "scr-in",
+          roadName: "スクランブル通り",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: "j-scr",
+          samples: Array.from({ length: 14 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+        {
+          laneId: "scr-out:inbound:0",
+          roadId: "scr-out",
+          roadName: "スクランブル先通り",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: "j-scr",
+          endJunctionId: null,
+          samples: Array.from({ length: 12 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: 146 + i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+      ],
+      junctions: [],
+      junctionArcs: [],
+    };
+    const scrTraffic = new NpcTrafficSystem(scrGraph, { maxVehicles: 8, deferGlbLoads: true });
+    const scrCtrl = {
+      getIntersectionSummaries: () => [
+        {
+          intersectionId: "j-scr",
+          isScramble: true,
+          currentState: {
+            phaseName: "scramble",
+            axisA: { vehicle: "green", pedestrian: "red" },
+            axisB: { vehicle: "red", pedestrian: "red" },
+            scramblePedestrian: "green",
+            pedBlinkLit: false,
+          },
+        },
+      ],
+    } as unknown as TrafficSignalController;
+    const farPlayer = new THREE.Vector3(-400, 0, -400);
+    for (let step = 0; step < 160; step++) {
+      scrTraffic.update({
+        dt: 0.05,
+        playerPos: farPlayer,
+        headlightsOn: false,
+        nightFactor: 0,
+        trafficSignalController: scrCtrl,
+      });
+    }
+    const approaching = scrTraffic
+      .getActiveAgentPoses()
+      .filter((p) => p.edgeId === "scr-in:inbound:0");
+    for (const p of approaching) {
+      expect(p.z).toBeLessThanOrEqual(131.5);
+    }
+    scrTraffic.dispose();
+
+    // 2. 50m の短い片側2車線では残り距離不足（30m黄実線保護）で車線変更を起こさないこと
+    const shortDualGraph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "sd:inbound:0",
+          roadId: "sd",
+          roadName: "短距離2車線",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: "sd:inbound:1",
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: null,
+          samples: Array.from({ length: 6 }, (_, i) => ({
+            x: 2.0,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+        {
+          laneId: "sd:inbound:1",
+          roadId: "sd",
+          roadName: "短距離2車線",
+          direction: "inbound",
+          laneIndex: 1,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: "sd:inbound:0",
+          startJunctionId: null,
+          endJunctionId: null,
+          samples: Array.from({ length: 6 }, (_, i) => ({
+            x: 5.5,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+      ],
+      junctions: [],
+      junctionArcs: [],
+    };
+    const sdTraffic = new NpcTrafficSystem(shortDualGraph, { maxVehicles: 8, deferGlbLoads: true });
+    let sawYellowLineLaneChange = false;
+    for (let step = 0; step < 80; step++) {
+      sdTraffic.update({
+        dt: 0.05,
+        playerPos: new THREE.Vector3(2.0, 0, 38.0),
+        playerForward: new THREE.Vector3(0, 0, 1),
+        playerVelocity: new THREE.Vector3(0, 0, 0),
+        headlightsOn: false,
+        nightFactor: 0,
+      });
+      if (sdTraffic.getActiveAgentPoses().some((p) => p.laneChangeActive)) {
+        sawYellowLineLaneChange = true;
+      }
+    }
+    expect(sawYellowLineLaneChange).toBe(false);
+    sdTraffic.dispose();
+
+    // 3. puddle 路面では dry 路面より NPC 巡航速度が低下すること
+    const straightGraph = createTestLaneGraph();
+    const dryTraffic = new NpcTrafficSystem(straightGraph, { maxVehicles: 8, deferGlbLoads: true });
+    const puddleTraffic = new NpcTrafficSystem(straightGraph, {
+      maxVehicles: 8,
+      deferGlbLoads: true,
+    });
+    const nearStraightPlayer = new THREE.Vector3(0, 0, 50);
+    for (let step = 0; step < 120; step++) {
+      dryTraffic.update({
+        dt: 0.05,
+        playerPos: nearStraightPlayer,
+        headlightsOn: false,
+        nightFactor: 0,
+        roadSurface: "dry",
+      });
+      puddleTraffic.update({
+        dt: 0.05,
+        playerPos: nearStraightPlayer,
+        headlightsOn: false,
+        nightFactor: 0,
+        roadSurface: "puddle",
+      });
+    }
+    expect(dryTraffic.getActiveCount()).toBeGreaterThan(0);
+    expect(puddleTraffic.getActiveCount()).toBeGreaterThan(0);
+    const avgSpeed = (poses: ReturnType<NpcTrafficSystem["getActiveAgentPoses"]>) =>
+      poses.length > 0 ? poses.reduce((acc, p) => acc + p.speedMps, 0) / poses.length : 0;
+    expect(avgSpeed(puddleTraffic.getActiveAgentPoses())).toBeLessThan(
+      avgSpeed(dryTraffic.getActiveAgentPoses()),
+    );
+    dryTraffic.dispose();
+    puddleTraffic.dispose();
+  });
+
+  it("NPC が赤信号停止線手前で 15 秒間停止継続し、途中 3D 赤信号・標識 323(30km/h)・標識 330・停車プレイヤー直交回避・青信号誤停止防止をすべて満たす", () => {
+    // 1. 赤信号停止線手前で 15 秒間 (300 step) 停止継続後に青信号で発進すること
+    const redGraph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "red-hold-in:inbound:0",
+          roadId: "red-hold",
+          roadName: "赤信号停止試験路",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: "j-red-hold",
+          samples: Array.from({ length: 12 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+        {
+          laneId: "red-hold-out:inbound:0",
+          roadId: "red-hold-out",
+          roadName: "赤信号先",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: "j-red-hold",
+          endJunctionId: null,
+          samples: Array.from({ length: 12 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: 128 + i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+      ],
+      junctions: [
+        {
+          id: "j-red-hold",
+          name: "信号＋停止文字テスト",
+          x: 0,
+          z: 119,
+          widthX: 16,
+          depthZ: 18,
+          boundaryPolygon: [
+            { x: -8, z: 110 },
+            { x: 8, z: 110 },
+            { x: 8, z: 128 },
+            { x: -8, z: 128 },
+          ],
+          arms: [
+            {
+              armId: "arm-sig-stop",
+              roadId: "red-hold",
+              angleRad: Math.PI,
+              entryPoint: { x: 3.5, z: 110 },
+              carriagewayWidth: 7.0,
+              medianWidth: 0,
+              inboundLaneCount: 1,
+              oncomingLaneCount: 1,
+              inboundLaneWidth: 3.4,
+              oncomingLaneWidth: 3.4,
+              hasCrosswalk: true,
+              hasStopLine: true,
+              hasStopText: true,
+              crosswalkDistanceFromCenter: 8,
+              maxCrosswalkHalfSpan: 6,
+            },
+          ],
+          isScramble: false,
+          hasCenterDiamond: false,
+          hasGuideDots: false,
+          turnGuideArcs: [],
+        },
+      ],
+      junctionArcs: [],
+    };
+    const makeCtrl = (
+      aspect: "red" | "green",
+      midblockAspect: "red" | "green" = "green",
+    ): TrafficSignalController =>
+      ({
+        getIntersectionSummaries: () => [
+          {
+            intersectionId: "j-red-hold",
+            isScramble: false,
+            axisAHasArrow: false,
+            axisBHasArrow: false,
+            currentState: {
+              phaseName: aspect === "red" ? "axis_b_green" : "axis_a_green",
+              axisA: { vehicle: aspect, pedestrian: "red" },
+              axisB: { vehicle: aspect === "red" ? "green" : "red", pedestrian: "red" },
+              scramblePedestrian: "red",
+              pedBlinkLit: false,
+            },
+          },
+        ],
+        getSpatialSignals: () => [
+          {
+            id: "mid_npc_1",
+            intersectionId: "mid_npc",
+            worldX: 7.0,
+            worldZ: 68.5,
+            stopLineX: 7.0,
+            stopLineZ: 60.0,
+            dirX: 0,
+            dirZ: 1,
+            maxLateralWidthM: 6.5,
+            aspect: midblockAspect,
+            hasArrowUnit: false,
+          },
+        ],
+      }) as unknown as TrafficSignalController;
+
+    const redTraffic = new NpcTrafficSystem(redGraph, { maxVehicles: 6, deferGlbLoads: true });
+    // maxActiveRadiusM=350m 以内かつ道路から十分離れた位置に配置
+    const farPlayer = new THREE.Vector3(200, 0, 90);
+    const farFwd = new THREE.Vector3(1, 0, 0);
+    let sawExitedDuringRed = false;
+    let sawStoppedAtRed = false;
+    for (let step = 0; step < 300; step++) {
+      redTraffic.update({
+        dt: 0.05,
+        playerPos: farPlayer,
+        playerForward: farFwd,
+        headlightsOn: false,
+        nightFactor: 0,
+        trafficSignalController: makeCtrl("red"),
+      });
+      for (const p of redTraffic.getActiveAgentPoses()) {
+        if (p.edgeId === "red-hold-in:inbound:0" && p.z > 90 && p.z <= 110.2 && p.speedMps < 0.6) {
+          sawStoppedAtRed = true;
+        }
+        if (p.inBridge) {
+          sawExitedDuringRed = true;
+        }
+      }
+    }
+    expect(redTraffic.getActiveCount()).toBeGreaterThan(0);
+    expect(sawStoppedAtRed).toBe(true);
+    expect(sawExitedDuringRed).toBe(false);
+    for (const p of redTraffic.getActiveAgentPoses()) {
+      if (p.edgeId === "red-hold-in:inbound:0") {
+        expect(p.z).toBeLessThanOrEqual(110.2);
+      }
+    }
+
+    // 青信号に切替後、信号あり交差点では hasStopText で誤停止せず通過すること
+    let sawBridgeOnGreen = false;
+    for (let step = 0; step < 200; step++) {
+      redTraffic.update({
+        dt: 0.05,
+        playerPos: farPlayer,
+        playerForward: farFwd,
+        headlightsOn: false,
+        nightFactor: 0,
+        trafficSignalController: makeCtrl("green"),
+      });
+      if (redTraffic.getActiveAgentPoses().some((p) => p.inBridge)) {
+        sawBridgeOnGreen = true;
+      }
+    }
+    expect(sawBridgeOnGreen).toBe(true);
+    redTraffic.dispose();
+
+    // 2. 途中 3D 赤信号で停止線手前に停止すること
+    const midTraffic = new NpcTrafficSystem(redGraph, { maxVehicles: 4, deferGlbLoads: true });
+    for (let step = 0; step < 180; step++) {
+      midTraffic.update({
+        dt: 0.05,
+        playerPos: farPlayer,
+        playerForward: farFwd,
+        headlightsOn: false,
+        nightFactor: 0,
+        trafficSignalController: makeCtrl("green", "red"),
+      });
+    }
+    expect(midTraffic.getActiveCount()).toBeGreaterThan(0);
+    const midStoppedCount = midTraffic
+      .getActiveAgentPoses()
+      .filter(
+        (p) => p.edgeId === "red-hold-in:inbound:0" && p.z <= 61.0 && p.speedMps < 0.8,
+      ).length;
+    expect(midStoppedCount).toBeGreaterThan(0);
+    midTraffic.dispose();
+
+    // 3. 標識 323(30km/h) & 標識 330 一時停止 & 60→30km/h 遷移で法定速度を絶対に超えないこと
+    const signGraph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "spd-60:inbound:0",
+          roadId: "spd-60",
+          roadName: "高速区間",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 60,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: null,
+          samples: Array.from({ length: 13 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+        {
+          laneId: "spd-30:inbound:0",
+          roadId: "spd-30",
+          roadName: "規制区間",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 30,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: null,
+          samples: Array.from({ length: 13 }, (_, i) => ({
+            x: 3.5,
+            y: 0,
+            z: 120 + i * 10,
+            s: i * 10,
+            tx: 0,
+            tz: 1,
+            width: 3.4,
+          })),
+        },
+      ],
+      junctions: [],
+      junctionArcs: [],
+    };
+    const signs = [
+      {
+        id: "npc-sign-30",
+        spec: { type: "speed_limit", speedLimit: 30, position: [7.0, 0, 50], rotationY: Math.PI },
+      },
+      {
+        id: "npc-sign-stop",
+        spec: { type: "stop", position: [7.0, 0, 95], rotationY: Math.PI },
+      },
+    ] as unknown as CreatedRoadSignInstance[];
+    const ruleIndex = new SpatialRoadRuleIndex(signGraph, signs);
+    const signTraffic = new NpcTrafficSystem(signGraph, { maxVehicles: 6, deferGlbLoads: true });
+    let maxSpeedIn30Mps = 0;
+    let sawSign330Stop = false;
+    for (let step = 0; step < 260; step++) {
+      signTraffic.update({
+        dt: 0.05,
+        playerPos: farPlayer,
+        playerForward: farFwd,
+        headlightsOn: false,
+        nightFactor: 0,
+        spatialRuleIndex: ruleIndex,
+      });
+      for (const p of signTraffic.getActiveAgentPoses()) {
+        if (p.z >= 55 && p.z <= 230) {
+          maxSpeedIn30Mps = Math.max(maxSpeedIn30Mps, p.speedMps);
+        }
+        if (p.z >= 82 && p.z <= 96 && p.speedMps < 0.5) {
+          sawSign330Stop = true;
+        }
+      }
+    }
+    expect(maxSpeedIn30Mps).toBeLessThanOrEqual(30 / 3.6 + 0.05);
+    expect(sawSign330Stop).toBe(true);
+    signTraffic.dispose();
+
+    // 4. 直交道路の NPC が交差点で停車中（速度 0）のプレイヤーに衝突せず減速停止すること
+    const crossGraph: LaneGraph = {
+      version: "1.0.0",
+      edges: [
+        {
+          laneId: "cross-ew:inbound:0",
+          roadId: "cross-ew",
+          roadName: "直交通り",
+          direction: "inbound",
+          laneIndex: 0,
+          arrow: "straight",
+          speedLimit: 40,
+          leftAdjacentLaneId: null,
+          rightAdjacentLaneId: null,
+          startJunctionId: null,
+          endJunctionId: null,
+          samples: Array.from({ length: 20 }, (_, i) => ({
+            x: -100 + i * 10,
+            y: 0,
+            z: 0,
+            s: i * 10,
+            tx: 1,
+            tz: 0,
+            width: 3.4,
+          })),
+        },
+      ],
+      junctions: [],
+      junctionArcs: [],
+    };
+    const crossTraffic = new NpcTrafficSystem(crossGraph, { maxVehicles: 6, deferGlbLoads: true });
+    const stoppedPlayerPos = new THREE.Vector3(20, 0, 0);
+    const stoppedPlayerFwd = new THREE.Vector3(0, 0, 1);
+    const zeroVel = new THREE.Vector3(0, 0, 0);
+    let hitStoppedPlayer = false;
+    for (let step = 0; step < 220; step++) {
+      crossTraffic.update({
+        dt: 0.05,
+        playerPos: stoppedPlayerPos,
+        playerForward: stoppedPlayerFwd,
+        playerVelocity: zeroVel,
+        headlightsOn: false,
+        nightFactor: 0,
+      });
+      if (crossTraffic.checkPlayerProximity(20, 0, 0).collided) {
+        hitStoppedPlayer = true;
+      }
+    }
+    expect(hitStoppedPlayer).toBe(false);
+    crossTraffic.dispose();
   });
 });

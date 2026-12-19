@@ -57,7 +57,11 @@ export class PhysicsWorld {
    * Why not 可変 deltaTime を直接 timestep に設定しないか:
    * 30/60/120fps でソルバ反復やサスペンション減衰・ブレーキインパルスが変動するのを防ぐため。
    */
-  public stepFixed(deltaTime: number, onBeforeSubStep?: (fixedDt: number) => void): number {
+  public stepFixed(
+    deltaTime: number,
+    onBeforeSubStep?: (fixedDt: number, substepIndex: number, totalSubsteps: number) => void,
+    onAfterSubStep?: (fixedDt: number, substepIndex: number, totalSubsteps: number) => void,
+  ): number {
     const isReady = this.initialized && this.world !== undefined;
     if (!isReady) {
       return 0;
@@ -70,13 +74,20 @@ export class PhysicsWorld {
     const clampedDt = Math.min(deltaTime, MAX_PHYSICS_FRAME_DT);
     this.accumulator += clampedDt;
 
+    const totalSubsteps = Math.max(
+      1,
+      Math.min(MAX_PHYSICS_SUBSTEPS, Math.floor(this.accumulator / FIXED_PHYSICS_DT)),
+    );
     let executedSteps = 0;
     this.world.timestep = FIXED_PHYSICS_DT;
     while (this.accumulator >= FIXED_PHYSICS_DT && executedSteps < MAX_PHYSICS_SUBSTEPS) {
       if (onBeforeSubStep !== undefined) {
-        onBeforeSubStep(FIXED_PHYSICS_DT);
+        onBeforeSubStep(FIXED_PHYSICS_DT, executedSteps, totalSubsteps);
       }
       this.world.step();
+      if (onAfterSubStep !== undefined) {
+        onAfterSubStep(FIXED_PHYSICS_DT, executedSteps, totalSubsteps);
+      }
       this.accumulator -= FIXED_PHYSICS_DT;
       executedSteps += 1;
     }
