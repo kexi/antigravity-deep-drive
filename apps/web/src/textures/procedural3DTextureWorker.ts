@@ -56,6 +56,7 @@ function buildData3DTextureFromBuffer(
 ): THREE.Data3DTexture {
   const data = new Uint8Array(buffer);
   const texture = new THREE.Data3DTexture(data, size, size, size);
+  texture.colorSpace = THREE.NoColorSpace;
   texture.format = format === "red" ? THREE.RedFormat : THREE.RGBAFormat;
   texture.type = THREE.UnsignedByteType;
   texture.minFilter = THREE.LinearFilter;

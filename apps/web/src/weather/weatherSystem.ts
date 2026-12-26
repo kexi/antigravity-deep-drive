@@ -43,6 +43,51 @@ export const ROAD_SURFACE_LABELS: Record<RoadSurfaceCondition, string> = {
   puddle: "水たまり",
 };
 
+/**
+ * 時間帯 (`TimeOfDay`) × 天候 (`WeatherCondition`) ごとの ACESFilmic 露出テーブル（都市部基準）。
+ * - Why not 全環境で固定値（旧 1.1）を使い続けないか:
+ *   昼晴天（sun 2.9 / ambient 1.2 / IBL 1.08）と夜間・雨天（sun 0.45×0.32）ではシーン輝度差が大きく、
+ *   単一露出では昼の白線・青看板が白飛びするか夜の路面視認性が不足するため、
+ *   天候減光（clear→cloudy→rain）をカメラ露出で部分補償しつつ時間帯の雰囲気差を残す。
+ */
+export const TIME_WEATHER_EXPOSURE_TABLE: Record<TimeOfDay, Record<WeatherCondition, number>> = {
+  morning: { clear: 1.04, cloudy: 1.1, rain: 1.16 },
+  day: { clear: 0.95, cloudy: 1.04, rain: 1.12 },
+  sunset: { clear: 1.02, cloudy: 1.08, rain: 1.14 },
+  night: { clear: 1.18, cloudy: 1.22, rain: 1.26 },
+};
+
+/**
+ * 湘南・江の島（沿岸プリセット）向けの ACESFilmic 露出テーブル。
+ * 海面バウンス光（seaBounceLight）および空フィル光（skyFillLight）の加算と広い海面反射を考慮し、
+ * 都市部よりわずかに露出を抑えて空・海面のハイライトロールオフを保つ。
+ */
+export const COASTAL_TIME_WEATHER_EXPOSURE_TABLE: Record<
+  TimeOfDay,
+  Record<WeatherCondition, number>
+> = {
+  morning: { clear: 0.98, cloudy: 1.04, rain: 1.1 },
+  day: { clear: 0.9, cloudy: 0.98, rain: 1.06 },
+  sunset: { clear: 0.96, cloudy: 1.02, rain: 1.08 },
+  night: { clear: 1.08, cloudy: 1.12, rain: 1.16 },
+};
+
+/** 環境切替時の露出補間速度 [1/s]（約 0.75 秒で 90% 到達する自然な明順応・暗順応） */
+export const EXPOSURE_TRANSITION_SPEED = 3.0;
+
+/**
+ * 時間帯 × 天候 × 沿岸フラグから目標 `toneMappingExposure` を引く。
+ */
+export function getExposureForEnvironment(
+  timeOfDay: TimeOfDay,
+  weather: WeatherCondition,
+  isCoastal = false,
+): number {
+  const table = isCoastal ? COASTAL_TIME_WEATHER_EXPOSURE_TABLE : TIME_WEATHER_EXPOSURE_TABLE;
+  const timeRow = table[timeOfDay] ?? table.day;
+  return timeRow[weather] ?? timeRow.clear;
+}
+
 interface TimeLightingProfile {
   sunPosition: [number, number, number];
   moonPosition: [number, number, number];
@@ -311,6 +356,8 @@ export class WeatherSystem {
   public activeSplashCount = 2600;
   public rainIntensity = 0.0;
   public wetness = 0.0;
+  public currentExposure = TIME_WEATHER_EXPOSURE_TABLE.day.clear;
+  public targetExposure = TIME_WEATHER_EXPOSURE_TABLE.day.clear;
   public fogColorHex = 0xbae6fd;
   public fogDensity = 0.0015;
   public lensflareConfig = {
@@ -405,8 +452,9 @@ export class WeatherSystem {
     this.sky = new AtmosphericSky();
     this.scene.add(this.sky.mesh);
 
-    // 初期環境（昼 × 晴天）の適用
+    // 初期環境（昼 × 晴天）の適用と初期露出スナップ
     this.setEnvironment("day", "clear");
+    this.snapExposureToTarget();
   }
 
   /**
@@ -995,6 +1043,7 @@ export class WeatherSystem {
     this.rainSplashMesh.visible = isRain && this.activeSplashCount > 0;
     this.rainIntensity = isRain ? 1.0 : 0.0;
     this.wetness = this.getRoadWetnessTarget();
+    this.targetExposure = getExposureForEnvironment(timeOfDay, weather, this.isCoastalPreset);
 
     const nightFactor = isNight ? 1.0 : timeOfDay === "sunset" ? 0.35 : 0.0;
     this.syncRainShaderEnvironment(horizonColor, sunColor, fogColor, nightFactor);
@@ -1244,6 +1293,27 @@ export class WeatherSystem {
   }
 
   /**
+   * 現在の時間帯 × 天候に対応する目標露出値 (`toneMappingExposure`) を返す。
+   */
+  public getTargetExposure(): number {
+    return this.targetExposure;
+  }
+
+  /**
+   * 補間適用後の現在露出値 (`toneMappingExposure`) を返す。
+   */
+  public getCurrentExposure(): number {
+    return this.currentExposure;
+  }
+
+  /**
+   * 初期起動直後など補間せずに目標露出値へ即時同期する。
+   */
+  public snapExposureToTarget(): void {
+    this.currentExposure = this.targetExposure;
+  }
+
+  /**
    * 水たまりシェーダー（PuddleMaterial / JapaneseRoadMaterial）へ渡す大気・太陽・波紋パラメータを取得する。
    * How: 現在の時間帯・天候・路面状態に応じた雨滴波紋強度・太陽ベクトル・空の天頂/地平線カラー・夜間係数を返す。
    */
@@ -1319,6 +1389,24 @@ export class WeatherSystem {
     const targetWet = this.getRoadWetnessTarget();
     const wetLerpSpeed = isRainWeather ? 1.8 : 1.4;
     this.wetness = THREE.MathUtils.lerp(this.wetness, targetWet, dt * wetLerpSpeed);
+
+    // 時間帯・天候切替時に露出が急変しないようフレームレート非依存の指数補間で追従させる
+    const safeExposureDt = THREE.MathUtils.clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
+    const hasExposureDelta = Math.abs(this.currentExposure - this.targetExposure) > 0.0005;
+    if (hasExposureDelta) {
+      const exposureAlpha = 1.0 - Math.exp(-safeExposureDt * EXPOSURE_TRANSITION_SPEED);
+      this.currentExposure = THREE.MathUtils.lerp(
+        this.currentExposure,
+        this.targetExposure,
+        exposureAlpha,
+      );
+      const isConverged = Math.abs(this.currentExposure - this.targetExposure) <= 0.0005;
+      if (isConverged) {
+        this.currentExposure = this.targetExposure;
+      }
+    } else {
+      this.currentExposure = this.targetExposure;
+    }
 
     const isRaining = this.rainIntensity > 0.02;
     this.rainMesh.visible = isRaining && this.activeRainCount > 0;

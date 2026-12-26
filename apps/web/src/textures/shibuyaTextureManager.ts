@@ -473,6 +473,7 @@ export class ShibuyaTextureManager {
       // ヘッドレス・単体テスト環境: 1x1 ダミー DataTexture を生成して安定動作を保証
       const dummyData = new Uint8Array([200, 200, 200, 255]);
       texture = new THREE.DataTexture(dummyData, 1, 1, THREE.RGBAFormat);
+      texture.colorSpace = THREE.SRGBColorSpace;
       texture.flipY = flipY;
       texture.generateMipmaps = true;
       texture.minFilter = THREE.LinearMipmapLinearFilter;

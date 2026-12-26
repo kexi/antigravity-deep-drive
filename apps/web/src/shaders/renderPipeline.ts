@@ -1,4 +1,7 @@
 import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { computeScaledRenderDimensions, getGraphicsQualityPreset } from "../core/graphicsQuality";
 import type { GraphicsQuality, TimeOfDay, WeatherCondition } from "../types";
 import type { WeatherSystem } from "../weather/weatherSystem";
@@ -6,6 +9,7 @@ import { BloomFxaaPass, type BodycamOpticalParams } from "./bloomFxaaPass";
 import { DepthFogPass } from "./depthFog";
 import { LensFlarePass } from "./lensFlare";
 import { MotionBlurPass, type MotionBlurCameraMode } from "./motionBlur";
+import { resolvePostProcessRenderTargetType, resolvePostProcessSamples } from "./postProcessUtils";
 
 export interface RenderPipelineFrameParams {
   scene: THREE.Scene;
@@ -218,12 +222,178 @@ const PROCEDURAL_IBL_FRAGMENT_SHADER = /* glsl */ `
 `;
 
 /**
+ * 3D シーンを WebGL2 MSAA (samples: 4) + HalfFloat + DepthTexture レンダーターゲットへ描画する専用パス。
+ * Why not EffectComposer の ping-pong バッファへ直接 DepthTexture を持たせないか:
+ * DepthFog / LensFlare / MotionBlur の 3 パスすべてがシーン深度を参照するため、
+ * ping-pong ターゲットへ深度テクスチャを乗せると 2 パス目以降で描画先 FBO とサンプル元 tDepth が衝突し
+ * WebGL2 フィードバックループ（GL_INVALID_OPERATION）が発生するため。
+ */
+class SceneDepthMsaaPass extends Pass {
+  public scene: THREE.Scene | null = null;
+  public camera: THREE.Camera | null = null;
+  private readonly sceneTarget: THREE.WebGLRenderTarget;
+
+  constructor(sceneTarget: THREE.WebGLRenderTarget) {
+    super();
+    this.sceneTarget = sceneTarget;
+    this.needsSwap = false;
+  }
+
+  public override render(renderer: THREE.WebGLRenderer): void {
+    if (!this.scene || !this.camera) {
+      return;
+    }
+
+    // Why scene.fog を一時退避するか:
+    // DepthFogPass と Three.js 標準 scene.fog が二重適用されると遠景コントラストが過剰減衰するため。
+    const savedFog = this.scene.fog;
+    this.scene.fog = null;
+    try {
+      renderer.setRenderTarget(this.sceneTarget);
+      renderer.render(this.scene, this.camera);
+    } finally {
+      this.scene.fog = savedFog;
+    }
+  }
+}
+
+class DepthFogComposerPass extends Pass {
+  private readonly depthFogPass: DepthFogPass;
+
+  constructor(depthFogPass: DepthFogPass) {
+    super();
+    this.depthFogPass = depthFogPass;
+    this.needsSwap = true;
+  }
+
+  public override setSize(width: number, height: number): void {
+    this.depthFogPass.setSize(width, height);
+  }
+
+  public override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+  ): void {
+    this.depthFogPass.setOutputToScreen(false);
+    const target = this.renderToScreen ? null : writeBuffer;
+    this.depthFogPass.render(renderer, this.depthFogPass.renderTarget.texture, target);
+  }
+}
+
+class LensFlareComposerPass extends Pass {
+  private readonly lensFlarePass: LensFlarePass;
+  private readonly sceneTarget: THREE.WebGLRenderTarget;
+
+  constructor(lensFlarePass: LensFlarePass, sceneTarget: THREE.WebGLRenderTarget) {
+    super();
+    this.lensFlarePass = lensFlarePass;
+    this.sceneTarget = sceneTarget;
+    this.needsSwap = true;
+  }
+
+  public override setSize(width: number, height: number): void {
+    this.lensFlarePass.setSize(width, height);
+  }
+
+  public override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+  ): void {
+    this.lensFlarePass.setOutputToScreen(false);
+    const target = this.renderToScreen ? null : writeBuffer;
+    this.lensFlarePass.render(renderer, readBuffer.texture, this.sceneTarget.depthTexture, target);
+  }
+}
+
+class MotionBlurComposerPass extends Pass {
+  private readonly motionBlurPass: MotionBlurPass;
+  private readonly sceneTarget: THREE.WebGLRenderTarget;
+
+  constructor(motionBlurPass: MotionBlurPass, sceneTarget: THREE.WebGLRenderTarget) {
+    super();
+    this.motionBlurPass = motionBlurPass;
+    this.sceneTarget = sceneTarget;
+    this.needsSwap = true;
+  }
+
+  public override setSize(width: number, height: number): void {
+    this.motionBlurPass.setSize(width, height);
+  }
+
+  public override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+  ): void {
+    this.motionBlurPass.setOutputToScreen(false);
+    const target = this.renderToScreen ? null : writeBuffer;
+    this.motionBlurPass.renderFromTexture(
+      renderer,
+      readBuffer.texture,
+      target,
+      this.sceneTarget.depthTexture,
+    );
+  }
+}
+
+class BloomLinearComposerPass extends Pass {
+  private readonly bloomFxaaPass: BloomFxaaPass;
+  private readonly onExposureUpdated?: () => void;
+
+  constructor(bloomFxaaPass: BloomFxaaPass, onExposureUpdated?: () => void) {
+    super();
+    this.bloomFxaaPass = bloomFxaaPass;
+    this.onExposureUpdated = onExposureUpdated;
+    this.needsSwap = true;
+  }
+
+  public override setSize(width: number, height: number): void {
+    this.bloomFxaaPass.setSize(width, height);
+  }
+
+  public override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+  ): void {
+    const target = this.renderToScreen ? null : writeBuffer;
+    this.bloomFxaaPass.renderLinearComposite(renderer, readBuffer.texture, target, deltaTime);
+    this.onExposureUpdated?.();
+  }
+}
+
+class PostOutputFxaaComposerPass extends Pass {
+  private readonly bloomFxaaPass: BloomFxaaPass;
+
+  constructor(bloomFxaaPass: BloomFxaaPass) {
+    super();
+    this.bloomFxaaPass = bloomFxaaPass;
+    this.needsSwap = false;
+  }
+
+  public override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+  ): void {
+    const target = this.renderToScreen ? null : writeBuffer;
+    this.bloomFxaaPass.renderFxaa(renderer, readBuffer.texture, target, false);
+  }
+}
+
+/**
  * 統合描画・ポストプロセス・IBL パイプライン (`RenderPipeline`)
  *
  * 【責務】
- * 1. `DepthFogPass` / `LensFlarePass` / `MotionBlurPass` / `BloomFxaaPass` のライフサイクル・リサイズ・描画順序を統括。
- * 2. ポストプロセス有効時は最終段 `BloomFxaaPass` にて HDR ブルーム加算 + ACESFilmic + Linear→sRGB + FXAA を一括適用し、
- *    オフスクリーン描画でのジャギと発光感不足を解消する。
+ * 1. `EffectComposer`（HalfFloat レンダーターゲット）上で
+ *    `SceneDepthMsaaPass` (WebGL2 MSAA samples:4 + HalfFloat + DepthTexture) →
+ *    `DepthFogPass` → `LensFlarePass` (動的) → `MotionBlurPass` (動的) →
+ *    `BloomLinearPass` (Linear HDR) → `OutputPass` (ACESFilmic + SRGBColorSpace) →
+ *    `FxaaPass` (品質プリセット連動・任意) の単一出力順序を統括する。
+ * 2. トーンマッピングおよび Linear→sRGB 変換はチェーン末尾の Three.js 公式 `OutputPass` で
+ *    1 度だけ適用し、直接描画（タイトル画面・Low 画質）と同一の ACES カーブへ統一する。
  * 3. `DepthFogPass` 実行中は `scene.fog` を一時無効化して二重フォグを根絶し、バイパス時のみ `scene.fog` を使用する。
  * 4. 時間帯 (`TimeOfDay`) × 天候 (`WeatherCondition`) に応じたプロシージャル HDR 環境マップ (PMREM) を生成・キャッシュする。
  */
@@ -232,8 +402,20 @@ export class RenderPipeline {
   public readonly lensFlarePass: LensFlarePass;
   public readonly motionBlurPass: MotionBlurPass;
   public readonly bloomFxaaPass: BloomFxaaPass;
+  public readonly outputPass: OutputPass;
+  public readonly composer: EffectComposer;
+  public readonly sceneRenderTarget: THREE.WebGLRenderTarget;
 
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly scenePass: SceneDepthMsaaPass;
+  private readonly depthFogComposerPass: DepthFogComposerPass;
+  private readonly lensFlareComposerPass: LensFlareComposerPass;
+  private readonly motionBlurComposerPass: MotionBlurComposerPass;
+  private readonly bloomComposerPass: BloomLinearComposerPass;
+  private readonly fxaaComposerPass: PostOutputFxaaComposerPass;
+  private readonly postProcessRtType: THREE.TextureDataType;
+  private activeQuality: GraphicsQuality;
+  private activeMsaaSamples: number;
   private pmremGenerator: THREE.PMREMGenerator | null = null;
   private iblCache = new Map<string, THREE.WebGLRenderTarget>();
   private currentIblKey: string | null = null;
@@ -247,13 +429,132 @@ export class RenderPipeline {
     initialQuality: GraphicsQuality = "high",
   ) {
     this.renderer = renderer;
+    this.activeQuality = initialQuality;
     const preset = getGraphicsQualityPreset(initialQuality);
     const scaled = computeScaledRenderDimensions(viewportWidth, viewportHeight, preset.renderScale);
+    this.postProcessRtType = resolvePostProcessRenderTargetType(renderer);
+    this.activeMsaaSamples = resolvePostProcessSamples(preset.msaaSamples, renderer);
+    const initialFxaaEnabled = this.resolveEffectiveFxaa(
+      preset.msaaSamples,
+      preset.postProcessFxaa,
+    );
 
-    this.depthFogPass = new DepthFogPass(scaled.width, scaled.height, camera, { renderer });
+    this.depthFogPass = new DepthFogPass(scaled.width, scaled.height, camera, {
+      renderer,
+      samples: this.activeMsaaSamples,
+    });
+    this.sceneRenderTarget = this.depthFogPass.renderTarget;
     this.lensFlarePass = new LensFlarePass(scaled.width, scaled.height, { renderer });
     this.motionBlurPass = new MotionBlurPass(scaled.width, scaled.height, renderer);
-    this.bloomFxaaPass = new BloomFxaaPass(scaled.width, scaled.height, { renderer });
+    this.bloomFxaaPass = new BloomFxaaPass(scaled.width, scaled.height, {
+      renderer,
+      fxaaEnabled: initialFxaaEnabled,
+    });
+
+    // Why EffectComposer の ping-pong RT を HalfFloat + samples: 0 にするか:
+    // 3D ジオメトリのハードウェア MSAA は sceneRenderTarget (samples: 4) で解決済みであり、
+    // フルスクリーンクアッド同士の ping-pong に MSAA を付けると視覚効果ゼロのまま VRAM・帯域を 4 倍消費するため。
+    const composerRenderTarget = new THREE.WebGLRenderTarget(scaled.width, scaled.height, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: this.postProcessRtType,
+      samples: 0,
+      depthBuffer: false,
+    });
+    composerRenderTarget.texture.name = "RenderPipeline.ComposerRT1";
+
+    this.composer = new EffectComposer(renderer, composerRenderTarget);
+    // Why setPixelRatio(1) に固定するか:
+    // main.ts から既に DPR 乗算済みの物理ピクセル寸法を受け取っているため二重乗算を防ぐ。
+    this.composer.setPixelRatio(1);
+
+    this.scenePass = new SceneDepthMsaaPass(this.sceneRenderTarget);
+    this.depthFogComposerPass = new DepthFogComposerPass(this.depthFogPass);
+    this.lensFlareComposerPass = new LensFlareComposerPass(
+      this.lensFlarePass,
+      this.sceneRenderTarget,
+    );
+    this.motionBlurComposerPass = new MotionBlurComposerPass(
+      this.motionBlurPass,
+      this.sceneRenderTarget,
+    );
+    this.bloomComposerPass = new BloomLinearComposerPass(this.bloomFxaaPass, () => {
+      const isAutoExp = this.bloomFxaaPass.isAutoExposureEnabled();
+      if (isAutoExp) {
+        this.renderer.toneMappingExposure = this.bloomFxaaPass.getCurrentExposure();
+      }
+    });
+    this.outputPass = new OutputPass();
+    this.preconfigureOutputPassDefines();
+    this.fxaaComposerPass = new PostOutputFxaaComposerPass(this.bloomFxaaPass);
+    this.fxaaComposerPass.enabled = initialFxaaEnabled;
+
+    this.composer.addPass(this.scenePass);
+    this.composer.addPass(this.depthFogComposerPass);
+    this.composer.addPass(this.lensFlareComposerPass);
+    this.composer.addPass(this.motionBlurComposerPass);
+    this.composer.addPass(this.bloomComposerPass);
+    this.composer.addPass(this.outputPass);
+    this.composer.addPass(this.fxaaComposerPass);
+  }
+
+  private preconfigureOutputPassDefines(): void {
+    const toneMapping = this.renderer.toneMapping ?? THREE.ACESFilmicToneMapping;
+    const outputColorSpace = this.renderer.outputColorSpace ?? THREE.SRGBColorSpace;
+    const defines: Record<string, string> = {};
+    const isSrgbOutput = THREE.ColorManagement.getTransfer(outputColorSpace) === THREE.SRGBTransfer;
+    if (isSrgbOutput) {
+      defines.SRGB_TRANSFER = "";
+    }
+    if (toneMapping === THREE.ACESFilmicToneMapping) {
+      defines.ACES_FILMIC_TONE_MAPPING = "";
+    } else if (toneMapping === THREE.AgXToneMapping) {
+      defines.AGX_TONE_MAPPING = "";
+    } else if (toneMapping === THREE.NeutralToneMapping) {
+      defines.NEUTRAL_TONE_MAPPING = "";
+    } else if (toneMapping === THREE.LinearToneMapping) {
+      defines.LINEAR_TONE_MAPPING = "";
+    } else if (toneMapping === THREE.ReinhardToneMapping) {
+      defines.REINHARD_TONE_MAPPING = "";
+    } else if (toneMapping === THREE.CineonToneMapping) {
+      defines.CINEON_TONE_MAPPING = "";
+    }
+    this.outputPass.material.defines = defines;
+    this.outputPass.material.needsUpdate = true;
+  }
+
+  private resolveEffectiveFxaa(requestedMsaaSamples: number, presetFxaa: boolean): boolean {
+    // Why MSAA 要求時に実効 samples === 0 なら FXAA へ自動フォールバックするか:
+    // high プリセットは WebGL2 MSAA 4x により FXAA を省いて文字鮮明さを確保する設計だが、
+    // WebGL1 等で MSAA 非対応の場合は AA 皆無になってしまうため FXAA で安全に補完する。
+    const needsMsaaUnavailableFallback = requestedMsaaSamples > 0 && this.activeMsaaSamples === 0;
+    return presetFxaa || needsMsaaUnavailableFallback;
+  }
+
+  private applyQualityAntiAliasing(quality: GraphicsQuality): {
+    msaaSamples: number;
+    fxaaEnabled: boolean;
+  } {
+    this.activeQuality = quality;
+    const preset = getGraphicsQualityPreset(quality);
+    this.activeMsaaSamples = this.depthFogPass.setSamples(preset.msaaSamples, this.renderer);
+    const fxaaEnabled = this.resolveEffectiveFxaa(preset.msaaSamples, preset.postProcessFxaa);
+    this.bloomFxaaPass.setParams({ fxaaEnabled });
+    this.fxaaComposerPass.enabled = fxaaEnabled || this.bloomFxaaPass.hasFilmGrain();
+    return { msaaSamples: this.activeMsaaSamples, fxaaEnabled };
+  }
+
+  public getActiveMsaaSamples(): number {
+    return this.activeMsaaSamples;
+  }
+
+  public isFxaaEffectivelyEnabled(): boolean {
+    return this.bloomFxaaPass.isFxaaEnabled();
+  }
+
+  public getPostProcessRenderTargetType(): THREE.TextureDataType {
+    return this.postProcessRtType;
   }
 
   public getPostProcessCompileTargets(): Array<{ name: string; material: THREE.ShaderMaterial }> {
@@ -262,6 +563,7 @@ export class RenderPipeline {
       { name: "LensFlare", material: this.lensFlarePass.material },
       { name: "MotionBlur", material: this.motionBlurPass.material },
       ...this.bloomFxaaPass.getPrebuildTargets(),
+      { name: "Output", material: this.outputPass.material },
     ];
   }
 
@@ -295,10 +597,8 @@ export class RenderPipeline {
   public setSize(viewportWidth: number, viewportHeight: number, quality: GraphicsQuality): void {
     const preset = getGraphicsQualityPreset(quality);
     const scaled = computeScaledRenderDimensions(viewportWidth, viewportHeight, preset.renderScale);
-    this.depthFogPass.setSize(scaled.width, scaled.height);
-    this.lensFlarePass.setSize(scaled.width, scaled.height);
-    this.motionBlurPass.setSize(scaled.width, scaled.height);
-    this.bloomFxaaPass.setSize(scaled.width, scaled.height);
+    this.applyQualityAntiAliasing(quality);
+    this.composer.setSize(scaled.width, scaled.height);
   }
 
   /**
@@ -399,13 +699,14 @@ export class RenderPipeline {
             ? 0.22
             : 0.14;
     const vignetteIntensity = isNight ? 0.2 : isSunset ? 0.14 : 0.08;
+    const { fxaaEnabled } = this.applyQualityAntiAliasing(quality);
     this.bloomFxaaPass.setParams({
       bloomEnabled: quality !== "low",
       bloomThreshold,
       bloomKnee: isNight ? 0.24 : 0.2,
       bloomIntensity,
       bloomBlurPasses: quality === "high" ? 2 : 1,
-      fxaaEnabled: true,
+      fxaaEnabled,
       vignetteIntensity,
     });
 
@@ -517,7 +818,8 @@ export class RenderPipeline {
   /**
    * 1 フレーム分の描画を実行する。
    * - ポストプロセスバイパス時: `scene.fog` を有効なまま直接画面 (`null`) へ描画
-   * - ポストプロセス実行時: `scene.fog` を一時退避して二重フォグを防ぎ、最終段 `BloomFxaaPass` にのみ ACESFilmic + sRGB + FXAA を適用
+   * - ポストプロセス実行時: `EffectComposer`（HalfFloat + WebGL2 MSAA）で全中間パスを Linear HDR のまま接続し、
+   *   `OutputPass` でのみ ACESFilmic + SRGBColorSpace を 1 度だけ適用する
    */
   public render(params: RenderPipelineFrameParams): void {
     const {
@@ -529,10 +831,15 @@ export class RenderPipeline {
       speedKmh,
       cameraMode,
     } = params;
-    const exposure = params.exposure ?? this.renderer.toneMappingExposure ?? 1.1;
+    const exposure = params.exposure ?? this.renderer.toneMappingExposure ?? 1.0;
     const dt = params.dt ?? 1 / 60;
     if (params.elapsedSec !== undefined) {
       this.bloomFxaaPass.setBodycamParams({ time: params.elapsedSec });
+    }
+
+    const hasQualityChanged = quality !== this.activeQuality;
+    if (hasQualityChanged) {
+      this.applyQualityAntiAliasing(quality);
     }
 
     // レンズフレア深度復元のためカメラの near/far を毎フレーム同期
@@ -545,30 +852,24 @@ export class RenderPipeline {
     const shouldRunMotionBlurPass = isTitleScreenDismissed && motionBlurEnabled && !isWalkMode;
     const canRenderDirectlyToScreen = !shouldRunLensFlarePass && !shouldRunMotionBlurPass;
 
+    const savedRendererExposure = this.renderer.toneMappingExposure;
+    this.renderer.toneMappingExposure = exposure;
+
     if (canRenderDirectlyToScreen) {
-      this.renderer.setRenderTarget(null);
-      this.renderer.render(scene, camera);
+      try {
+        this.renderer.setRenderTarget(null);
+        this.renderer.render(scene, camera);
+      } finally {
+        const shouldRestoreDirectExposure =
+          params.exposure !== undefined && savedRendererExposure !== exposure;
+        if (shouldRestoreDirectExposure) {
+          this.renderer.toneMappingExposure = savedRendererExposure;
+        }
+      }
       return;
     }
 
-    // Why scene.fog を一時退避するか:
-    // DepthFogPass と Three.js 標準 scene.fog が二重適用されると遠景コントラストが過剰減衰するため。
-    const savedFog = scene.fog;
-    scene.fog = null;
-    try {
-      this.renderer.setRenderTarget(this.depthFogPass.renderTarget);
-      this.renderer.render(scene, camera);
-    } finally {
-      scene.fog = savedFog;
-    }
-
-    // 中間パスはすべて Linear HDR 出力のまま接続し、最終段 BloomFxaaPass でのみトーンマッピング + FXAA を適用する
-    this.depthFogPass.setOutputToScreen(false);
-    this.lensFlarePass.setOutputToScreen(false);
-    this.motionBlurPass.setOutputToScreen(false);
-    this.bloomFxaaPass.setOutputToScreen(true, exposure);
-
-    // 実際に可視寄与があるパスだけを実行し、不要なフルスクリーン HDR コピーパスを完全にバイパスする
+    // 実際に可視寄与があるパスだけを有効化し、不要なフルスクリーン HDR パスをバイパスする
     if (shouldRunLensFlarePass) {
       this.lensFlarePass.updateSunPosition(camera);
     }
@@ -583,36 +884,31 @@ export class RenderPipeline {
     }
     const isMotionBlurActive = shouldRunMotionBlurPass && this.motionBlurPass.isEffectivelyActive();
 
-    const depthFogTarget = isLensFlareActive
-      ? this.lensFlarePass.renderTarget
-      : isMotionBlurActive
-        ? this.motionBlurPass.renderTarget
-        : this.bloomFxaaPass.renderTarget;
+    // 中間パスはすべて Linear HDR のまま接続し、OutputPass のみでトーンマッピング + sRGB 変換を行う
+    this.depthFogPass.setOutputToScreen(false);
+    this.lensFlarePass.setOutputToScreen(false);
+    this.motionBlurPass.setOutputToScreen(false);
+    this.bloomFxaaPass.setOutputToScreen(false, exposure);
 
-    this.depthFogPass.render(this.renderer, this.depthFogPass.renderTarget.texture, depthFogTarget);
+    this.scenePass.scene = scene;
+    this.scenePass.camera = camera;
+    this.lensFlareComposerPass.enabled = isLensFlareActive;
+    this.motionBlurComposerPass.enabled = isMotionBlurActive;
+    this.fxaaComposerPass.enabled =
+      this.bloomFxaaPass.isFxaaEnabled() || this.bloomFxaaPass.hasFilmGrain();
 
-    if (isLensFlareActive) {
-      const flareTarget = isMotionBlurActive
-        ? this.motionBlurPass.renderTarget
-        : this.bloomFxaaPass.renderTarget;
-      this.lensFlarePass.render(
-        this.renderer,
-        this.lensFlarePass.renderTarget.texture,
-        this.depthFogPass.renderTarget.depthTexture,
-        flareTarget,
-      );
+    try {
+      this.composer.render(dt);
+    } finally {
+      this.scenePass.scene = null;
+      this.scenePass.camera = null;
+      const shouldRestoreExposure =
+        this.bloomFxaaPass.isAutoExposureEnabled() ||
+        (params.exposure !== undefined && savedRendererExposure !== exposure);
+      if (shouldRestoreExposure) {
+        this.renderer.toneMappingExposure = savedRendererExposure;
+      }
     }
-
-    if (isMotionBlurActive) {
-      this.motionBlurPass.renderFromTexture(
-        this.renderer,
-        this.motionBlurPass.renderTarget.texture,
-        this.bloomFxaaPass.renderTarget,
-        this.depthFogPass.renderTarget.depthTexture,
-      );
-    }
-
-    this.bloomFxaaPass.render(this.renderer, this.bloomFxaaPass.renderTarget.texture, null, dt);
   }
 
   public dispose(): void {
@@ -620,6 +916,8 @@ export class RenderPipeline {
     this.lensFlarePass.dispose();
     this.motionBlurPass.dispose();
     this.bloomFxaaPass.dispose();
+    this.outputPass.dispose();
+    this.composer.dispose();
 
     for (const envRT of this.iblCache.values()) {
       envRT.dispose();

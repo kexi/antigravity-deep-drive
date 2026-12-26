@@ -1,25 +1,61 @@
 import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { RenderPipeline } from "../shaders/renderPipeline";
+import {
+  resolvePostProcessRenderTargetType,
+  resolvePostProcessSamples,
+} from "../shaders/postProcessUtils";
+import { configureSharpTexture } from "../textures/canvasTextureUtils";
+import { shibuyaTextureManager } from "../textures/shibuyaTextureManager";
+import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
+import enoshimaIslandBuilderRaw from "../city/enoshimaIslandBuilder.ts?raw";
 
-function createMockRenderer() {
+interface MockRendererOptions {
+  isWebGL2?: boolean;
+  maxSamples?: number;
+  extensions?: readonly string[];
+  toneMapping?: THREE.ToneMapping;
+  outputColorSpace?: THREE.ColorSpace;
+  toneMappingExposure?: number;
+}
+
+function createMockRenderer(options: MockRendererOptions = {}) {
   const renderCalls: Array<{
-    scene: THREE.Scene;
+    scene: THREE.Object3D;
     target: THREE.WebGLRenderTarget | null;
     fogAtRenderTime: THREE.Fog | THREE.FogExp2 | null;
   }> = [];
   let currentTarget: THREE.WebGLRenderTarget | null = null;
+  const supportedExtensions = new Set(
+    options.extensions ?? ["EXT_color_buffer_float", "EXT_color_buffer_half_float"],
+  );
 
   const renderer = {
-    toneMappingExposure: 1.1,
+    toneMapping: options.toneMapping ?? THREE.ACESFilmicToneMapping,
+    toneMappingExposure: options.toneMappingExposure ?? 1.0,
+    outputColorSpace: options.outputColorSpace ?? THREE.SRGBColorSpace,
+    autoClear: true,
+    autoClearColor: true,
+    autoClearDepth: true,
+    autoClearStencil: true,
+    capabilities: {
+      isWebGL2: options.isWebGL2 ?? true,
+      maxSamples: options.maxSamples ?? 4,
+    },
+    extensions: {
+      has: (name: string) => supportedExtensions.has(name),
+    },
+    getPixelRatio: vi.fn(() => 1),
+    getRenderTarget: vi.fn(() => currentTarget),
     setRenderTarget: vi.fn((target: THREE.WebGLRenderTarget | null) => {
       currentTarget = target;
     }),
-    render: vi.fn((scene: THREE.Scene) => {
+    render: vi.fn((scene: THREE.Object3D) => {
+      const maybeScene = scene as THREE.Scene;
       renderCalls.push({
         scene,
         target: currentTarget,
-        fogAtRenderTime: scene.fog,
+        fogAtRenderTime: "fog" in maybeScene ? maybeScene.fog : null,
       });
     }),
     clear: vi.fn(),
@@ -28,9 +64,50 @@ function createMockRenderer() {
   return { renderer, renderCalls };
 }
 
-describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止・最終出力トーンマッピング検証", () => {
-  it("ポストプロセス実行中のみ scene.fog を一時無効化して二重フォグを抑止し、完了後に元の scene.fog を復元することを保証する", () => {
-    const { renderer, renderCalls } = createMockRenderer();
+describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 OutputPass・colorSpace 監査検証", () => {
+  it("EffectComposer を HalfFloat 化し、品質プリセットに応じて WebGL2 MSAA (samples: 4/2/0) と FXAA を切り替えることを保証する", () => {
+    const { renderer } = createMockRenderer({ isWebGL2: true, maxSamples: 8 });
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+
+    // 1. high プリセット: HalfFloat + MSAA samples:4 + FXAA 無効（OutputPass 直出力）
+    const pipeline = new RenderPipeline(renderer, camera, 1280, 720, "high");
+    expect(pipeline.getPostProcessRenderTargetType()).toBe(THREE.HalfFloatType);
+    expect(pipeline.composer.renderTarget1.texture.type).toBe(THREE.HalfFloatType);
+    expect(pipeline.composer.renderTarget2.texture.type).toBe(THREE.HalfFloatType);
+    expect(pipeline.sceneRenderTarget.texture.type).toBe(THREE.HalfFloatType);
+    expect(pipeline.sceneRenderTarget.samples).toBe(4);
+    expect(pipeline.getActiveMsaaSamples()).toBe(4);
+    expect(pipeline.isFxaaEffectivelyEnabled()).toBe(false);
+
+    // 2. medium プリセット: MSAA samples:2 + FXAA 有効（低 renderScale 補完）
+    pipeline.setSize(1280, 720, "medium");
+    expect(pipeline.sceneRenderTarget.samples).toBe(2);
+    expect(pipeline.getActiveMsaaSamples()).toBe(2);
+    expect(pipeline.isFxaaEffectivelyEnabled()).toBe(true);
+
+    // 3. low プリセット: MSAA samples:0 + FXAA 無効
+    pipeline.setSize(1280, 720, "low");
+    expect(pipeline.sceneRenderTarget.samples).toBe(0);
+    expect(pipeline.getActiveMsaaSamples()).toBe(0);
+    expect(pipeline.isFxaaEffectivelyEnabled()).toBe(false);
+
+    pipeline.dispose();
+
+    // 4. WebGL1（MSAA / HalfFloat 非対応）環境: UnsignedByteType & samples:0 へフォールバックし、high で自動 FXAA 有効化
+    const webgl1 = createMockRenderer({ isWebGL2: false, maxSamples: 0, extensions: [] });
+    expect(resolvePostProcessRenderTargetType(webgl1.renderer)).toBe(THREE.UnsignedByteType);
+    expect(resolvePostProcessSamples(4, webgl1.renderer)).toBe(0);
+
+    const fallbackPipeline = new RenderPipeline(webgl1.renderer, camera, 1280, 720, "high");
+    expect(fallbackPipeline.sceneRenderTarget.texture.type).toBe(THREE.UnsignedByteType);
+    expect(fallbackPipeline.composer.renderTarget1.texture.type).toBe(THREE.UnsignedByteType);
+    expect(fallbackPipeline.sceneRenderTarget.samples).toBe(0);
+    expect(fallbackPipeline.isFxaaEffectivelyEnabled()).toBe(true);
+    fallbackPipeline.dispose();
+  });
+
+  it("ポストプロセス実行中のみ scene.fog を一時無効化し、中間パスはすべて Linear HDR・トーンマッピングと sRGB 変換は OutputPass のみで 1 回適用されることを保証する", () => {
+    const { renderer, renderCalls } = createMockRenderer({ isWebGL2: true, maxSamples: 4 });
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
     const scene = new THREE.Scene();
     const baseFog = new THREE.FogExp2(0x90cdf4, 0.002);
@@ -67,20 +144,25 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     });
     const mainScenePass = renderCalls.find((c) => c.scene === scene);
     expect(mainScenePass).toBeDefined();
+    expect(mainScenePass?.target).toBe(pipeline.sceneRenderTarget);
     expect(mainScenePass?.fogAtRenderTime).toBeNull();
-    // 描画完了後は scene.fog が復元されていること
     expect(scene.fog).toBe(baseFog);
 
-    // 最終出力パス（BloomFxaaPass）のみ outputToScreen=1.0、中間パスは 0.0 であること
+    // すべての中間パス（BloomComposite 含む）は Linear HDR (uOutputToScreen=0.0) のまま出力されること
     expect(pipeline.depthFogPass.material.uniforms.uOutputToScreen.value).toBe(0.0);
     expect(pipeline.lensFlarePass.material.uniforms.uOutputToScreen.value).toBe(0.0);
     expect(pipeline.motionBlurPass.material.uniforms.uOutputToScreen.value).toBe(0.0);
-    expect(pipeline.bloomFxaaPass.compositeMaterial.uniforms.uOutputToScreen.value).toBe(1.0);
-    expect(
-      pipeline.bloomFxaaPass.compositeMaterial.uniforms.uToneMappingExposure.value,
-    ).toBeCloseTo(1.25);
+    expect(pipeline.bloomFxaaPass.compositeMaterial.uniforms.uOutputToScreen.value).toBe(0.0);
 
-    // 3. medium 画質 + motionBlur 無効時: 最終段 BloomFxaaPass が outputToScreen=1.0 かつ exposure=1.05
+    // OutputPass のみで ACESFilmic + SRGB_TRANSFER が 1 回適用され、high (FXAA OFF) では画面 (null) へ直接出力されること
+    expect(pipeline.outputPass.uniforms.toneMappingExposure.value).toBeCloseTo(1.25);
+    expect(pipeline.outputPass.material.defines).toHaveProperty("ACES_FILMIC_TONE_MAPPING");
+    expect(pipeline.outputPass.material.defines).toHaveProperty("SRGB_TRANSFER");
+    expect(pipeline.outputPass.renderToScreen).toBe(true);
+    expect(renderCalls[renderCalls.length - 1]?.target).toBeNull();
+
+    // 3. medium 画質 + motionBlur 無効時: OutputPass が composer RT へ描き、後続の FXAA パスが sRGB 入力 (uUsePackedLumaAlpha=0) で画面出力すること
+    renderCalls.length = 0;
     pipeline.render({
       scene,
       camera,
@@ -93,10 +175,11 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     });
     expect(pipeline.depthFogPass.material.uniforms.uOutputToScreen.value).toBe(0.0);
     expect(pipeline.lensFlarePass.material.uniforms.uOutputToScreen.value).toBe(0.0);
-    expect(pipeline.bloomFxaaPass.compositeMaterial.uniforms.uOutputToScreen.value).toBe(1.0);
-    expect(
-      pipeline.bloomFxaaPass.compositeMaterial.uniforms.uToneMappingExposure.value,
-    ).toBeCloseTo(1.05);
+    expect(pipeline.bloomFxaaPass.compositeMaterial.uniforms.uOutputToScreen.value).toBe(0.0);
+    expect(pipeline.outputPass.uniforms.toneMappingExposure.value).toBeCloseTo(1.05);
+    expect(pipeline.outputPass.renderToScreen).toBe(false);
+    expect(pipeline.bloomFxaaPass.fxaaMaterial.uniforms.uUsePackedLumaAlpha.value).toBe(0.0);
+    expect(renderCalls[renderCalls.length - 1]?.target).toBeNull();
 
     // 4. low 画質 + motionBlur 無効時: ポストプロセスをバイパスして直接描画
     renderCalls.length = 0;
@@ -116,7 +199,7 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     pipeline.dispose();
   });
 
-  it("setSize および dispose が全サブパスへ伝播し例外なく完了することを保証する", () => {
+  it("setSize および dispose が EffectComposer・OutputPass を含む全サブパスへ伝播し例外なく完了することを保証する", () => {
     const { renderer } = createMockRenderer();
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
     const pipeline = new RenderPipeline(renderer, camera, 1920, 1080, "high");
@@ -125,6 +208,10 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     // medium の renderScale = 0.65 => 832 x 468
     expect(pipeline.depthFogPass.renderTarget.width).toBe(832);
     expect(pipeline.depthFogPass.renderTarget.height).toBe(468);
+    expect(pipeline.composer.renderTarget1.width).toBe(832);
+    expect(pipeline.composer.renderTarget1.height).toBe(468);
+    expect(pipeline.composer.renderTarget2.width).toBe(832);
+    expect(pipeline.composer.renderTarget2.height).toBe(468);
     expect(pipeline.lensFlarePass.renderTarget.width).toBe(832);
     expect(pipeline.motionBlurPass.renderTarget.width).toBe(832);
     expect(pipeline.bloomFxaaPass.renderTarget.width).toBe(832);
@@ -133,15 +220,19 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     const flareDisposeSpy = vi.spyOn(pipeline.lensFlarePass, "dispose");
     const blurDisposeSpy = vi.spyOn(pipeline.motionBlurPass, "dispose");
     const bloomDisposeSpy = vi.spyOn(pipeline.bloomFxaaPass, "dispose");
+    const outputDisposeSpy = vi.spyOn(pipeline.outputPass, "dispose");
+    const composerDisposeSpy = vi.spyOn(pipeline.composer, "dispose");
 
     pipeline.dispose();
     expect(depthDisposeSpy).toHaveBeenCalledTimes(1);
     expect(flareDisposeSpy).toHaveBeenCalledTimes(1);
     expect(blurDisposeSpy).toHaveBeenCalledTimes(1);
     expect(bloomDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(outputDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(composerDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("低速時および太陽が背後/レンズフレア無効時に不要なフルスクリーン HDR パスをスキップし、DepthFog から BloomFxaa へ直接接続することを保証する", () => {
+  it("低速時および太陽が背後/レンズフレア無効時に不要なフルスクリーン HDR パスをスキップし、高速・逆光時のみ全パスを実行することを保証する", () => {
     const { renderer } = createMockRenderer();
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
     camera.position.set(0, 1.2, 0);
@@ -157,7 +248,8 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     const depthSpy = vi.spyOn(pipeline.depthFogPass, "render");
     const flareSpy = vi.spyOn(pipeline.lensFlarePass, "render");
     const blurSpy = vi.spyOn(pipeline.motionBlurPass, "renderFromTexture");
-    const bloomSpy = vi.spyOn(pipeline.bloomFxaaPass, "render");
+    const bloomLinearSpy = vi.spyOn(pipeline.bloomFxaaPass, "renderLinearComposite");
+    const outputSpy = vi.spyOn(pipeline.outputPass, "render");
 
     pipeline.render({
       scene,
@@ -170,15 +262,17 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     });
 
     expect(depthSpy).toHaveBeenCalledTimes(1);
-    expect(depthSpy.mock.calls[0][2]).toBe(pipeline.bloomFxaaPass.renderTarget);
     expect(flareSpy).not.toHaveBeenCalled();
     expect(blurSpy).not.toHaveBeenCalled();
-    expect(bloomSpy).toHaveBeenCalledTimes(1);
+    expect(bloomLinearSpy).toHaveBeenCalledTimes(1);
+    expect(outputSpy).toHaveBeenCalledTimes(1);
 
-    // 太陽を正面に配置して高速走行した場合のみ全パスが直列実行される
+    // 太陽を正面に配置して高速走行した場合のみ LensFlare・MotionBlur が直列実行される（depthTexture は sceneRenderTarget 共有でフィードバックループなし）
     depthSpy.mockClear();
     flareSpy.mockClear();
     blurSpy.mockClear();
+    bloomLinearSpy.mockClear();
+    outputSpy.mockClear();
     pipeline.lensFlarePass.setSunWorldPosition(new THREE.Vector3(0, 10, -200));
     pipeline.render({
       scene,
@@ -190,16 +284,20 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
       cameraMode: "cockpit",
     });
 
-    expect(depthSpy.mock.calls[0][2]).toBe(pipeline.lensFlarePass.renderTarget);
+    expect(depthSpy).toHaveBeenCalledTimes(1);
     expect(flareSpy).toHaveBeenCalledTimes(1);
-    expect(flareSpy.mock.calls[0][3]).toBe(pipeline.motionBlurPass.renderTarget);
+    expect(flareSpy.mock.calls[0][2]).toBe(pipeline.sceneRenderTarget.depthTexture);
+    expect(flareSpy.mock.calls[0][3]).not.toBe(pipeline.sceneRenderTarget);
     expect(blurSpy).toHaveBeenCalledTimes(1);
-    expect(blurSpy.mock.calls[0][2]).toBe(pipeline.bloomFxaaPass.renderTarget);
+    expect(blurSpy.mock.calls[0][3]).toBe(pipeline.sceneRenderTarget.depthTexture);
+    expect(blurSpy.mock.calls[0][2]).not.toBe(pipeline.sceneRenderTarget);
+    expect(bloomLinearSpy).toHaveBeenCalledTimes(1);
+    expect(outputSpy).toHaveBeenCalledTimes(1);
 
     pipeline.dispose();
   });
 
-  it("getPostProcessCompileTargets が BloomFxaaPass を含む全7マテリアルを返し、Luma-in-Alpha と bloomBlurPasses 制御が機能することを保証する", () => {
+  it("getPostProcessCompileTargets が OutputPass を含む全8マテリアルを返し、スタンドアロン BloomFxaaPass の Luma-in-Alpha と bloomBlurPasses 制御が機能することを保証する", () => {
     const { renderer, renderCalls } = createMockRenderer();
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
     const pipeline = new RenderPipeline(renderer, camera, 1280, 720, "high");
@@ -213,7 +311,10 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
       "BloomBlur",
       "BloomComposite",
       "Fxaa",
+      "Output",
     ]);
+    expect(pipeline.outputPass.material.defines).toHaveProperty("ACES_FILMIC_TONE_MAPPING");
+    expect(pipeline.outputPass.material.defines).toHaveProperty("SRGB_TRANSFER");
 
     const compositeGlsl = pipeline.bloomFxaaPass.compositeMaterial.fragmentShader;
     const fxaaGlsl = pipeline.bloomFxaaPass.fxaaMaterial.fragmentShader;
@@ -241,5 +342,29 @@ describe("RenderPipeline - 統合ポストプロセス・二重フォグ抑止�
     expect(renderCalls).toHaveLength(5);
 
     pipeline.dispose();
+  });
+
+  it("colorSpace 監査結果: カラーマップは SRGBColorSpace、データマップは NoColorSpace となり、トライプラナー地形シェーダーの二重ガンマ変換が排除されていることを保証する", () => {
+    // 1. configureSharpTexture: srgb:true -> SRGBColorSpace、srgb:false -> 明示的に NoColorSpace（上書き含む）
+    const tex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+    configureSharpTexture(tex, { srgb: true });
+    expect(tex.colorSpace).toBe(THREE.SRGBColorSpace);
+    configureSharpTexture(tex, { srgb: false });
+    expect(tex.colorSpace).toBe(THREE.NoColorSpace);
+    tex.dispose();
+
+    // 2. shibuyaTextureManager: ヘッドレス DataTexture フォールバックも SRGBColorSpace が設定されていること
+    const shibuyaTex = shibuyaTextureManager.getTexture("qfront");
+    expect(shibuyaTex.colorSpace).toBe(THREE.SRGBColorSpace);
+
+    // 3. Procedural3DTextureGenerator: 3D データボリュームテクスチャはすべて Linear (NoColorSpace) であること
+    const asphalt3d = Procedural3DTextureGenerator.getSharedAsphalt3DTexture();
+    const cloud3d = Procedural3DTextureGenerator.getSharedCloud3DTexture();
+    expect(asphalt3d.colorSpace).toBe(THREE.NoColorSpace);
+    expect(cloud3d.colorSpace).toBe(THREE.NoColorSpace);
+
+    // 4. Enoshima トライプラナー地形シェーダーで SRGBColorSpace テクスチャへ二重 pow(2.2) デコードを行わないこと
+    expect(enoshimaIslandBuilderRaw).not.toContain("enoCliff = pow(max(enoCliff");
+    expect(enoshimaIslandBuilderRaw).not.toContain("enoSand = pow(max(enoSand");
   });
 });

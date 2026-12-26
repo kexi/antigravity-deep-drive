@@ -2652,11 +2652,27 @@ export class Plateau3DTilesStreamer {
             continue;
           }
           if (mat.map) {
+            mat.map.colorSpace = THREE.SRGBColorSpace;
             mat.map.anisotropy = 16;
             mat.map.generateMipmaps = true;
             mat.map.minFilter = THREE.LinearMipmapLinearFilter;
             mat.map.magFilter = THREE.LinearFilter;
             mat.map.needsUpdate = true;
+          }
+          if (mat.emissiveMap) {
+            mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+          }
+          for (const dataTex of [
+            mat.normalMap,
+            mat.roughnessMap,
+            mat.metalnessMap,
+            mat.aoMap,
+            mat.bumpMap,
+            mat.alphaMap,
+          ]) {
+            if (dataTex) {
+              dataTex.colorSpace = THREE.NoColorSpace;
+            }
           }
 
           if (tile.layer === "bldg_lod2") {

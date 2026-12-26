@@ -16,7 +16,7 @@ import {
   type OpenWorldStreamingStatus,
   type WorldChunkId,
 } from "./city/openWorldStreaming";
-import { WeatherSystem } from "./weather/weatherSystem";
+import { getExposureForEnvironment, WeatherSystem } from "./weather/weatherSystem";
 import { CameraController } from "./core/cameraController";
 import { InputManager } from "./core/inputManager";
 import { MobileHudController } from "./core/mobileHudController";
@@ -595,8 +595,9 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   renderer.shadowMap.type = initialGraphicsPreset.shadowMapType;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
+  renderer.toneMappingExposure = getExposureForEnvironment("day", "clear", false);
 
   const scene = new THREE.Scene();
   const cameraController = new CameraController(window.innerWidth / window.innerHeight);
@@ -1474,6 +1475,9 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     weatherSystem.currentWeatherCondition,
     weatherSystem.currentRoadSurface,
   );
+  // 初期起動直後は補間せず初期環境（URL 指定含む）の露出へ即時同期する
+  weatherSystem.snapExposureToTarget();
+  renderer.toneMappingExposure = weatherSystem.getCurrentExposure();
   cityMap.updateDistanceCulling(activeSpawnTransform.position, 380);
 
   // モバイル HUD コントローラー
@@ -2040,6 +2044,9 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       setCameraMode(urlQuery.camera);
     }
   }
+  // URL 指定（?area=enoshima / ?time=night 等）反映後の初回フレームでも露出が急変しないよう即時同期する
+  weatherSystem.snapExposureToTarget();
+  renderer.toneMappingExposure = weatherSystem.getCurrentExposure();
   syncEnoshimaViewpointBar();
   if (urlQuery.gaze && urlQuery.gaze !== "free") {
     applyGazePreset(urlQuery.gaze, true);
@@ -3365,6 +3372,9 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       renderer.shadowMap.needsUpdate = true;
     }
 
+    const currentExposure = weatherSystem.getCurrentExposure();
+    renderer.toneMappingExposure = currentExposure;
+
     renderPipeline.render({
       scene,
       camera: cameraController.camera,
@@ -3373,6 +3383,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       motionBlurEnabled: store.get("motionBlurEnabled"),
       speedKmh: isWalkMode ? 0 : vehicleState.speedKmh,
       cameraMode: cameraController.mode,
+      exposure: currentExposure,
       dt,
       elapsedSec: currentTime * 0.001,
     });

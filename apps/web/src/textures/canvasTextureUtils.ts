@@ -62,9 +62,10 @@ export function configureSharpTexture<T extends THREE.Texture>(
   options: SharpTextureOptions = {},
 ): T {
   const shouldUseSrgb = options.srgb ?? true;
-  if (shouldUseSrgb) {
-    texture.colorSpace = THREE.SRGBColorSpace;
-  }
+  // Why 明示的に NoColorSpace も代入するか:
+  // normal / roughness / metalness / AO 等のデータマップに srgb: false を渡した際、
+  // 既存テクスチャの colorSpace が SRGBColorSpace のまま残留する事故を防ぐため。
+  texture.colorSpace = shouldUseSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   if (options.flipY !== undefined) {
     texture.flipY = options.flipY;
   }
