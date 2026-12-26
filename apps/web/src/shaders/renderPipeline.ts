@@ -7,12 +7,17 @@ import type { GraphicsQuality } from "../types";
 import type { WeatherSystem } from "../weather/weatherSystem";
 import { BloomFxaaPass, type BodycamOpticalParams } from "./bloomFxaaPass";
 import {
+  ColorGradingLutPassController,
+  type ColorGradingLutDiagnostics,
+} from "./colorGradingLutPass";
+import {
   CsmSunController,
   resolveCsmSafeShadowMapType,
   type CsmSunDiagnostics,
   type CsmSunSyncStats,
 } from "./csmSun";
 import { DepthFogPass } from "./depthFog";
+import { FilmFinishPassController, type FilmFinishDiagnostics } from "./filmFinishPass";
 import { GtaoPassController, type GtaoDiagnostics, type GtaoOutputMode } from "./gtaoPass";
 import { LensFlarePass } from "./lensFlare";
 import { MotionBlurPass, type MotionBlurCameraMode } from "./motionBlur";
@@ -231,7 +236,9 @@ class PostOutputFxaaComposerPass extends Pass {
   constructor(bloomFxaaPass: BloomFxaaPass) {
     super();
     this.bloomFxaaPass = bloomFxaaPass;
-    this.needsSwap = false;
+    // Why needsSwap = true か:
+    // Medium 品質等で後続の ColorGradingLutPass / FilmFinishPass へ FXAA 適用済み sRGB バッファを受け渡すため。
+    this.needsSwap = true;
   }
 
   public override render(
@@ -244,6 +251,48 @@ class PostOutputFxaaComposerPass extends Pass {
   }
 }
 
+class ColorGradingLutComposerPass extends Pass {
+  private readonly lutController: ColorGradingLutPassController;
+
+  constructor(lutController: ColorGradingLutPassController) {
+    super();
+    this.lutController = lutController;
+    this.needsSwap = true;
+  }
+
+  public override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+    maskActive: boolean,
+  ): void {
+    this.lutController.pass.renderToScreen = this.renderToScreen;
+    this.lutController.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+  }
+}
+
+class FilmFinishComposerPass extends Pass {
+  private readonly filmFinishController: FilmFinishPassController;
+
+  constructor(filmFinishController: FilmFinishPassController) {
+    super();
+    this.filmFinishController = filmFinishController;
+    this.needsSwap = true;
+  }
+
+  public override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+    maskActive: boolean,
+  ): void {
+    this.filmFinishController.pass.renderToScreen = this.renderToScreen;
+    this.filmFinishController.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+  }
+}
+
 /**
  * 統合描画・ポストプロセス・IBL パイプライン (`RenderPipeline`)
  *
@@ -251,12 +300,19 @@ class PostOutputFxaaComposerPass extends Pass {
  * 1. `EffectComposer`（HalfFloat レンダーターゲット）上で
  *    `SceneDepthMsaaPass` (WebGL2 MSAA samples:4 + HalfFloat + DepthTexture) →
  *    `GtaoPass` (Linear HDR 接地 AO・品質プリセット連動 High=1.0x / Medium=0.5x / Low=OFF) →
- *    `DepthFogPass` → `LensFlarePass` (動的) → `MotionBlurPass` (動的) →
- *    `BloomLinearPass` (Linear HDR) → `OutputPass` (ACESFilmic + SRGBColorSpace) →
- *    `FxaaPass` (品質プリセット連動・任意) の単一出力順序を統括する。
+ *    `DepthFogPass` (空色連動 height fog + 距離デサチュレーション) → `LensFlarePass` (動的) →
+ *    `MotionBlurPass` (動的) → `BloomLinearPass` (Linear HDR) →
+ *    `OutputPass` (ACESFilmic + SRGBColorSpace) →
+ *    `FxaaPass` (品質プリセット連動・任意) →
+ *    `ColorGradingLutPass` (表示空間 sRGB 32^3 3D LUT・時間帯クロスフェード・High/Medium ON / Low OFF) →
+ *    `FilmFinishPass` (グレイン + ビネット + 周辺微弱色収差 統合最終パス・独立 ON/OFF 可・High/Medium ON / Low OFF)
+ *    の単一出力順序を統括する。
  *    Why GTAO を DepthFog より前（RenderPass 直後）に置くか:
  *    遠景フォグはカメラと建物の間の大気散乱であり、フォグ後に AO を乗算すると霧で霞んだ遠景が不自然に黒ずむため。
- * 2. トーンマッピングおよび Linear→sRGB 変換はチェーン末尾の Three.js 公式 `OutputPass` で
+ *    Why LUT と FilmFinish を OutputPass の後に置くか:
+ *    3D LUT は ACESFilmic + sRGB 表示空間で色調設計されており、フィルムグレインは FXAA の後（最後尾）に置かないと
+ *    アンチエイリアスで粒子が滲んでバンディング隠し効果が失われるため。
+ * 2. トーンマッピングおよび Linear→sRGB 変換は Three.js 公式 `OutputPass` で
  *    1 度だけ適用し、直接描画（タイトル画面・Low 画質）と同一の ACES カーブへ統一する。
  * 3. `DepthFogPass` 実行中は `scene.fog` を一時無効化して二重フォグを根絶し、バイパス時のみ `scene.fog` を使用する。
  * 4. 既存の `AtmosphericSky`（`skyShader.ts` + 雲シェーダー）から専用シーン経由で PMREM 環境マップをベイクし、
@@ -269,6 +325,8 @@ export class RenderPipeline {
   public readonly motionBlurPass: MotionBlurPass;
   public readonly bloomFxaaPass: BloomFxaaPass;
   public readonly outputPass: OutputPass;
+  public readonly colorGradingLutPass: ColorGradingLutPassController;
+  public readonly filmFinishPass: FilmFinishPassController;
   public readonly composer: EffectComposer;
   public readonly sceneRenderTarget: THREE.WebGLRenderTarget;
   public readonly csmSun: CsmSunController;
@@ -282,9 +340,12 @@ export class RenderPipeline {
   private readonly motionBlurComposerPass: MotionBlurComposerPass;
   private readonly bloomComposerPass: BloomLinearComposerPass;
   private readonly fxaaComposerPass: PostOutputFxaaComposerPass;
+  private readonly colorGradingComposerPass: ColorGradingLutComposerPass;
+  private readonly filmFinishComposerPass: FilmFinishComposerPass;
   private readonly postProcessRtType: THREE.TextureDataType;
   private activeQuality: GraphicsQuality;
   private activeMsaaSamples: number;
+  private hasSyncedColorGrading = false;
   private skyEnvironmentIbl: SkyEnvironmentIbl | null = null;
   private coastalIblMode = false;
 
@@ -326,7 +387,12 @@ export class RenderPipeline {
     this.bloomFxaaPass = new BloomFxaaPass(scaled.width, scaled.height, {
       renderer,
       fxaaEnabled: initialFxaaEnabled,
+      // Why vignetteIntensity: 0 にするか:
+      // EffectComposer 経路では OutputPass 後の専用最終パス FilmFinishPass がビネットを一元適用するため二重適用を防止する。
+      vignetteIntensity: 0,
     });
+    this.colorGradingLutPass = new ColorGradingLutPassController(renderer, initialQuality, "day");
+    this.filmFinishPass = new FilmFinishPassController(initialQuality, "day");
 
     // Why EffectComposer の ping-pong RT を HalfFloat + samples: 0 にするか:
     // 3D ジオメトリのハードウェア MSAA は sceneRenderTarget (samples: 4) で解決済みであり、
@@ -371,6 +437,11 @@ export class RenderPipeline {
     this.preconfigureOutputPassDefines();
     this.fxaaComposerPass = new PostOutputFxaaComposerPass(this.bloomFxaaPass);
     this.fxaaComposerPass.enabled = initialFxaaEnabled;
+    this.colorGradingComposerPass = new ColorGradingLutComposerPass(this.colorGradingLutPass);
+    this.colorGradingComposerPass.enabled =
+      this.colorGradingLutPass.isEffectivelyEnabled(initialQuality);
+    this.filmFinishComposerPass = new FilmFinishComposerPass(this.filmFinishPass);
+    this.filmFinishComposerPass.enabled = this.filmFinishPass.isEffectivelyEnabled(initialQuality);
 
     this.composer.addPass(this.scenePass);
     this.composer.addPass(this.gtaoComposerPass);
@@ -380,6 +451,8 @@ export class RenderPipeline {
     this.composer.addPass(this.bloomComposerPass);
     this.composer.addPass(this.outputPass);
     this.composer.addPass(this.fxaaComposerPass);
+    this.composer.addPass(this.colorGradingComposerPass);
+    this.composer.addPass(this.filmFinishComposerPass);
   }
 
   private preconfigureOutputPassDefines(): void {
@@ -423,11 +496,49 @@ export class RenderPipeline {
     const preset = getGraphicsQualityPreset(quality);
     this.activeMsaaSamples = this.depthFogPass.setSamples(preset.msaaSamples, this.renderer);
     const fxaaEnabled = this.resolveEffectiveFxaa(preset.msaaSamples, preset.postProcessFxaa);
-    this.bloomFxaaPass.setParams({ fxaaEnabled });
-    this.fxaaComposerPass.enabled = fxaaEnabled || this.bloomFxaaPass.hasFilmGrain();
+    this.bloomFxaaPass.setParams({ fxaaEnabled, vignetteIntensity: 0 });
+    this.fxaaComposerPass.enabled = fxaaEnabled;
     this.gtaoPass.setQuality(quality, this.sceneRenderTarget.width, this.sceneRenderTarget.height);
     this.gtaoComposerPass.enabled = this.gtaoPass.isEffectivelyEnabled(quality);
+    this.colorGradingLutPass.setQuality(quality);
+    this.colorGradingComposerPass.enabled = this.colorGradingLutPass.isEffectivelyEnabled(quality);
+    this.filmFinishPass.setQuality(quality);
+    this.filmFinishComposerPass.enabled = this.filmFinishPass.isEffectivelyEnabled(quality);
     return { msaaSamples: this.activeMsaaSamples, fxaaEnabled };
+  }
+
+  public setColorGradingEnabled(enabled: boolean): void {
+    this.colorGradingLutPass.setUserEnabled(enabled);
+    this.colorGradingComposerPass.enabled = this.colorGradingLutPass.isEffectivelyEnabled(
+      this.activeQuality,
+    );
+  }
+
+  public isColorGradingEnabled(): boolean {
+    return this.colorGradingLutPass.isUserEnabled();
+  }
+
+  public snapColorGradingTransition(): void {
+    this.colorGradingLutPass.snapToTarget();
+  }
+
+  public getColorGradingDiagnostics(): ColorGradingLutDiagnostics {
+    return this.colorGradingLutPass.getDiagnostics();
+  }
+
+  public setFilmFinishEnabled(enabled: boolean): void {
+    this.filmFinishPass.setUserEnabled(enabled);
+    this.filmFinishComposerPass.enabled = this.filmFinishPass.isEffectivelyEnabled(
+      this.activeQuality,
+    );
+  }
+
+  public isFilmFinishEnabled(): boolean {
+    return this.filmFinishPass.isUserEnabled();
+  }
+
+  public getFilmFinishDiagnostics(): FilmFinishDiagnostics {
+    return this.filmFinishPass.getDiagnostics();
   }
 
   public getGtaoDiagnostics(): GtaoDiagnostics {
@@ -458,6 +569,8 @@ export class RenderPipeline {
       { name: "MotionBlur", material: this.motionBlurPass.material },
       ...this.bloomFxaaPass.getPrebuildTargets(),
       { name: "Output", material: this.outputPass.material },
+      ...this.colorGradingLutPass.getCompileTargets(),
+      ...this.filmFinishPass.getCompileTargets(),
     ];
   }
 
@@ -492,7 +605,20 @@ export class RenderPipeline {
   }
 
   public setBodycamParams(params: BodycamOpticalParams): void {
-    this.bloomFxaaPass.setBodycamParams(params);
+    // バレル歪みは線形 HDR 合成段（BloomFxaaPass）で維持し、色収差・粒子ノイズは最終パス FilmFinishPass へ一元集約して二重適用を防ぐ
+    this.bloomFxaaPass.setBodycamParams({
+      barrelDistortion: params.barrelDistortion,
+      chromaticAberration: 0,
+      filmGrainIntensity: 0,
+      time: params.time,
+    });
+    this.filmFinishPass.setBodycamOverride({
+      chromaticAberration: params.chromaticAberration,
+      filmGrainIntensity: params.filmGrainIntensity,
+    });
+    if (params.time !== undefined) {
+      this.filmFinishPass.setTime(params.time);
+    }
   }
 
   public setSize(viewportWidth: number, viewportHeight: number, quality: GraphicsQuality): void {
@@ -540,7 +666,6 @@ export class RenderPipeline {
     const sunHex = weatherSystem.getSunColor().getHex();
     const sunDirection = weatherSystem.getSunDirection();
     const isRain = weatherSystem.currentWeatherCondition === "rain";
-    const isCloudy = weatherSystem.currentWeatherCondition === "cloudy";
     const isSunset = weatherSystem.currentTimeOfDay === "sunset";
     const isNight = weatherSystem.currentTimeOfDay === "night";
     const isCoastal = this.coastalIblMode || weatherSystem.isCoastalPresetActive();
@@ -558,60 +683,36 @@ export class RenderPipeline {
     });
     this.lensFlarePass.setSunWorldPosition(weatherSystem.getSunWorldPosition());
 
-    const baseInscatter = isNight ? 0.08 : isSunset ? (isCoastal ? 1.15 : 1.05) : 0.55;
-    const weatherInscatterMult = isRain ? 0.14 : isCloudy ? 0.35 : 1.0;
-    // Why 昼晴天時のフォグ倍率を 0.72 に抑えるか:
-    // 従来の 1.5 倍では日中の遠景・丸の内ビル群が白っぽく霞みすぎてコントラストが抜けていたため。
-    const fogDensityScale = isCoastal
-      ? 1.0
-      : isRain
-        ? 1.18
-        : isCloudy
-          ? 0.95
-          : isNight
-            ? 0.85
-            : isSunset
-              ? 0.95
-              : 0.72;
-
-    const coastalMistBoost = isCoastal
-      ? isRain
-        ? 0.82
-        : isCloudy
-          ? 0.65
-          : isNight
-            ? 0.25
-            : isSunset
-              ? 0.55
-              : 0.32
-      : 0.0;
-
+    const heightFog = weatherSystem.getHeightFogParams(isCoastal);
     this.depthFogPass.setFogParams({
-      fogColor: weatherSystem.fogColorHex,
+      fogColor: heightFog.skyHorizonColor,
+      skyZenithColor: heightFog.skyZenithColor,
+      skyZenithBlend: heightFog.skyZenithBlend,
       sunColor: sunHex,
       sunDirection,
-      density: weatherSystem.fogDensity * fogDensityScale,
-      heightFalloff: isCoastal
-        ? isRain
-          ? 0.042
-          : isCloudy
-            ? 0.032
-            : 0.024
-        : isRain
-          ? 0.075
-          : isCloudy
-            ? 0.055
-            : isSunset
-              ? 0.05
-              : 0.042,
-      inscatteringIntensity: baseInscatter * weatherInscatterMult,
-      coastalMistBoost,
-      seaLevelY: 0.0,
-      mistHeightFalloff: isSunset ? 0.12 : 0.14,
-      mieG: isCoastal && isSunset && !isRain ? 0.76 : 0.65,
+      density: heightFog.density,
+      heightFalloff: heightFog.heightFalloff,
+      startDistance: heightFog.startDistance,
+      inscatteringIntensity: heightFog.inscatteringIntensity,
+      aerialDesaturation: heightFog.aerialDesaturation,
+      aerialDesatDistance: heightFog.aerialDesatDistance,
+      coastalMistBoost: heightFog.coastalMistBoost,
+      seaLevelY: heightFog.seaLevelY,
+      mistHeightFalloff: heightFog.mistHeightFalloff,
+      mieG: heightFog.mieG,
     });
 
-    // 時間帯・天候に応じた HDR ブルーム＆ビネット強度
+    // 時間帯別 3D LUT（OutputPass 後・表示空間）および最終仕上げ（グレイン・ビネット・周辺微弱色収差）を同期
+    const isInitialLutSync = !this.hasSyncedColorGrading;
+    this.hasSyncedColorGrading = true;
+    this.colorGradingLutPass.setEnvironment(
+      weatherSystem.currentTimeOfDay,
+      weatherSystem.currentWeatherCondition,
+      { immediate: isInitialLutSync },
+    );
+    this.filmFinishPass.setEnvironment(weatherSystem.currentTimeOfDay);
+
+    // 時間帯・天候に応じた HDR ブルーム強度（ビネットは最終パス FilmFinishPass へ移行済み）
     // Why しきい値を全時間帯 >= 1.05 に保つか:
     // 旧しきい値（夜間 0.68 / 夕暮れ 0.92）では道路標識の白文字・車内メーター・看板まで Bloom 抽出されて
     // 文字輪郭が滲んでいたため、真に高輝度な灯火・HDR 反射のみに Bloom を限定する。
@@ -625,7 +726,6 @@ export class RenderPipeline {
           : isRain
             ? 0.22
             : 0.14;
-    const vignetteIntensity = isNight ? 0.2 : isSunset ? 0.14 : 0.08;
     const { fxaaEnabled } = this.applyQualityAntiAliasing(quality);
     this.bloomFxaaPass.setParams({
       bloomEnabled: quality !== "low",
@@ -634,7 +734,7 @@ export class RenderPipeline {
       bloomIntensity,
       bloomBlurPasses: quality === "high" ? 2 : 1,
       fxaaEnabled,
-      vignetteIntensity,
+      vignetteIntensity: 0,
     });
 
     this.updateEnvironmentIbl(scene, weatherSystem, quality);
@@ -682,7 +782,9 @@ export class RenderPipeline {
     const dt = params.dt ?? 1 / 60;
     if (params.elapsedSec !== undefined) {
       this.bloomFxaaPass.setBodycamParams({ time: params.elapsedSec });
+      this.filmFinishPass.setTime(params.elapsedSec);
     }
+    this.colorGradingLutPass.update(dt);
 
     const hasQualityChanged = quality !== this.activeQuality;
     if (hasQualityChanged) {
@@ -705,8 +807,16 @@ export class RenderPipeline {
     const shouldRunLensFlarePass = isTitleScreenDismissed && activePreset.postProcessLensFlare;
     const isWalkMode = cameraMode === "walk";
     const shouldRunMotionBlurPass = isTitleScreenDismissed && motionBlurEnabled && !isWalkMode;
+    const shouldRunColorGradingPass =
+      isTitleScreenDismissed && this.colorGradingLutPass.isEffectivelyEnabled(quality);
+    const shouldRunFilmFinishPass =
+      isTitleScreenDismissed && this.filmFinishPass.isEffectivelyEnabled(quality);
     const canRenderDirectlyToScreen =
-      !shouldRunGtaoPass && !shouldRunLensFlarePass && !shouldRunMotionBlurPass;
+      !shouldRunGtaoPass &&
+      !shouldRunLensFlarePass &&
+      !shouldRunMotionBlurPass &&
+      !shouldRunColorGradingPass &&
+      !shouldRunFilmFinishPass;
 
     const savedRendererExposure = this.renderer.toneMappingExposure;
     this.renderer.toneMappingExposure = exposure;
@@ -753,8 +863,9 @@ export class RenderPipeline {
     this.gtaoComposerPass.enabled = shouldRunGtaoPass;
     this.lensFlareComposerPass.enabled = isLensFlareActive;
     this.motionBlurComposerPass.enabled = isMotionBlurActive;
-    this.fxaaComposerPass.enabled =
-      this.bloomFxaaPass.isFxaaEnabled() || this.bloomFxaaPass.hasFilmGrain();
+    this.fxaaComposerPass.enabled = this.bloomFxaaPass.isFxaaEnabled();
+    this.colorGradingComposerPass.enabled = shouldRunColorGradingPass;
+    this.filmFinishComposerPass.enabled = shouldRunFilmFinishPass;
 
     try {
       this.composer.render(dt);
@@ -779,6 +890,8 @@ export class RenderPipeline {
     this.motionBlurPass.dispose();
     this.bloomFxaaPass.dispose();
     this.outputPass.dispose();
+    this.colorGradingLutPass.dispose();
+    this.filmFinishPass.dispose();
     this.composer.dispose();
 
     this.skyEnvironmentIbl?.dispose();

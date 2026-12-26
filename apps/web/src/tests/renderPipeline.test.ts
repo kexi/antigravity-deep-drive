@@ -167,12 +167,33 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     expect(pipeline.motionBlurPass.material.uniforms.uOutputToScreen.value).toBe(0.0);
     expect(pipeline.bloomFxaaPass.compositeMaterial.uniforms.uOutputToScreen.value).toBe(0.0);
 
-    // OutputPass のみで ACESFilmic + SRGB_TRANSFER が 1 回適用され、high (FXAA OFF) では画面 (null) へ直接出力されること
+    // OutputPass のみで ACESFilmic + SRGB_TRANSFER が 1 回適用され、high では後続の LUT → FilmFinish が画面 (null) へ最終出力すること
     expect(pipeline.outputPass.uniforms.toneMappingExposure.value).toBeCloseTo(1.25);
     expect(pipeline.outputPass.material.defines).toHaveProperty("ACES_FILMIC_TONE_MAPPING");
     expect(pipeline.outputPass.material.defines).toHaveProperty("SRGB_TRANSFER");
+    expect(pipeline.outputPass.renderToScreen).toBe(false);
+    expect(pipeline.colorGradingLutPass.pass.renderToScreen).toBe(false);
+    expect(pipeline.filmFinishPass.pass.renderToScreen).toBe(true);
+    expect(renderCalls[renderCalls.length - 1]?.target).toBeNull();
+
+    // ColorGrading / FilmFinish を独立に OFF にした場合は OutputPass が直接画面 (null) へ出力すること
+    renderCalls.length = 0;
+    pipeline.setColorGradingEnabled(false);
+    pipeline.setFilmFinishEnabled(false);
+    pipeline.render({
+      scene,
+      camera,
+      quality: "high",
+      isTitleScreenDismissed: true,
+      motionBlurEnabled: true,
+      speedKmh: 60,
+      cameraMode: "cockpit",
+      exposure: 1.25,
+    });
     expect(pipeline.outputPass.renderToScreen).toBe(true);
     expect(renderCalls[renderCalls.length - 1]?.target).toBeNull();
+    pipeline.setColorGradingEnabled(true);
+    pipeline.setFilmFinishEnabled(true);
 
     // 3. medium 画質 + motionBlur 無効時: OutputPass が composer RT へ描き、後続の FXAA パスが sRGB 入力 (uUsePackedLumaAlpha=0) で画面出力すること
     renderCalls.length = 0;
@@ -237,6 +258,8 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     const blurDisposeSpy = vi.spyOn(pipeline.motionBlurPass, "dispose");
     const bloomDisposeSpy = vi.spyOn(pipeline.bloomFxaaPass, "dispose");
     const outputDisposeSpy = vi.spyOn(pipeline.outputPass, "dispose");
+    const lutDisposeSpy = vi.spyOn(pipeline.colorGradingLutPass, "dispose");
+    const filmFinishDisposeSpy = vi.spyOn(pipeline.filmFinishPass, "dispose");
     const composerDisposeSpy = vi.spyOn(pipeline.composer, "dispose");
 
     pipeline.dispose();
@@ -246,6 +269,8 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     expect(blurDisposeSpy).toHaveBeenCalledTimes(1);
     expect(bloomDisposeSpy).toHaveBeenCalledTimes(1);
     expect(outputDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(lutDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(filmFinishDisposeSpy).toHaveBeenCalledTimes(1);
     expect(composerDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -314,7 +339,7 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     pipeline.dispose();
   });
 
-  it("getPostProcessCompileTargets が GTAO・OutputPass を含む全12マテリアルを返し、スタンドアロン BloomFxaaPass の Luma-in-Alpha と bloomBlurPasses 制御が機能することを保証する", () => {
+  it("getPostProcessCompileTargets が GTAO・OutputPass・ColorGradingLut・FilmFinish を含む全14マテリアルを返し、スタンドアロン BloomFxaaPass の Luma-in-Alpha と bloomBlurPasses 制御が機能することを保証する", () => {
     const { renderer, renderCalls } = createMockRenderer();
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
     const pipeline = new RenderPipeline(renderer, camera, 1280, 720, "high");
@@ -333,6 +358,8 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
       "BloomComposite",
       "Fxaa",
       "Output",
+      "ColorGradingLut",
+      "FilmFinish",
     ]);
     expect(pipeline.outputPass.material.defines).toHaveProperty("ACES_FILMIC_TONE_MAPPING");
     expect(pipeline.outputPass.material.defines).toHaveProperty("SRGB_TRANSFER");

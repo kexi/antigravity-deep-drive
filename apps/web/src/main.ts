@@ -1499,8 +1499,9 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     weatherSystem.currentWeatherCondition,
     weatherSystem.currentRoadSurface,
   );
-  // 初期起動直後は補間せず初期環境（URL 指定含む）の露出へ即時同期する
+  // 初期起動直後は補間せず初期環境（URL 指定含む）の露出および 3D LUT へ即時同期する
   weatherSystem.snapExposureToTarget();
+  renderPipeline.snapColorGradingTransition();
   renderer.toneMappingExposure = weatherSystem.getCurrentExposure();
   cityMap.updateDistanceCulling(activeSpawnTransform.position, 380);
 
