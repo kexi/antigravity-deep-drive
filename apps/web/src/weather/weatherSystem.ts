@@ -1051,6 +1051,9 @@ export class WeatherSystem {
     });
 
     const rainMesh = new THREE.InstancedMesh(streakGeo, rainMaterial, this.rainCount);
+    rainMesh.name = "RainParticles";
+    rainMesh.userData.skipInMirror = true;
+    rainMesh.userData.skipInPlanarReflection = true;
     rainMesh.frustumCulled = false;
     rainMesh.visible = false;
 
@@ -1174,6 +1177,9 @@ export class WeatherSystem {
     });
 
     const splashMesh = new THREE.InstancedMesh(splashGeo, splashMaterial, this.splashCount);
+    splashMesh.name = "RainSplashParticles";
+    splashMesh.userData.skipInMirror = true;
+    splashMesh.userData.skipInPlanarReflection = true;
     splashMesh.frustumCulled = false;
     splashMesh.visible = false;
 

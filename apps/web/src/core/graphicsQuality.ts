@@ -37,6 +37,9 @@ export interface GraphicsQualityPreset {
   postProcessColorGrading: boolean;
   postProcessFilmFinish: boolean;
   filmFinishChromaticAberration: boolean;
+  planarReflectionEnabled: boolean;
+  planarReflectionScale: number;
+  planarReflectionMaxFar: number;
 }
 
 export const GRAPHICS_QUALITY_ORDER: readonly GraphicsQuality[] = ["high", "medium", "low"];
@@ -94,6 +97,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     postProcessColorGrading: true,
     postProcessFilmFinish: true,
     filmFinishChromaticAberration: true,
+    planarReflectionEnabled: true,
+    planarReflectionScale: 0.5,
+    planarReflectionMaxFar: 260,
   },
   medium: {
     quality: "medium",
@@ -131,6 +137,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     postProcessColorGrading: true,
     postProcessFilmFinish: true,
     filmFinishChromaticAberration: false,
+    planarReflectionEnabled: true,
+    planarReflectionScale: 0.25,
+    planarReflectionMaxFar: 180,
   },
   low: {
     quality: "low",
@@ -168,6 +177,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     postProcessColorGrading: false,
     postProcessFilmFinish: false,
     filmFinishChromaticAberration: false,
+    planarReflectionEnabled: false,
+    planarReflectionScale: 0.0,
+    planarReflectionMaxFar: 0,
   },
 };
 

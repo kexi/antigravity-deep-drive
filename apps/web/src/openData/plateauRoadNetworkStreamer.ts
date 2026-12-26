@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { logger } from "../core/logger";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
+import { WET_ROAD_PBR_COEFFICIENTS } from "../shaders/planarRoadReflection";
 import type { GraphicsQuality } from "../types";
 import {
   ENOSHIMA_HERO_EXCLUSION_BOX,
@@ -961,18 +962,46 @@ export class PlateauRoadNetworkStreamer {
   }
 
   /**
-   * 天候システムの路面濡れ率 (0..1) を道路 PBR マテリアルへ同期する。
+   * 天候システムの路面濡れ率 (0..1) を道路 PBR マテリアルへ同期する（PR6 実測係数準拠）。
+   * - albedo: 濡れで 40% 暗化（×0.60、目安 30〜50%）
+   * - roughness: 湿り車道 0.36 / LOD1 0.40 / 歩道 0.44（目安 0.30〜0.50）
+   * - metalness: 誘電体水膜として乾燥時の値を維持（非物理な金属化を避ける）
    */
   public setRainWetness(wetness: number): void {
     const w = Math.max(0, Math.min(1, wetness));
-    this.materials.roadLod1Mat.roughness = 0.9 - w * 0.56;
-    this.materials.roadLod1Mat.metalness = 0.04 + w * 0.16;
-    this.materials.carriagewayMat.roughness = 0.88 - w * 0.62;
-    this.materials.carriagewayMat.metalness = 0.05 + w * 0.2;
-    this.materials.intersectionMat.roughness = 0.88 - w * 0.62;
-    this.materials.intersectionMat.metalness = 0.05 + w * 0.2;
-    this.materials.sidewalkMat.roughness = 0.84 - w * 0.42;
-    this.materials.islandMat.roughness = 0.8 - w * 0.34;
+    const coeffs = WET_ROAD_PBR_COEFFICIENTS.plateauRoad;
+    const roadAlbedoScale = THREE.MathUtils.lerp(1.0, coeffs.wetAlbedoMultiplier, w);
+    const sidewalkAlbedoScale = THREE.MathUtils.lerp(1.0, 0.65, w);
+
+    this.materials.roadLod1Mat.roughness = THREE.MathUtils.lerp(0.9, coeffs.lod1WetRoughness, w);
+    this.materials.roadLod1Mat.metalness = 0.04;
+    this.materials.roadLod1Mat.color.setHex(0x2d323a).multiplyScalar(roadAlbedoScale);
+
+    this.materials.carriagewayMat.roughness = THREE.MathUtils.lerp(
+      0.88,
+      coeffs.carriagewayWetRoughness,
+      w,
+    );
+    this.materials.carriagewayMat.metalness = 0.05;
+    this.materials.carriagewayMat.color.setHex(0x262a31).multiplyScalar(roadAlbedoScale);
+
+    this.materials.intersectionMat.roughness = THREE.MathUtils.lerp(
+      0.88,
+      coeffs.carriagewayWetRoughness,
+      w,
+    );
+    this.materials.intersectionMat.metalness = 0.05;
+    this.materials.intersectionMat.color.setHex(0x2a2f37).multiplyScalar(roadAlbedoScale);
+
+    this.materials.sidewalkMat.roughness = THREE.MathUtils.lerp(
+      0.84,
+      coeffs.sidewalkWetRoughness,
+      w,
+    );
+    this.materials.sidewalkMat.color.setHex(0x9aa2ab).multiplyScalar(sidewalkAlbedoScale);
+
+    this.materials.islandMat.roughness = THREE.MathUtils.lerp(0.8, coeffs.islandWetRoughness, w);
+    this.materials.islandMat.color.setHex(0xb6bec6).multiplyScalar(sidewalkAlbedoScale);
   }
 
   /**

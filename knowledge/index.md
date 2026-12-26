@@ -15,7 +15,7 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 83本）
+## 現行アーキテクチャ SSOT（Active: 85本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
 - [102-streetscape-j4-street-props-rooftops.md](./102-streetscape-j4-street-props-rooftops.md): 日本の街並み J4 街路プロップ密度と屋上（自販機・ガードパイプ・道路標識・バス停・街路樹個体差・屋上設備）
@@ -82,6 +82,7 @@ trust_signals:
 - [032-cockpit-mirrors-backface-culling-and-frame-cadence.md](./032-cockpit-mirrors-backface-culling-and-frame-cadence.md): 車内ルームミラー・左右ドアミラーの描画バジェット階層化と BMesh 法線カリング防止設計
 
 ### シェーダー・描画・天候・ライティング
+- [106-photoreal-pr6-planar-reflection.md](./106-photoreal-pr6-planar-reflection.md): フォトリアル化 PR6 雨天反射（1平面 Planar Reflection・水たまりマスク連動・レイヤー絞り込み・wetRoad 係数実測寄せ・SSR 不採用判断）
 - [105-photoreal-pr7-grading-fog.md](./105-photoreal-pr7-grading-fog.md): フォトリアル化 PR7 グレーディング＋大気（時間帯別 32^3 3D LUT クロスフェード・グレイン/ビネット/周辺色収差統合最終パス・height fog 空色連動＆距離デサチュレーション）
 - [104-photoreal-pr4-gtao.md](./104-photoreal-pr4-gtao.md): フォトリアル化 PR4 GTAO（Ground-Truth AO・シーン深度再利用・品質プリセット解像度連動・遠景フェード）
 - [103-photoreal-pr3-csm-shadows.md](./103-photoreal-pr3-csm-shadows.md): フォトリアル化 PR3 CSM シャドウ（Cascaded Shadow Maps・カスケード別バイアス・カスタムシェーダー分離・品質プリセット連動）
