@@ -385,6 +385,373 @@ export function getEnvironmentIntensityForEnvironment(
 }
 
 /**
+ * 時間帯 (`TimeOfDay`) × 天候 (`WeatherCondition`) ごとの指数 height fog + 簡易 aerial perspective プロファイル。
+ *
+ * 【物理設計根拠】
+ * - 晴天 (clear): 朝は低層放射霧（heightFalloff 大きめ = 0.044）、昼は抜けの良い都市境界層（density 0.0012,
+ *   heightFalloff 0.028）、夕は低角太陽の暖色前方散乱（inscatteringIntensity 0.96, mieG 0.72）。
+ * - 曇天 (cloudy) / 雨天 (rain): 雲底〜地表まで水蒸気・降水柱が立ち込めるため、density を大幅に引き上げて視程を落とすと同時に
+ *   heightFalloff を低く（0.020〜0.014）して高層ビル中〜上層まで自然に霞ませる。
+ *   （旧実装では雨天時に heightFalloff=0.075 と高く設定していたため、地上だけ濃くビル上層が不自然にクッキリ浮いていた）
+ * - WebGL2 制約のため本格的な Hillaire 方式 3D Aerial Perspective LUT は入れず、
+ *   「skyShader 地平線・天頂色連動 height fog + 距離デサチュレーション」の軽量近似を採用する。
+ */
+export interface HeightFogEnvironmentProfile {
+  /** 地上基準の指数フォグ密度 [1/m] */
+  density: number;
+  /** 高度減衰率 [1/m]（小さいほど高層まで厚く霞み、大きいほど低層霧に留まる） */
+  heightFalloff: number;
+  /** フォグ開始距離 [m]（車内・近景路面を完全に保護） */
+  startDistance: number;
+  /** 太陽光 Henyey-Greenstein ミー前方散乱強度 */
+  inscatteringIntensity: number;
+  /** Henyey-Greenstein 非対称度 g */
+  mieG: number;
+  /** 遠景の空気遠近デサチュレーション最大強度（0〜0.65） */
+  aerialDesaturation: number;
+  /** 空気遠近デサチュレーションの特性距離 [m] */
+  aerialDesatDistance: number;
+  /** 視線仰角に応じて skyShader 天頂色へブレンドする係数（0〜1） */
+  skyZenithBlend: number;
+  /** 沿岸低層海霧ブースト（都市部 0.0） */
+  coastalMistBoost: number;
+  /** 沿岸海霧の高度減衰率 [1/m] */
+  mistHeightFalloff: number;
+}
+
+export const TIME_WEATHER_HEIGHT_FOG_TABLE: Readonly<
+  Record<TimeOfDay, Record<WeatherCondition, HeightFogEnvironmentProfile>>
+> = {
+  morning: {
+    clear: {
+      density: 0.0017,
+      heightFalloff: 0.044,
+      startDistance: 12.0,
+      inscatteringIntensity: 0.68,
+      mieG: 0.68,
+      aerialDesaturation: 0.36,
+      aerialDesatDistance: 360.0,
+      skyZenithBlend: 0.45,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.14,
+    },
+    cloudy: {
+      density: 0.0028,
+      heightFalloff: 0.022,
+      startDistance: 9.0,
+      inscatteringIntensity: 0.22,
+      mieG: 0.58,
+      aerialDesaturation: 0.48,
+      aerialDesatDistance: 280.0,
+      skyZenithBlend: 0.38,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.14,
+    },
+    rain: {
+      density: 0.0052,
+      heightFalloff: 0.014,
+      startDistance: 6.0,
+      inscatteringIntensity: 0.08,
+      mieG: 0.52,
+      aerialDesaturation: 0.56,
+      aerialDesatDistance: 210.0,
+      skyZenithBlend: 0.3,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.14,
+    },
+  },
+  day: {
+    clear: {
+      density: 0.0012,
+      heightFalloff: 0.028,
+      startDistance: 14.0,
+      inscatteringIntensity: 0.48,
+      mieG: 0.64,
+      aerialDesaturation: 0.38,
+      aerialDesatDistance: 420.0,
+      skyZenithBlend: 0.42,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.14,
+    },
+    cloudy: {
+      density: 0.0024,
+      heightFalloff: 0.02,
+      startDistance: 10.0,
+      inscatteringIntensity: 0.18,
+      mieG: 0.56,
+      aerialDesaturation: 0.5,
+      aerialDesatDistance: 300.0,
+      skyZenithBlend: 0.36,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.14,
+    },
+    rain: {
+      density: 0.0048,
+      heightFalloff: 0.014,
+      startDistance: 6.0,
+      inscatteringIntensity: 0.08,
+      mieG: 0.52,
+      aerialDesaturation: 0.58,
+      aerialDesatDistance: 220.0,
+      skyZenithBlend: 0.28,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.14,
+    },
+  },
+  sunset: {
+    clear: {
+      density: 0.0021,
+      heightFalloff: 0.036,
+      startDistance: 12.0,
+      inscatteringIntensity: 0.96,
+      mieG: 0.72,
+      aerialDesaturation: 0.34,
+      aerialDesatDistance: 340.0,
+      skyZenithBlend: 0.48,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.12,
+    },
+    cloudy: {
+      density: 0.0032,
+      heightFalloff: 0.02,
+      startDistance: 9.0,
+      inscatteringIntensity: 0.32,
+      mieG: 0.62,
+      aerialDesaturation: 0.46,
+      aerialDesatDistance: 260.0,
+      skyZenithBlend: 0.38,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.12,
+    },
+    rain: {
+      density: 0.0056,
+      heightFalloff: 0.014,
+      startDistance: 6.0,
+      inscatteringIntensity: 0.1,
+      mieG: 0.54,
+      aerialDesaturation: 0.55,
+      aerialDesatDistance: 200.0,
+      skyZenithBlend: 0.28,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.12,
+    },
+  },
+  night: {
+    clear: {
+      density: 0.0027,
+      heightFalloff: 0.038,
+      startDistance: 12.0,
+      inscatteringIntensity: 0.08,
+      mieG: 0.58,
+      aerialDesaturation: 0.3,
+      aerialDesatDistance: 340.0,
+      skyZenithBlend: 0.35,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.14,
+    },
+    cloudy: {
+      density: 0.0038,
+      heightFalloff: 0.022,
+      startDistance: 9.0,
+      inscatteringIntensity: 0.04,
+      mieG: 0.52,
+      aerialDesaturation: 0.42,
+      aerialDesatDistance: 260.0,
+      skyZenithBlend: 0.28,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.14,
+    },
+    rain: {
+      density: 0.006,
+      heightFalloff: 0.015,
+      startDistance: 6.0,
+      inscatteringIntensity: 0.02,
+      mieG: 0.5,
+      aerialDesaturation: 0.5,
+      aerialDesatDistance: 190.0,
+      skyZenithBlend: 0.22,
+      coastalMistBoost: 0.0,
+      mistHeightFalloff: 0.14,
+    },
+  },
+};
+
+/**
+ * 湘南・江の島（沿岸プリセット）向けの height fog テーブル。
+ * 2.27km 先の江の島シルエットが晴天・夕景で消失しないよう密度を抑えつつ、
+ * 曇天・雨天では海霧ブーストと密度を引き上げて相模湾の視程低下を再現する。
+ */
+export const COASTAL_TIME_WEATHER_HEIGHT_FOG_TABLE: Readonly<
+  Record<TimeOfDay, Record<WeatherCondition, HeightFogEnvironmentProfile>>
+> = {
+  morning: {
+    clear: {
+      density: 0.00034,
+      heightFalloff: 0.026,
+      startDistance: 16.0,
+      inscatteringIntensity: 0.58,
+      mieG: 0.68,
+      aerialDesaturation: 0.32,
+      aerialDesatDistance: 850.0,
+      skyZenithBlend: 0.42,
+      coastalMistBoost: 0.38,
+      mistHeightFalloff: 0.14,
+    },
+    cloudy: {
+      density: 0.00054,
+      heightFalloff: 0.02,
+      startDistance: 12.0,
+      inscatteringIntensity: 0.2,
+      mieG: 0.58,
+      aerialDesaturation: 0.45,
+      aerialDesatDistance: 650.0,
+      skyZenithBlend: 0.35,
+      coastalMistBoost: 0.65,
+      mistHeightFalloff: 0.12,
+    },
+    rain: {
+      density: 0.00095,
+      heightFalloff: 0.015,
+      startDistance: 8.0,
+      inscatteringIntensity: 0.08,
+      mieG: 0.52,
+      aerialDesaturation: 0.54,
+      aerialDesatDistance: 460.0,
+      skyZenithBlend: 0.28,
+      coastalMistBoost: 0.85,
+      mistHeightFalloff: 0.1,
+    },
+  },
+  day: {
+    clear: {
+      density: 0.00026,
+      heightFalloff: 0.024,
+      startDistance: 18.0,
+      inscatteringIntensity: 0.5,
+      mieG: 0.65,
+      aerialDesaturation: 0.34,
+      aerialDesatDistance: 950.0,
+      skyZenithBlend: 0.4,
+      coastalMistBoost: 0.32,
+      mistHeightFalloff: 0.14,
+    },
+    cloudy: {
+      density: 0.00046,
+      heightFalloff: 0.019,
+      startDistance: 12.0,
+      inscatteringIntensity: 0.18,
+      mieG: 0.56,
+      aerialDesaturation: 0.46,
+      aerialDesatDistance: 680.0,
+      skyZenithBlend: 0.34,
+      coastalMistBoost: 0.65,
+      mistHeightFalloff: 0.12,
+    },
+    rain: {
+      density: 0.00088,
+      heightFalloff: 0.015,
+      startDistance: 8.0,
+      inscatteringIntensity: 0.08,
+      mieG: 0.52,
+      aerialDesaturation: 0.56,
+      aerialDesatDistance: 460.0,
+      skyZenithBlend: 0.26,
+      coastalMistBoost: 0.85,
+      mistHeightFalloff: 0.1,
+    },
+  },
+  sunset: {
+    clear: {
+      density: 0.0003,
+      heightFalloff: 0.024,
+      startDistance: 16.0,
+      inscatteringIntensity: 1.12,
+      mieG: 0.76,
+      aerialDesaturation: 0.3,
+      aerialDesatDistance: 820.0,
+      skyZenithBlend: 0.46,
+      coastalMistBoost: 0.55,
+      mistHeightFalloff: 0.12,
+    },
+    cloudy: {
+      density: 0.00052,
+      heightFalloff: 0.019,
+      startDistance: 12.0,
+      inscatteringIntensity: 0.36,
+      mieG: 0.64,
+      aerialDesaturation: 0.44,
+      aerialDesatDistance: 620.0,
+      skyZenithBlend: 0.36,
+      coastalMistBoost: 0.68,
+      mistHeightFalloff: 0.11,
+    },
+    rain: {
+      density: 0.00094,
+      heightFalloff: 0.015,
+      startDistance: 8.0,
+      inscatteringIntensity: 0.12,
+      mieG: 0.54,
+      aerialDesaturation: 0.54,
+      aerialDesatDistance: 440.0,
+      skyZenithBlend: 0.28,
+      coastalMistBoost: 0.85,
+      mistHeightFalloff: 0.1,
+    },
+  },
+  night: {
+    clear: {
+      density: 0.00046,
+      heightFalloff: 0.028,
+      startDistance: 14.0,
+      inscatteringIntensity: 0.08,
+      mieG: 0.58,
+      aerialDesaturation: 0.28,
+      aerialDesatDistance: 720.0,
+      skyZenithBlend: 0.32,
+      coastalMistBoost: 0.25,
+      mistHeightFalloff: 0.14,
+    },
+    cloudy: {
+      density: 0.00072,
+      heightFalloff: 0.021,
+      startDistance: 10.0,
+      inscatteringIntensity: 0.04,
+      mieG: 0.52,
+      aerialDesaturation: 0.4,
+      aerialDesatDistance: 540.0,
+      skyZenithBlend: 0.26,
+      coastalMistBoost: 0.55,
+      mistHeightFalloff: 0.12,
+    },
+    rain: {
+      density: 0.00118,
+      heightFalloff: 0.016,
+      startDistance: 8.0,
+      inscatteringIntensity: 0.02,
+      mieG: 0.5,
+      aerialDesaturation: 0.48,
+      aerialDesatDistance: 400.0,
+      skyZenithBlend: 0.22,
+      coastalMistBoost: 0.82,
+      mistHeightFalloff: 0.1,
+    },
+  },
+};
+
+/**
+ * 時間帯 × 天候 × 沿岸フラグから height fog パラメータプロファイルを取得する（SSOT）。
+ */
+export function getHeightFogProfileForEnvironment(
+  timeOfDay: TimeOfDay,
+  weather: WeatherCondition,
+  isCoastal = false,
+): HeightFogEnvironmentProfile {
+  const table = isCoastal ? COASTAL_TIME_WEATHER_HEIGHT_FOG_TABLE : TIME_WEATHER_HEIGHT_FOG_TABLE;
+  const timeRow = table[timeOfDay] ?? table.day;
+  return timeRow[weather] ?? timeRow.clear;
+}
+
+/**
  * 動的時間帯（Time of Day）× 天候（Weather Condition）・大気ライティング・レンズフレアシステム
  * - 時間帯 (TimeOfDay): 朝 (06:30) / 昼 (12:00) / 夕暮れ (17:30) / 夜間 (21:00)
  * - 天候 (WeatherCondition): 晴天 (clear) / 曇天 (cloudy) / 雨天 (rain)
@@ -1045,7 +1412,6 @@ export class WeatherSystem {
     const weatherBlend = isRain ? 0.72 : isCloudy ? 0.48 : 0.0;
     const zenithColor = this.blendHexColors(base.zenithColor, overcastSlateZenith, weatherBlend);
     const horizonColor = this.blendHexColors(base.horizonColor, overcastSlateHorizon, weatherBlend);
-    const fogColor = this.blendHexColors(base.fogColor, overcastSlateHorizon, weatherBlend);
     const sunColor = this.blendHexColors(base.sunColor, overcastSunTint, weatherBlend * 0.85);
     const ambientSkyColor = this.blendHexColors(
       base.ambientSkyColor,
@@ -1058,22 +1424,20 @@ export class WeatherSystem {
       weatherBlend * 0.65,
     );
 
-    const fogMultiplier = this.isCoastalPreset
-      ? isRain
-        ? 2.3
-        : isCloudy
-          ? 1.45
-          : 1.0
-      : isRain
-        ? 2.6
-        : isCloudy
-          ? 1.55
-          : 1.0;
+    const heightFogProfile = getHeightFogProfileForEnvironment(
+      timeOfDay,
+      weather,
+      this.isCoastalPreset,
+    );
     const sunIntensityMultiplier = isRain ? 0.32 : isCloudy ? 0.58 : 1.0;
     const ambientMultiplier = isRain ? 0.68 : isCloudy ? 0.84 : 1.0;
 
+    // Why fogColor を skyShader の horizonColor へ直結するか:
+    // 従来の独立した base.fogColor（朝・夕で horizonColor と別色）では遠景ビル群が地平線空色から浮いて
+    // 貼り紙状の境界段差が生じていたため、skyShader.uHorizonColor を単一真実源として一致させる。
+    const fogColor = horizonColor;
     this.fogColorHex = fogColor;
-    this.fogDensity = base.baseFogDensity * fogMultiplier;
+    this.fogDensity = heightFogProfile.density;
 
     this.scene.background = new THREE.Color(zenithColor);
     this.scene.fog = new THREE.FogExp2(this.fogColorHex, this.fogDensity);
@@ -1380,6 +1744,46 @@ export class WeatherSystem {
 
   public getSunColor(): THREE.Color {
     return this.dirLight.color;
+  }
+
+  /**
+   * 現在の `AtmosphericSky` (`skyShader.ts`) のライブ地平線色 (`uHorizonColor`) を返す。
+   */
+  public getSkyHorizonColor(): THREE.Color {
+    const horizonUniform = this.sky.material.uniforms.uHorizonColor;
+    return horizonUniform ? (horizonUniform.value as THREE.Color) : this.fallbackHorizonColor;
+  }
+
+  /**
+   * 現在の `AtmosphericSky` (`skyShader.ts`) のライブ天頂色 (`uZenithColor`) を返す。
+   */
+  public getSkyZenithColor(): THREE.Color {
+    const zenithUniform = this.sky.material.uniforms.uZenithColor;
+    return zenithUniform ? (zenithUniform.value as THREE.Color) : this.fallbackZenithColor;
+  }
+
+  /**
+   * 現在の時間帯 × 天候 × 沿岸プリセットに応じた height fog + skyShader 空色連動パラメータ一式を返す。
+   * カスタム YAML プリセット適用時 (`applyPreset`) の `fogDensity` もそのまま尊重する。
+   */
+  public getHeightFogParams(isCoastalOverride?: boolean): HeightFogEnvironmentProfile & {
+    skyHorizonColor: THREE.Color;
+    skyZenithColor: THREE.Color;
+    seaLevelY: number;
+  } {
+    const isCoastal = isCoastalOverride ?? this.isCoastalPreset;
+    const profile = getHeightFogProfileForEnvironment(
+      this.currentTimeOfDay,
+      this.currentWeatherCondition,
+      isCoastal,
+    );
+    return {
+      ...profile,
+      density: isCoastal === this.isCoastalPreset ? this.fogDensity : profile.density,
+      skyHorizonColor: this.getSkyHorizonColor(),
+      skyZenithColor: this.getSkyZenithColor(),
+      seaLevelY: 0.0,
+    };
   }
 
   public getLensFlareConfig() {

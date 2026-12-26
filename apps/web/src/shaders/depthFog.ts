@@ -7,26 +7,39 @@ import {
 
 export interface DepthFogOptions {
   fogColor?: number;
+  skyZenithColor?: number;
+  skyZenithBlend?: number;
   sunColor?: number;
   density?: number;
   heightFalloff?: number;
   startDistance?: number;
+  aerialDesaturation?: number;
+  aerialDesatDistance?: number;
   samples?: number;
   renderer?: THREE.WebGLRenderer;
 }
 
 /**
- * 物理ベース高度減衰・大気散乱 深度フォグパス (Atmospheric Height & Depth Fog Pass)
+ * 物理ベース高度減衰・空色連動・簡易 Aerial Perspective 深度フォグパス (Atmospheric Height & Depth Fog Pass)
  *
  * 【特徴・技術仕様】
  * 1. 深度バッファからの線形深度復元 (Linear Depth Reconstruction):
  *    デプステクスチャの非線形Z値をカメラの Near/Far に基づき線形ワールド深度へ復元。
  * 2. 指数高度減衰 (Exponential Height Falloff):
  *    地上（道路・お堀）付近の低高度に霧・水蒸気が滞留し、高層ビル上層に向かって自然に希薄化。
- * 3. 太陽光ミー散乱 (Mie In-Scattering / Henyey-Greenstein Phase):
+ *    時間帯 × 天候テーブルにより、雨天・曇天では density を上げつつ heightFalloff を緩めて視程を自然に低下させる。
+ * 3. `skyShader.ts` 空色連動 + 簡易 Aerial Perspective（距離デサチュレーション）:
+ *    - フォグ基準色を `AtmosphericSky` のライブ `uHorizonColor` へ直結し、視線仰角に応じて `uZenithColor`
+ *      へ `skyShader.ts` と同一のレイリー地平線減衰 (`pow(1 - elevation, 4.2)`) でブレンドすることで
+ *      遠景ビルの貼り紙感（地平線境界の段差）を解消する。
+ *    - 遠景の低・中輝度サーフェスを距離に応じてデサチュレーションしつつ、高輝度エミッシブ（信号機・ヘッドライト・
+ *      ネオン・窓明かり）は鮮やかさを保護する。
+ *    - Why not 本格的な Hillaire 方式 3D Aerial Perspective LUT を入れないか:
+ *      毎フレームの 3D フラストラム・レイマーチ LUT 生成は WebGPU / Compute Shader 前提であり、
+ *      WebGL2 では追加 FBO と帯域コストが 60fps 予算を超過するため、WebGL2 環境では
+ *      「空色連動 height fog + 距離デサチュレーション」の近似範囲に留める設計とする。
+ * 4. 太陽光ミー散乱 (Mie In-Scattering / Henyey-Greenstein Phase):
  *    視線が太陽の方向を向いた際、大気エアロゾルによる光の前方散乱でフォグが温かく輝く。
- * 4. 天候システム・YAMLプリセット連動:
- *    夕暮れの黄金色、雨天の湿潤蒸気、夜間の月光青灰色のフォグを動的切り替え。
  */
 export class DepthFogPass {
   public material: THREE.ShaderMaterial;
@@ -70,12 +83,16 @@ export class DepthFogPass {
       uInvViewProjectionMatrix: { value: new THREE.Matrix4() },
       uFogExpCam: { value: 1.0 },
       uFogColor: { value: new THREE.Color(options.fogColor ?? 0xfdba74) },
+      uSkyZenithColor: { value: new THREE.Color(options.skyZenithColor ?? 0x0284c7) },
+      uSkyZenithBlend: { value: options.skyZenithBlend ?? 0.42 },
       uSunColor: { value: new THREE.Color(options.sunColor ?? 0xff8844) },
       uSunDirection: { value: new THREE.Vector3(0.5, 0.3, -0.8).normalize() },
       uDensity: { value: options.density ?? 0.006 },
       uHeightFalloff: { value: options.heightFalloff ?? 0.04 },
       uStartDistance: { value: options.startDistance ?? 10.0 },
       uInscatteringIntensity: { value: 1.2 },
+      uAerialDesaturation: { value: options.aerialDesaturation ?? 0.38 },
+      uAerialDesatDistance: { value: options.aerialDesatDistance ?? 380.0 },
       uCoastalMistBoost: { value: 0.0 },
       uSeaLevelY: { value: 0.0 },
       uMistHeightFalloff: { value: 0.14 },
@@ -104,12 +121,16 @@ export class DepthFogPass {
       uniform float uFogExpCam;
 
       uniform vec3 uFogColor;
+      uniform vec3 uSkyZenithColor;
+      uniform float uSkyZenithBlend;
       uniform vec3 uSunColor;
       uniform vec3 uSunDirection;
       uniform float uDensity;
       uniform float uHeightFalloff;
       uniform float uStartDistance;
       uniform float uInscatteringIntensity;
+      uniform float uAerialDesaturation;
+      uniform float uAerialDesatDistance;
       uniform float uCoastalMistBoost;
       uniform float uSeaLevelY;
       uniform float uMistHeightFalloff;
@@ -137,8 +158,13 @@ export class DepthFogPass {
         vec4 sceneColor = texture2D(tColor, vUv);
         float depth = texture2D(tDepth, vUv).r;
 
-        // 背景（空・無限遠）の場合はフォグ計算をスキップまたはソフトブレンド
-        if (depth >= 0.9999) {
+        // 背景（空・無限遠）の場合はフォグ計算をスキップ
+        // Why 0.9999 ではなく 0.999994 か:
+        // メインカメラ (near = 0.1, far = 12000) では depth = 0.9999 が約 923m に相当し、
+        // 1km〜5km 先の遠景ビル群や江の島 (2.27km) のフォグが欠落して「貼り紙」状の暗シルエットになっていた。
+        // スカイドームは depthWrite = false（背景クリア 1.0、頂点 z/w=0.99999 でも depth=0.999995）のため、
+        // 0.999994 に引き上げることで ~7km 先の遠景まで途切れなく大気フォグを適用できる。
+        if (depth >= 0.999994) {
           gl_FragColor = vec4(applyScreenOutput(sceneColor.rgb), sceneColor.a);
           return;
         }
@@ -208,16 +234,38 @@ export class DepthFogPass {
         float fogFactor = clamp(1.0 - exp(-clamp(opticalDepth, 0.0, 20.0)), 0.0, maxFogClamp);
 
         // 太陽光前方ミー散乱 (Sun In-Scattering: uSunDirection は CPU で正規化済み)
+        vec3 rayDir = rayVec / rayDist;
         vec3 inscatterColor = uFogColor;
         if (uInscatteringIntensity > 0.001 && fogFactor > 0.0001) {
-          vec3 rayDir = rayVec / rayDist;
           float cosTheta = clamp(dot(rayDir, uSunDirection), -1.0, 1.0);
           float phase = henyeyGreenstein(cosTheta, uMieG) * 3.14159265;
           inscatterColor = mix(uFogColor, uSunColor, clamp(phase * uInscatteringIntensity, 0.0, 1.0));
         }
 
-        // 最終合成カラー（画面直接出力時は ACESFilmic トーンマップ + sRGB 変換を適用）
+        // skyShader.ts のレイリー地平線グラデーション pow(1 - elevation, 4.2) へ連動させ、
+        // 高層ビル上層のフォグ色が単色ベタの貼り紙にならず上空へ自然に溶け込むようにする
+        if (uSkyZenithBlend > 0.001) {
+          float rayElevation = clamp(rayDir.y, 0.0, 1.0);
+          float skyHorizonFade = pow(1.0 - rayElevation, 4.2);
+          float zenithWeight = (1.0 - skyHorizonFade) * clamp(uSkyZenithBlend, 0.0, 0.85);
+          inscatterColor = mix(inscatterColor, uSkyZenithColor, zenithWeight);
+        }
+
+        // 簡易 Aerial Perspective（距離デサチュレーション + 高輝度エミッシブ保護）
+        // WebGL2 では Hillaire 方式 3D LUT の代わりに距離減衰デサチュレーションで空気遠近コントラスト低下を近似
         vec3 safeSceneRgb = clamp(sceneColor.rgb, vec3(0.0), vec3(4.0));
+        if (uAerialDesaturation > 0.001) {
+          float desatDistTerm = 1.0 - exp(-effectiveDist / max(1.0, uAerialDesatDistance));
+          float targetAltWeight = mix(0.55, 1.0, exp(clamp(-safeFalloff * max(0.0, targetY), -6.0, 0.0)));
+          float maxChannel = max(safeSceneRgb.r, max(safeSceneRgb.g, safeSceneRgb.b));
+          // 信号機・テールランプ・夜間看板等の高輝度 HDR 発光は遠景でも色味を保持する
+          float emissivePreserve = 1.0 - smoothstep(0.85, 2.2, maxChannel);
+          float aerialDesat = clamp(desatDistTerm * uAerialDesaturation * targetAltWeight * emissivePreserve, 0.0, 0.65);
+          float sceneLuma = dot(safeSceneRgb, vec3(0.2126, 0.7152, 0.0722));
+          safeSceneRgb = mix(safeSceneRgb, vec3(sceneLuma), aerialDesat);
+        }
+
+        // 最終合成カラー（画面直接出力時は ACESFilmic トーンマップ + sRGB 変換を適用）
         vec3 finalColor = mix(safeSceneRgb, inscatterColor, fogFactor);
         vec3 outputColor = uOutputToScreen > 0.5
           ? applyScreenOutput(finalColor)
@@ -272,12 +320,17 @@ export class DepthFogPass {
   }
 
   public setFogParams(params: {
-    fogColor?: number;
-    sunColor?: number;
+    fogColor?: number | THREE.Color;
+    skyZenithColor?: number | THREE.Color;
+    skyZenithBlend?: number;
+    sunColor?: number | THREE.Color;
     sunDirection?: THREE.Vector3;
     density?: number;
     heightFalloff?: number;
+    startDistance?: number;
     inscatteringIntensity?: number;
+    aerialDesaturation?: number;
+    aerialDesatDistance?: number;
     coastalMistBoost?: number;
     seaLevelY?: number;
     mistHeightFalloff?: number;
@@ -285,12 +338,41 @@ export class DepthFogPass {
   }): void {
     const hasFogColor = params.fogColor !== undefined;
     if (hasFogColor) {
-      this.material.uniforms.uFogColor.value.setHex(params.fogColor!);
+      const targetColor = this.material.uniforms.uFogColor.value as THREE.Color;
+      if (params.fogColor instanceof THREE.Color) {
+        targetColor.copy(params.fogColor);
+      } else {
+        targetColor.setHex(params.fogColor!);
+      }
+    }
+
+    const hasSkyZenithColor = params.skyZenithColor !== undefined;
+    if (hasSkyZenithColor) {
+      const targetZenith = this.material.uniforms.uSkyZenithColor.value as THREE.Color;
+      if (params.skyZenithColor instanceof THREE.Color) {
+        targetZenith.copy(params.skyZenithColor);
+      } else {
+        targetZenith.setHex(params.skyZenithColor!);
+      }
+    }
+
+    const hasSkyZenithBlend = params.skyZenithBlend !== undefined;
+    if (hasSkyZenithBlend) {
+      this.material.uniforms.uSkyZenithBlend.value = THREE.MathUtils.clamp(
+        params.skyZenithBlend!,
+        0.0,
+        0.85,
+      );
     }
 
     const hasSunColor = params.sunColor !== undefined;
     if (hasSunColor) {
-      this.material.uniforms.uSunColor.value.setHex(params.sunColor!);
+      const targetSunColor = this.material.uniforms.uSunColor.value as THREE.Color;
+      if (params.sunColor instanceof THREE.Color) {
+        targetSunColor.copy(params.sunColor);
+      } else {
+        targetSunColor.setHex(params.sunColor!);
+      }
     }
 
     const hasSunDir = params.sunDirection !== undefined;
@@ -305,17 +387,42 @@ export class DepthFogPass {
 
     const hasDensity = params.density !== undefined;
     if (hasDensity) {
-      this.material.uniforms.uDensity.value = params.density!;
+      this.material.uniforms.uDensity.value = Math.max(0.0, params.density!);
     }
 
     const hasFalloff = params.heightFalloff !== undefined;
     if (hasFalloff) {
-      this.material.uniforms.uHeightFalloff.value = params.heightFalloff!;
+      this.material.uniforms.uHeightFalloff.value = Math.max(0.0001, params.heightFalloff!);
+    }
+
+    const hasStartDistance = params.startDistance !== undefined;
+    if (hasStartDistance) {
+      this.material.uniforms.uStartDistance.value = Math.max(0.0, params.startDistance!);
     }
 
     const hasInscattering = params.inscatteringIntensity !== undefined;
     if (hasInscattering) {
-      this.material.uniforms.uInscatteringIntensity.value = params.inscatteringIntensity!;
+      this.material.uniforms.uInscatteringIntensity.value = Math.max(
+        0.0,
+        params.inscatteringIntensity!,
+      );
+    }
+
+    const hasAerialDesaturation = params.aerialDesaturation !== undefined;
+    if (hasAerialDesaturation) {
+      this.material.uniforms.uAerialDesaturation.value = THREE.MathUtils.clamp(
+        params.aerialDesaturation!,
+        0.0,
+        0.65,
+      );
+    }
+
+    const hasAerialDesatDistance = params.aerialDesatDistance !== undefined;
+    if (hasAerialDesatDistance) {
+      this.material.uniforms.uAerialDesatDistance.value = Math.max(
+        1.0,
+        params.aerialDesatDistance!,
+      );
     }
 
     const hasCoastalMistBoost = params.coastalMistBoost !== undefined;

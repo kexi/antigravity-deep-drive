@@ -82,6 +82,7 @@ trust_signals:
 - [032-cockpit-mirrors-backface-culling-and-frame-cadence.md](./032-cockpit-mirrors-backface-culling-and-frame-cadence.md): 車内ルームミラー・左右ドアミラーの描画バジェット階層化と BMesh 法線カリング防止設計
 
 ### シェーダー・描画・天候・ライティング
+- [105-photoreal-pr7-grading-fog.md](./105-photoreal-pr7-grading-fog.md): フォトリアル化 PR7 グレーディング＋大気（時間帯別 32^3 3D LUT クロスフェード・グレイン/ビネット/周辺色収差統合最終パス・height fog 空色連動＆距離デサチュレーション）
 - [104-photoreal-pr4-gtao.md](./104-photoreal-pr4-gtao.md): フォトリアル化 PR4 GTAO（Ground-Truth AO・シーン深度再利用・品質プリセット解像度連動・遠景フェード）
 - [103-photoreal-pr3-csm-shadows.md](./103-photoreal-pr3-csm-shadows.md): フォトリアル化 PR3 CSM シャドウ（Cascaded Shadow Maps・カスケード別バイアス・カスタムシェーダー分離・品質プリセット連動）
 - [098-photoreal-pr5-ground-texture.md](./098-photoreal-pr5-ground-texture.md): フォトリアル化 PR5 地面の質感（異方性フィルタ最大化・タイリング解消・航空写真境界グラデーション帯）

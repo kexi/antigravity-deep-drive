@@ -100,10 +100,21 @@ describe("GraphicsQuality - 三段階グラフィック品質プリセットと�
 
     expect(high.postProcessLensFlare).toBe(true);
     expect(high.postProcessMotionBlur).toBe(true);
+    expect(high.postProcessColorGrading).toBe(true);
+    expect(high.postProcessFilmFinish).toBe(true);
+    expect(high.filmFinishChromaticAberration).toBe(true);
+
     expect(medium.postProcessLensFlare).toBe(true);
     expect(medium.postProcessMotionBlur).toBe(false);
+    expect(medium.postProcessColorGrading).toBe(true);
+    expect(medium.postProcessFilmFinish).toBe(true);
+    expect(medium.filmFinishChromaticAberration).toBe(false);
+
     expect(low.postProcessLensFlare).toBe(false);
     expect(low.postProcessMotionBlur).toBe(false);
+    expect(low.postProcessColorGrading).toBe(false);
+    expect(low.postProcessFilmFinish).toBe(false);
+    expect(low.filmFinishChromaticAberration).toBe(false);
   });
 
   it("isGraphicsQuality / getGraphicsQualityPreset / getNextGraphicsQuality が正常値・巡回・不正値フォールバックを正しく処理することを保証する", () => {

@@ -34,6 +34,9 @@ export interface GraphicsQualityPreset {
   gtaoPdSamples: number;
   postProcessLensFlare: boolean;
   postProcessMotionBlur: boolean;
+  postProcessColorGrading: boolean;
+  postProcessFilmFinish: boolean;
+  filmFinishChromaticAberration: boolean;
 }
 
 export const GRAPHICS_QUALITY_ORDER: readonly GraphicsQuality[] = ["high", "medium", "low"];
@@ -88,6 +91,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     gtaoPdSamples: 12,
     postProcessLensFlare: true,
     postProcessMotionBlur: true,
+    postProcessColorGrading: true,
+    postProcessFilmFinish: true,
+    filmFinishChromaticAberration: true,
   },
   medium: {
     quality: "medium",
@@ -122,6 +128,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     gtaoPdSamples: 8,
     postProcessLensFlare: true,
     postProcessMotionBlur: false,
+    postProcessColorGrading: true,
+    postProcessFilmFinish: true,
+    filmFinishChromaticAberration: false,
   },
   low: {
     quality: "low",
@@ -156,6 +165,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     gtaoPdSamples: 0,
     postProcessLensFlare: false,
     postProcessMotionBlur: false,
+    postProcessColorGrading: false,
+    postProcessFilmFinish: false,
+    filmFinishChromaticAberration: false,
   },
 };
 
