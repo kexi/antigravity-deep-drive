@@ -86,6 +86,18 @@ describe("GraphicsQuality - 三段階グラフィック品質プリセットと�
     expect(medium.postProcessFxaa).toBe(true);
     expect(low.postProcessFxaa).toBe(false);
 
+    // GTAO（Ground-Truth AO）プリセット連動（High=フル解像度 / Medium=1/2解像度 / Low=OFF）
+    expect(high.postProcessGtao).toBe(true);
+    expect(medium.postProcessGtao).toBe(true);
+    expect(low.postProcessGtao).toBe(false);
+    expect(high.gtaoResolutionScale).toBe(1.0);
+    expect(medium.gtaoResolutionScale).toBe(0.5);
+    expect(low.gtaoResolutionScale).toBe(0.0);
+    expect(high.gtaoSamples).toBeGreaterThan(medium.gtaoSamples);
+    expect(medium.gtaoSamples).toBeGreaterThan(low.gtaoSamples);
+    expect(high.gtaoPdSamples).toBeGreaterThan(medium.gtaoPdSamples);
+    expect(medium.gtaoPdSamples).toBeGreaterThan(low.gtaoPdSamples);
+
     expect(high.postProcessLensFlare).toBe(true);
     expect(high.postProcessMotionBlur).toBe(true);
     expect(medium.postProcessLensFlare).toBe(true);

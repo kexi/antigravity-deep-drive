@@ -28,6 +28,10 @@ export interface GraphicsQualityPreset {
   mirrorRenderHeight: number;
   msaaSamples: number;
   postProcessFxaa: boolean;
+  postProcessGtao: boolean;
+  gtaoResolutionScale: number;
+  gtaoSamples: number;
+  gtaoPdSamples: number;
   postProcessLensFlare: boolean;
   postProcessMotionBlur: boolean;
 }
@@ -78,6 +82,10 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     mirrorRenderHeight: 256,
     msaaSamples: 4,
     postProcessFxaa: false,
+    postProcessGtao: true,
+    gtaoResolutionScale: 1.0,
+    gtaoSamples: 12,
+    gtaoPdSamples: 12,
     postProcessLensFlare: true,
     postProcessMotionBlur: true,
   },
@@ -108,6 +116,10 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     mirrorRenderHeight: 128,
     msaaSamples: 2,
     postProcessFxaa: true,
+    postProcessGtao: true,
+    gtaoResolutionScale: 0.5,
+    gtaoSamples: 9,
+    gtaoPdSamples: 8,
     postProcessLensFlare: true,
     postProcessMotionBlur: false,
   },
@@ -138,6 +150,10 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     mirrorRenderHeight: 64,
     msaaSamples: 0,
     postProcessFxaa: false,
+    postProcessGtao: false,
+    gtaoResolutionScale: 0.0,
+    gtaoSamples: 0,
+    gtaoPdSamples: 0,
     postProcessLensFlare: false,
     postProcessMotionBlur: false,
   },

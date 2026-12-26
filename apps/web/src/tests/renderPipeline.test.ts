@@ -26,6 +26,8 @@ function createMockRenderer(options: MockRendererOptions = {}) {
     fogAtRenderTime: THREE.Fog | THREE.FogExp2 | null;
   }> = [];
   let currentTarget: THREE.WebGLRenderTarget | null = null;
+  const clearColor = new THREE.Color(0x000000);
+  let clearAlpha = 1.0;
   const supportedExtensions = new Set(
     options.extensions ?? ["EXT_color_buffer_float", "EXT_color_buffer_half_float"],
   );
@@ -49,6 +51,17 @@ function createMockRenderer(options: MockRendererOptions = {}) {
     getRenderTarget: vi.fn(() => currentTarget),
     setRenderTarget: vi.fn((target: THREE.WebGLRenderTarget | null) => {
       currentTarget = target;
+    }),
+    getClearColor: vi.fn((target: THREE.Color) => target.copy(clearColor)),
+    getClearAlpha: vi.fn(() => clearAlpha),
+    setClearColor: vi.fn((color: THREE.ColorRepresentation, alpha?: number) => {
+      clearColor.set(color);
+      if (alpha !== undefined) {
+        clearAlpha = alpha;
+      }
+    }),
+    setClearAlpha: vi.fn((alpha: number) => {
+      clearAlpha = alpha;
     }),
     render: vi.fn((scene: THREE.Object3D) => {
       const maybeScene = scene as THREE.Scene;
@@ -205,9 +218,11 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     const pipeline = new RenderPipeline(renderer, camera, 1920, 1080, "high");
 
     pipeline.setSize(1280, 720, "medium");
-    // medium の renderScale = 0.65 => 832 x 468
+    // medium の renderScale = 0.65 => 832 x 468（GTAO は 1/2 解像度 => 416 x 234）
     expect(pipeline.depthFogPass.renderTarget.width).toBe(832);
     expect(pipeline.depthFogPass.renderTarget.height).toBe(468);
+    expect(pipeline.gtaoPass.pass.gtaoRenderTarget.width).toBe(416);
+    expect(pipeline.gtaoPass.pass.gtaoRenderTarget.height).toBe(234);
     expect(pipeline.composer.renderTarget1.width).toBe(832);
     expect(pipeline.composer.renderTarget1.height).toBe(468);
     expect(pipeline.composer.renderTarget2.width).toBe(832);
@@ -216,6 +231,7 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     expect(pipeline.motionBlurPass.renderTarget.width).toBe(832);
     expect(pipeline.bloomFxaaPass.renderTarget.width).toBe(832);
 
+    const gtaoDisposeSpy = vi.spyOn(pipeline.gtaoPass, "dispose");
     const depthDisposeSpy = vi.spyOn(pipeline.depthFogPass, "dispose");
     const flareDisposeSpy = vi.spyOn(pipeline.lensFlarePass, "dispose");
     const blurDisposeSpy = vi.spyOn(pipeline.motionBlurPass, "dispose");
@@ -224,6 +240,7 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     const composerDisposeSpy = vi.spyOn(pipeline.composer, "dispose");
 
     pipeline.dispose();
+    expect(gtaoDisposeSpy).toHaveBeenCalledTimes(1);
     expect(depthDisposeSpy).toHaveBeenCalledTimes(1);
     expect(flareDisposeSpy).toHaveBeenCalledTimes(1);
     expect(blurDisposeSpy).toHaveBeenCalledTimes(1);
@@ -297,13 +314,17 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     pipeline.dispose();
   });
 
-  it("getPostProcessCompileTargets が OutputPass を含む全8マテリアルを返し、スタンドアロン BloomFxaaPass の Luma-in-Alpha と bloomBlurPasses 制御が機能することを保証する", () => {
+  it("getPostProcessCompileTargets が GTAO・OutputPass を含む全12マテリアルを返し、スタンドアロン BloomFxaaPass の Luma-in-Alpha と bloomBlurPasses 制御が機能することを保証する", () => {
     const { renderer, renderCalls } = createMockRenderer();
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
     const pipeline = new RenderPipeline(renderer, camera, 1280, 720, "high");
 
     const targets = pipeline.getPostProcessCompileTargets();
     expect(targets.map((t) => t.name)).toEqual([
+      "Gtao",
+      "GtaoDenoise",
+      "GtaoCopy",
+      "GtaoBlend",
       "DepthFog",
       "LensFlare",
       "MotionBlur",
