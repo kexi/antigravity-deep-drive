@@ -6,6 +6,12 @@ import { computeScaledRenderDimensions, getGraphicsQualityPreset } from "../core
 import type { GraphicsQuality } from "../types";
 import type { WeatherSystem } from "../weather/weatherSystem";
 import { BloomFxaaPass, type BodycamOpticalParams } from "./bloomFxaaPass";
+import {
+  CsmSunController,
+  resolveCsmSafeShadowMapType,
+  type CsmSunDiagnostics,
+  type CsmSunSyncStats,
+} from "./csmSun";
 import { DepthFogPass } from "./depthFog";
 import { LensFlarePass } from "./lensFlare";
 import { MotionBlurPass, type MotionBlurCameraMode } from "./motionBlur";
@@ -212,8 +218,10 @@ export class RenderPipeline {
   public readonly outputPass: OutputPass;
   public readonly composer: EffectComposer;
   public readonly sceneRenderTarget: THREE.WebGLRenderTarget;
+  public readonly csmSun: CsmSunController;
 
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly camera: THREE.PerspectiveCamera;
   private readonly scenePass: SceneDepthMsaaPass;
   private readonly depthFogComposerPass: DepthFogComposerPass;
   private readonly lensFlareComposerPass: LensFlareComposerPass;
@@ -234,7 +242,9 @@ export class RenderPipeline {
     initialQuality: GraphicsQuality = "high",
   ) {
     this.renderer = renderer;
+    this.camera = camera;
     this.activeQuality = initialQuality;
+    this.csmSun = new CsmSunController();
     const preset = getGraphicsQualityPreset(initialQuality);
     const scaled = computeScaledRenderDimensions(viewportWidth, viewportHeight, preset.renderScale);
     this.postProcessRtType = resolvePostProcessRenderTargetType(renderer);
@@ -411,6 +421,32 @@ export class RenderPipeline {
     const scaled = computeScaledRenderDimensions(viewportWidth, viewportHeight, preset.renderScale);
     this.applyQualityAntiAliasing(quality);
     this.composer.setSize(scaled.width, scaled.height);
+    if (this.csmSun.isEnabled()) {
+      this.csmSun.updateFrustums(this.camera);
+    }
+  }
+
+  public updateCsmSun(camera: THREE.PerspectiveCamera, weatherSystem: WeatherSystem): boolean {
+    const isCsmEnabled = this.csmSun.isEnabled();
+    if (!isCsmEnabled) {
+      return false;
+    }
+    this.csmSun.update(camera, weatherSystem);
+    return true;
+  }
+
+  public updateCsmFrustums(camera: THREE.PerspectiveCamera): void {
+    if (this.csmSun.isEnabled()) {
+      this.csmSun.updateFrustums(camera);
+    }
+  }
+
+  public syncAllCsmMaterials(scene: THREE.Scene): CsmSunSyncStats {
+    return this.csmSun.syncAllMaterials(scene);
+  }
+
+  public getCsmDiagnostics(): CsmSunDiagnostics {
+    return this.csmSun.getDiagnostics();
   }
 
   /**
@@ -523,6 +559,15 @@ export class RenderPipeline {
     });
 
     this.updateEnvironmentIbl(scene, weatherSystem, quality);
+    this.csmSun.configure(scene, this.camera, weatherSystem, quality);
+
+    const hasShadowMap = Boolean(this.renderer.shadowMap);
+    if (hasShadowMap) {
+      this.renderer.shadowMap.type = resolveCsmSafeShadowMapType(
+        activePreset.shadowMapType,
+        this.csmSun.isEnabled(),
+      );
+    }
   }
 
   /**
@@ -563,6 +608,13 @@ export class RenderPipeline {
     const hasQualityChanged = quality !== this.activeQuality;
     if (hasQualityChanged) {
       this.applyQualityAntiAliasing(quality);
+    }
+
+    // 非同期ロード GLB・チャンクストリーミング・PLATEAU 3D Tiles で後から追加された
+    // 対象 PBR マテリアルを描画直前に漏れなく CSM 対応化する（カスタム ShaderMaterial は対象外）
+    const isCsmActive = this.csmSun.isEnabled();
+    if (isCsmActive) {
+      this.csmSun.syncVisibleMaterials(scene);
     }
 
     // レンズフレア深度復元のためカメラの near/far を毎フレーム同期
@@ -644,5 +696,6 @@ export class RenderPipeline {
 
     this.skyEnvironmentIbl?.dispose();
     this.skyEnvironmentIbl = null;
+    this.csmSun.dispose();
   }
 }

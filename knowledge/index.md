@@ -15,7 +15,7 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 81本）
+## 現行アーキテクチャ SSOT（Active: 82本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
 - [102-streetscape-j4-street-props-rooftops.md](./102-streetscape-j4-street-props-rooftops.md): 日本の街並み J4 街路プロップ密度と屋上（自販機・ガードパイプ・道路標識・バス停・街路樹個体差・屋上設備）
@@ -82,6 +82,7 @@ trust_signals:
 - [032-cockpit-mirrors-backface-culling-and-frame-cadence.md](./032-cockpit-mirrors-backface-culling-and-frame-cadence.md): 車内ルームミラー・左右ドアミラーの描画バジェット階層化と BMesh 法線カリング防止設計
 
 ### シェーダー・描画・天候・ライティング
+- [103-photoreal-pr3-csm-shadows.md](./103-photoreal-pr3-csm-shadows.md): フォトリアル化 PR3 CSM シャドウ（Cascaded Shadow Maps・カスケード別バイアス・カスタムシェーダー分離・品質プリセット連動）
 - [098-photoreal-pr5-ground-texture.md](./098-photoreal-pr5-ground-texture.md): フォトリアル化 PR5 地面の質感（異方性フィルタ最大化・タイリング解消・航空写真境界グラデーション帯）
 - [097-photoreal-pr2-ibl-pmrem.md](./097-photoreal-pr2-ibl-pmrem.md): フォトリアル化 PR2 IBL（スカイ→PMREM ベイク・時間帯×天候 intensity・主要 PBR マテリアル調整）
 - [096-photoreal-pr1-renderer-foundation.md](./096-photoreal-pr1-renderer-foundation.md): フォトリアル化 PR1 レンダラー土台（ACES露出テーブル・colorSpace監査・EffectComposer HalfFloat+MSAA+OutputPass）

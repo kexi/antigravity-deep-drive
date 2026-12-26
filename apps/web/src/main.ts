@@ -67,6 +67,7 @@ import { JapaneseRoadMaterial } from "./roads/japaneseRoadMaterial";
 import { buildLaneDebugOverlayGroup } from "./roads/lanes";
 import { setCurbDetailGraphicsQuality } from "./roads/sidewalks/sidewalkMaterials";
 import { PuddleMaterial } from "./shaders/puddleShader";
+import { resolveCsmSafeShadowMapType } from "./shaders/csmSun";
 import { RenderPipeline } from "./shaders/renderPipeline";
 import { assetManager } from "./assets/assetManager";
 import type { AssetManagerUI } from "./assets/assetManagerUI";
@@ -596,7 +597,10 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(initialEffectivePixelRatio);
   renderer.shadowMap.enabled = initialGraphicsPreset.shadowsEnabled;
-  renderer.shadowMap.type = initialGraphicsPreset.shadowMapType;
+  renderer.shadowMap.type = resolveCsmSafeShadowMapType(
+    initialGraphicsPreset.shadowMapType,
+    initialGraphicsPreset.csmEnabled,
+  );
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -646,6 +650,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     callbacks: {
       onActivateChunk: async (chunkId) => {
         await cityMap.activateWorldChunk(chunkId);
+        renderPipeline.syncAllCsmMaterials(scene);
         renderer.shadowMap.needsUpdate = true;
       },
       onEvictChunk: (chunkId) => {
@@ -2230,7 +2235,10 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
         const nextPixelRatio = Math.min(window.devicePixelRatio, preset.maxPixelRatio);
         renderer.setPixelRatio(nextPixelRatio);
         renderer.shadowMap.enabled = preset.shadowsEnabled;
-        renderer.shadowMap.type = preset.shadowMapType;
+        renderer.shadowMap.type = resolveCsmSafeShadowMapType(
+          preset.shadowMapType,
+          preset.csmEnabled,
+        );
         renderer.shadowMap.needsUpdate = true;
 
         renderPipeline.setSize(
@@ -2332,6 +2340,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
           carModel.waitForModelsLoaded(),
           shibuyaTextureManager.preloadAll(),
         ]);
+        renderPipeline.syncAllCsmMaterials(scene);
         const report = await prebuildSceneShaders({
           renderer,
           scene,
@@ -2920,6 +2929,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
         isCoastalPreset: weatherSystem.isCoastalPresetActive(),
         isCoastalIbl: renderPipeline.isCoastalIblMode(),
         cameraMode: cameraController.mode,
+        csm: renderPipeline.getCsmDiagnostics(),
       }),
     },
     dev: {
@@ -3393,8 +3403,21 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       }
     }
 
-    if (renderer.shadowMap.enabled && !isUnderFrameBudgetStress && frameCounter % 8 === 0) {
-      renderer.shadowMap.needsUpdate = true;
+    if (renderer.shadowMap.enabled) {
+      const isCsmActive = renderPipeline.csmSun.isEnabled();
+      if (isCsmActive) {
+        // Why csm.update() と shadowMap.needsUpdate を同一フレームで同期するか:
+        // CSM カスケード行列だけ動かしてシャドウマップ再描画を省くと、シェーダーの投影行列と
+        // 深度マップが食い違って視線回転・走行中に影全体が泳ぐ破綻が起きるため。
+        const shouldUpdateCsmShadow =
+          renderer.shadowMap.needsUpdate || !isUnderFrameBudgetStress || frameCounter % 2 === 0;
+        if (shouldUpdateCsmShadow) {
+          renderPipeline.updateCsmSun(cameraController.camera, weatherSystem);
+          renderer.shadowMap.needsUpdate = true;
+        }
+      } else if (!isUnderFrameBudgetStress && frameCounter % 8 === 0) {
+        renderer.shadowMap.needsUpdate = true;
+      }
     }
 
     const currentExposure = weatherSystem.getCurrentExposure();
