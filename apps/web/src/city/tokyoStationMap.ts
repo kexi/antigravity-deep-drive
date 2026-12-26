@@ -36,7 +36,13 @@ import {
 import type { SidewalkNetwork, SidewalkSystem } from "../roads/sidewalks";
 import { RoadLightingSystem } from "../roads/lighting";
 import { BarrierSystem } from "../roads/barriers";
-import { RoadUtilitySystem } from "../roads/utilities";
+import {
+  RoadUtilitySystem,
+  UtilityPoleNetworkSystem,
+  type UtilityPoleAreaPolicyOverrides,
+  type UtilityPoleNetworkSummary,
+} from "../roads/utilities";
+import type { GraphicsQuality } from "../types";
 import { StreetFurnitureSystem } from "../roads/furniture";
 import { JapaneseRoadInfrastructure } from "../roads/infrastructure";
 import { logger } from "../core/logger";
@@ -97,6 +103,14 @@ export interface TokyoStationMapOptions {
    * `buildProgressive()` / `TokyoStationMap.createProgressive()` でフレーム分割構築する。
    */
   deferBuildStages?: boolean;
+  /**
+   * エリア別電柱ポリシーの上書き指定（例: 丸の内地中化区間の電柱有効化・渋谷密度調整）。
+   */
+  utilityPoleAreaOverrides?: UtilityPoleAreaPolicyOverrides;
+  /**
+   * 初期グラフィック品質プリセット（電柱・架空電線ディテール等の初期設定に使用）。
+   */
+  graphicsQuality?: GraphicsQuality;
 }
 
 export type TokyoStationMapBuildStageId =
@@ -355,8 +369,11 @@ export class TokyoStationMap {
   public readonly lightingSystem: RoadLightingSystem;
   public readonly barrierSystem: BarrierSystem;
   public readonly utilitySystem: RoadUtilitySystem;
+  public readonly utilityPoleSystem: UtilityPoleNetworkSystem;
   public readonly furnitureSystem: StreetFurnitureSystem;
   public readonly roadInfrastructure: JapaneseRoadInfrastructure;
+  private readonly utilityPoleAreaOverrides?: UtilityPoleAreaPolicyOverrides;
+  private currentGraphicsQuality: GraphicsQuality = "high";
   private readonly shibuyaProceduralBuilder: ShibuyaProceduralLandmarksBuilder;
 
   private roadBuilder: JapaneseRoadBuilder;
@@ -646,6 +663,9 @@ export class TokyoStationMap {
     this.lightingSystem = new RoadLightingSystem();
     this.barrierSystem = new BarrierSystem();
     this.utilitySystem = new RoadUtilitySystem();
+    this.utilityPoleSystem = new UtilityPoleNetworkSystem();
+    this.utilityPoleAreaOverrides = options?.utilityPoleAreaOverrides;
+    this.currentGraphicsQuality = options?.graphicsQuality ?? "high";
     this.furnitureSystem = new StreetFurnitureSystem();
     this.roadInfrastructure = new JapaneseRoadInfrastructure({
       getLaneGraph: () => this.laneGraph,
@@ -7385,11 +7405,184 @@ export class TokyoStationMap {
     // 統一道路附属物システム群（カーブミラー・反射ボラード・地上変圧器・消火栓・ハンドホール・バス停・郵便ポスト・案内板・パーキングメーター・ベンチ）
     this.buildUnifiedJapaneseRoadAccessories(world, rapier, streetPropsBody);
 
+    // 日本の街並み J1: 通り沿い電柱（InstancedMesh）＋カテナリー架空電線ネットワーク（エリア別密度・丸の内地中化対応）
+    this.buildJapaneseUtilityPoleNetwork();
+
     // コアエリア 4系統インフラ（街灯・防護安全・路面/地下ユーティリティ・沿道ファニチャー）を InstancedMesh へバッチ結合
     this.group.add(this.lightingSystem.bakeInstancedBatches());
     this.group.add(this.barrierSystem.bakeInstancedBatches());
     this.group.add(this.utilitySystem.bakeInstancedBatches());
     this.group.add(this.furnitureSystem.bakeInstancedBatches());
+  }
+
+  /**
+   * グラフィック品質プリセット（High / Medium / Low）を都市プロップ（電柱・架空電線ディテール等）へ反映する。
+   */
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.currentGraphicsQuality = quality;
+    this.utilityPoleSystem.setGraphicsQuality(quality);
+    const hasValidFocus = !Number.isNaN(this.lastCulledFocusPos.x);
+    if (hasValidFocus) {
+      const prevFocus = this.lastCulledFocusPos.clone();
+      this.updateDistanceCulling(prevFocus, this.lastCulledMaxDrawDistance || 380, true);
+    }
+  }
+
+  public getUtilityPoleSummary(): UtilityPoleNetworkSummary {
+    return this.utilityPoleSystem.getSummary();
+  }
+
+  /**
+   * SidewalkNetwork（SSOT）とエリア判定に基づき、日本の電柱＋カテナリー架空電線を
+   * チャンク単位の InstancedMesh / バッチチューブとして構築する（車両物理コライダーへは干渉しない表示専用レイヤー）。
+   */
+  private buildJapaneseUtilityPoleNetwork(): void {
+    const swSys = this.roadBuilder.getSidewalkSystem();
+    const swNetwork = swSys.getSidewalkNetwork();
+
+    // 既存ストリートプロップ（信号・街灯・ボラード・地上機器・ファニチャー・街路樹）の占有座標を収集
+    const occupiedPoints: Array<{ x: number; z: number }> = [];
+    for (const sig of this.roadBuilder.getSignalController().getAllSignalHandles()) {
+      occupiedPoints.push({ x: sig.group.position.x, z: sig.group.position.z });
+    }
+    for (const lamp of this.lightingSystem.getAllPlacements()) {
+      occupiedPoints.push({ x: lamp.x, z: lamp.z });
+    }
+    for (const bar of this.barrierSystem.getAllPlacements()) {
+      occupiedPoints.push({ x: bar.x, z: bar.z });
+    }
+    for (const util of this.utilitySystem.getAllPlacements()) {
+      occupiedPoints.push({ x: util.x, z: util.z });
+    }
+    for (const furn of this.furnitureSystem.getAllPlacements()) {
+      occupiedPoints.push({ x: furn.x, z: furn.z });
+    }
+    for (const tree of this.treeSlots) {
+      occupiedPoints.push({ x: tree.slotGroup.position.x, z: tree.slotGroup.position.z });
+    }
+
+    // 首都高速3号渋谷線 高架橋センターライン（桁下高さ ~9.2m への電柱突き刺しを防止）
+    const shutokoCenterline: ReadonlyArray<readonly [number, number]> = [
+      [-1625, 740],
+      [-1530, 705],
+      [-1440, 675],
+      [-1346.6, 654.1],
+      [-1267.8, 634.6],
+      [-1177.4, 600.6],
+      [-1091.2, 565.1],
+      [-974.8, 519.7],
+      [-901.4, 488.7],
+      [-841.3, 464.0],
+      [-762.8, 435.5],
+      [-661.0, 422.1],
+      [-611.9, 436.5],
+      [-484.3, 428.3],
+      [-380.0, 400.0],
+    ];
+    const shutokoClearanceSq = 11.2 * 11.2;
+    const isUnderShutokoViaduct = (px: number, pz: number): boolean => {
+      const isOutsideShutokoBox = px < -1640 || px > -365 || pz < 385 || pz > 755;
+      if (isOutsideShutokoBox) {
+        return false;
+      }
+      for (let i = 0; i < shutokoCenterline.length - 1; i += 1) {
+        const ax = shutokoCenterline[i][0];
+        const az = shutokoCenterline[i][1];
+        const bx = shutokoCenterline[i + 1][0];
+        const bz = shutokoCenterline[i + 1][1];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const lenSq = dx * dx + dz * dz;
+        const t =
+          lenSq > 1e-4 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq)) : 0;
+        const qx = ax + dx * t;
+        const qz = az + dz * t;
+        const distSq = (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
+        if (distSq < shutokoClearanceSq) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const isBlockedPosition = (px: number, pz: number): boolean => {
+      // JR 山手線ガード下 2 箇所を除外
+      const isInsideJrUnderpass =
+        (px >= -912 && px <= -878 && pz >= 242 && pz <= 278) ||
+        (px >= -872 && px <= -838 && pz >= 445 && pz <= 490);
+      if (isInsideJrUnderpass) {
+        return true;
+      }
+      // 首都高3号渋谷線高架橋直下を除外
+      if (isUnderShutokoViaduct(px, pz)) {
+        return true;
+      }
+      // スクランブル交差点・渋谷駅東口・109 Y字路コアを除外
+      const majorPlazaZones: ReadonlyArray<readonly [number, number, number]> = [
+        [-990.7, 275.8, 28],
+        [-762.8, 435.5, 25],
+        [-1159.4, 272.4, 22],
+      ];
+      for (let i = 0; i < majorPlazaZones.length; i += 1) {
+        const [zx, zz, zr] = majorPlazaZones[i];
+        const dx = px - zx;
+        const dz = pz - zz;
+        if (dx * dx + dz * dz < zr * zr) {
+          return true;
+        }
+      }
+      // 交差点ポリゴン内部を除外
+      for (let i = 0; i < this.laneGraph.junctions.length; i += 1) {
+        const j = this.laneGraph.junctions[i];
+        if (
+          Math.abs(px - j.x) <= j.widthX * 0.62 &&
+          Math.abs(pz - j.z) <= j.depthZ * 0.62 &&
+          isPointInPolygon2D(px, pz, j.boundaryPolygon)
+        ) {
+          return true;
+        }
+      }
+      // 車道中心線からの最小離隔チェック（車道侵入ゼロ保証）
+      for (let e = 0; e < this.laneGraph.edges.length; e += 1) {
+        const samples = this.laneGraph.edges[e].samples;
+        for (let i = 0; i < samples.length; i += 2) {
+          const s = samples[i];
+          const dx = px - s.x;
+          const dz = pz - s.z;
+          const minDist = s.width * 0.5 + 0.65;
+          if (dx * dx + dz * dz < minDist * minDist) {
+            return true;
+          }
+        }
+      }
+      // 渋谷 PLATEAU 建築物との離隔チェック（腕金の外壁めり込み防止）
+      const isShibuyaRegion = px < -395;
+      if (isShibuyaRegion) {
+        for (let i = 0; i < SHIBUYA_PLATEAU_BUILDINGS.length; i += 1) {
+          const b = SHIBUYA_PLATEAU_BUILDINGS[i];
+          const dx = Math.max(0, Math.abs(px - b.localX) - b.width * 0.5);
+          const dz = Math.max(0, Math.abs(pz - b.localZ) - b.depth * 0.5);
+          if (Math.hypot(dx, dz) < 1.4) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const chunkGroups = this.utilityPoleSystem.buildFromSidewalks({
+      sidewalkSegments: swNetwork.segments,
+      sampleGroundY: (x, z) => (x < -395 ? sampleShibuyaTerrainY(x, z) : 0),
+      isPointOnSidewalk: (x, z) => swSys.isPointOnSidewalk(x, z),
+      isBlockedPosition,
+      occupiedPoints,
+      areaPolicyOverrides: this.utilityPoleAreaOverrides,
+      quality: this.currentGraphicsQuality,
+    });
+
+    for (let i = 0; i < chunkGroups.length; i += 1) {
+      this.group.add(chunkGroups[i]);
+    }
   }
 
   public getCoreRoadInstancedBatchStats(): {
@@ -8882,6 +9075,7 @@ export class TokyoStationMap {
     this.lightingSystem.dispose();
     this.barrierSystem.dispose();
     this.utilitySystem.dispose();
+    this.utilityPoleSystem.dispose();
     this.furnitureSystem.dispose();
 
     this.sharedFoliageMaterial.dispose();
@@ -8959,7 +9153,8 @@ export class TokyoStationMap {
       //    チャンク有効化時に 0.86 倍へ縮めてから伸ばすと不自然な縦方向の伸縮（バウンス）が発生するため。
       const isRoadInfra = Boolean(obj.userData?.isRoadInfrastructure);
       const isLargeStructure = this.isLargeStructureObject(obj);
-      if (isRoadInfra || isLargeStructure) {
+      const disableScaleYTransition = Boolean(obj.userData?.disableTransitionScaleY);
+      if (isRoadInfra || isLargeStructure || disableScaleYTransition) {
         continue;
       }
       const baseScaleY = typeof obj.userData.baseScaleY === "number" ? obj.userData.baseScaleY : 1;
@@ -9126,7 +9321,8 @@ export class TokyoStationMap {
     for (let i = 0; i < root.children.length; i++) {
       const subChild = root.children[i];
       const isHiddenByGlb = subChild.userData.permanentlyHiddenByGlb === true;
-      if (isHiddenByGlb) {
+      const isHiddenByQuality = subChild.userData.hiddenByGraphicsQuality === true;
+      if (isHiddenByGlb || isHiddenByQuality) {
         subChild.visible = false;
         continue;
       }

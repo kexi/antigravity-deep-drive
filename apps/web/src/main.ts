@@ -634,6 +634,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   const cityMap = await logger.withAsyncTrace("city", "buildTokyoStationMap", async () =>
     TokyoStationMap.createProgressive(scene, physics.world, physics.rapier, {
       deferGlbLoads: true,
+      graphicsQuality: initialQuality,
       onBuildProgress: (progress01) => {
         updateLoadingProgress(58 + Math.round(progress01 * 20), "loadingStageCity");
       },
@@ -783,6 +784,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     const pos = vehiclePhysics.getState().position;
     return {
       streetscape: urbanStreetscape.getStats(),
+      utilityPoles: cityMap.getUtilityPoleSummary(),
       transit: urbanTransit.getStats(),
       transitAudit: urbanTransit.getTrackSupportAudit(),
       plateau3dTiles: plateau3dTiles.getStats(),
@@ -2245,6 +2247,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
         carModel.setGraphicsQuality(preset.quality);
         streamingSystem.setQualityProfile(preset.quality);
         gsiAerialGround.setGraphicsQuality(preset.quality, maxAniso);
+        cityMap.setGraphicsQuality(preset.quality);
         urbanStreetscape.setGraphicsQuality(preset.quality);
         urbanTransit.setGraphicsQuality(preset.quality);
         plateauRoadNetwork.setGraphicsQuality(preset.quality);
