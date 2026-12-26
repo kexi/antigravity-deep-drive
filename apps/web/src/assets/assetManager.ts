@@ -627,6 +627,7 @@ export class AssetManager {
       baseTexture.image.height,
       baseTexture.image.depth,
     );
+    texture.colorSpace = THREE.NoColorSpace;
     texture.format = baseTexture.format;
     texture.type = baseTexture.type;
     texture.minFilter = baseTexture.minFilter;

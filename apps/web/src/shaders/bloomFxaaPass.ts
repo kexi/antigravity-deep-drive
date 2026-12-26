@@ -212,6 +212,9 @@ const FXAA_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D tInput;
   uniform vec2 uInverseResolution;
   uniform float uFxaaEnabled;
+  uniform float uUsePackedLumaAlpha;
+  uniform float uFilmGrainIntensity;
+  uniform float uTime;
 
   varying vec2 vUv;
 
@@ -219,20 +222,54 @@ const FXAA_FRAGMENT_SHADER = /* glsl */ `
     return dot(rgb, vec3(0.299, 0.587, 0.114));
   }
 
+  float fxaaFilmGrainHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  // OutputPass 後の sRGB 空間でボディカム用センサーノイズを重畳する（スタンドアロン合成時は二重適用を防ぐためスキップ）
+  vec3 applyPostOutputFilmGrain(vec3 srgbColor) {
+    if (uFilmGrainIntensity <= 0.0001 || uUsePackedLumaAlpha > 0.5) {
+      return srgbColor;
+    }
+    float outLuma = dot(srgbColor, vec3(0.2126, 0.7152, 0.0722));
+    float shadowWeight = mix(1.0, 0.22, smoothstep(0.08, 0.85, outLuma));
+    float framePhase = fract(uTime * 17.31);
+    float grain = fxaaFilmGrainHash(gl_FragCoord.xy + vec2(framePhase * 913.7, framePhase * 431.3)) - 0.5;
+    float grainB = fxaaFilmGrainHash(gl_FragCoord.xy * 1.37 + vec2(framePhase * 271.9, framePhase * 617.1)) - 0.5;
+    vec3 sensorNoise = vec3(grain * 0.92 + grainB * 0.08, grain, grain * 0.88 - grainB * 0.12);
+    return clamp(srgbColor + sensorNoise * (uFilmGrainIntensity * shadowWeight), vec3(0.0), vec3(1.0));
+  }
+
   void main() {
     vec4 centerSample = texture2D(tInput, vUv);
     if (uFxaaEnabled < 0.5) {
-      gl_FragColor = vec4(centerSample.rgb, 1.0);
+      gl_FragColor = vec4(applyPostOutputFilmGrain(centerSample.rgb), 1.0);
       return;
     }
 
     vec2 px = uInverseResolution;
-    // compositeTarget の .a にはトーンマップ済み輝度が格納済みのため RGB 読み込み＋ドット積を回避する
-    float lumaNW = texture2D(tInput, vUv + vec2(-px.x, -px.y)).a;
-    float lumaNE = texture2D(tInput, vUv + vec2(px.x, -px.y)).a;
-    float lumaSW = texture2D(tInput, vUv + vec2(-px.x, px.y)).a;
-    float lumaSE = texture2D(tInput, vUv + vec2(px.x, px.y)).a;
-    float lumaM = centerSample.a;
+    float lumaNW;
+    float lumaNE;
+    float lumaSW;
+    float lumaSE;
+    float lumaM;
+    if (uUsePackedLumaAlpha > 0.5) {
+      // compositeTarget の .a にはトーンマップ済み輝度が格納済みのため RGB 読み込み＋ドット積を回避する
+      lumaNW = texture2D(tInput, vUv + vec2(-px.x, -px.y)).a;
+      lumaNE = texture2D(tInput, vUv + vec2(px.x, -px.y)).a;
+      lumaSW = texture2D(tInput, vUv + vec2(-px.x, px.y)).a;
+      lumaSE = texture2D(tInput, vUv + vec2(px.x, px.y)).a;
+      lumaM = centerSample.a;
+    } else {
+      // EffectComposer の OutputPass 出力（sRGB・.a = 1.0）から Rec.601 輝度を算出する
+      lumaNW = sampleLuma(texture2D(tInput, vUv + vec2(-px.x, -px.y)).rgb);
+      lumaNE = sampleLuma(texture2D(tInput, vUv + vec2(px.x, -px.y)).rgb);
+      lumaSW = sampleLuma(texture2D(tInput, vUv + vec2(-px.x, px.y)).rgb);
+      lumaSE = sampleLuma(texture2D(tInput, vUv + vec2(px.x, px.y)).rgb);
+      lumaM = sampleLuma(centerSample.rgb);
+    }
 
     float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
     float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
@@ -240,7 +277,7 @@ const FXAA_FRAGMENT_SHADER = /* glsl */ `
 
     // 標識文字や看板の細い高コントラスト線を潰さないよう、閾値と最大スパンを締めてエッジのみ滑らかにする
     if (lumaRange < max(0.0625, lumaMax * 0.125)) {
-      gl_FragColor = vec4(centerSample.rgb, 1.0);
+      gl_FragColor = vec4(applyPostOutputFilmGrain(centerSample.rgb), 1.0);
       return;
     }
 
@@ -263,6 +300,7 @@ const FXAA_FRAGMENT_SHADER = /* glsl */ `
 
     float lumaB = sampleLuma(rgbB);
     vec3 finalRgb = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+    finalRgb = applyPostOutputFilmGrain(finalRgb);
     gl_FragColor = vec4(finalRgb, 1.0);
   }
 `;
@@ -448,6 +486,9 @@ export class BloomFxaaPass {
         tInput: { value: this.compositeTarget.texture },
         uInverseResolution: { value: new THREE.Vector2(1 / safeWidth, 1 / safeHeight) },
         uFxaaEnabled: { value: this.fxaaEnabled ? 1.0 : 0.0 },
+        uUsePackedLumaAlpha: { value: 1.0 },
+        uFilmGrainIntensity: { value: options.filmGrainIntensity ?? 0.0 },
+        uTime: { value: 0.0 },
       },
       vertexShader: FULLSCREEN_VERTEX_SHADER,
       fragmentShader: FXAA_FRAGMENT_SHADER,
@@ -502,6 +543,14 @@ export class BloomFxaaPass {
     return this.autoExposureEnabled;
   }
 
+  public isFxaaEnabled(): boolean {
+    return this.fxaaEnabled;
+  }
+
+  public hasFilmGrain(): boolean {
+    return (this.fxaaMaterial.uniforms.uFilmGrainIntensity.value as number) > 0.0001;
+  }
+
   public getCurrentExposure(): number {
     return this.compositeMaterial.uniforms.uToneMappingExposure.value as number;
   }
@@ -529,15 +578,14 @@ export class BloomFxaaPass {
     }
     const hasGrain = params.filmGrainIntensity !== undefined;
     if (hasGrain) {
-      this.compositeMaterial.uniforms.uFilmGrainIntensity.value = THREE.MathUtils.clamp(
-        params.filmGrainIntensity!,
-        0.0,
-        0.12,
-      );
+      const clampedGrain = THREE.MathUtils.clamp(params.filmGrainIntensity!, 0.0, 0.12);
+      this.compositeMaterial.uniforms.uFilmGrainIntensity.value = clampedGrain;
+      this.fxaaMaterial.uniforms.uFilmGrainIntensity.value = clampedGrain;
     }
     const hasTime = params.time !== undefined && Number.isFinite(params.time);
     if (hasTime) {
       this.compositeMaterial.uniforms.uTime.value = params.time!;
+      this.fxaaMaterial.uniforms.uTime.value = params.time!;
     }
   }
 
@@ -688,6 +736,90 @@ export class BloomFxaaPass {
     this.fxaaMaterial.uniforms.uInverseResolution.value.set(1 / safeWidth, 1 / safeHeight);
   }
 
+  private renderBloomBlurChain(renderer: THREE.WebGLRenderer, inputTexture: THREE.Texture): void {
+    const shouldRunBloom =
+      this.bloomEnabled &&
+      (this.compositeMaterial.uniforms.uBloomIntensity.value as number) > 0.001;
+    if (!shouldRunBloom) {
+      return;
+    }
+
+    // 1. 高輝度抽出 (Half-res)
+    this.brightMaterial.uniforms.tColor.value = inputTexture;
+    this.quadMesh.material = this.brightMaterial;
+    renderer.setRenderTarget(this.brightTarget);
+    renderer.render(this.quadScene, this.quadCamera);
+
+    // 2. 分離ガウシアンブラー (Quarter-res, 水平→垂直を最大2パス)
+    this.quadMesh.material = this.blurMaterial;
+    this.blurMaterial.uniforms.tInput.value = this.brightTarget.texture;
+    this.blurMaterial.uniforms.uDirection.value.set(1.0, 0.0);
+    renderer.setRenderTarget(this.blurTargetA);
+    renderer.render(this.quadScene, this.quadCamera);
+
+    this.blurMaterial.uniforms.tInput.value = this.blurTargetA.texture;
+    this.blurMaterial.uniforms.uDirection.value.set(0.0, 1.0);
+    renderer.setRenderTarget(this.blurTargetB);
+    renderer.render(this.quadScene, this.quadCamera);
+
+    // 2回目の広域ブラーで柔らかい光学グレアを作る（medium 等は 1 反復で帯域削減）
+    const shouldRunSecondBlur = this.bloomBlurPasses >= 2;
+    if (shouldRunSecondBlur) {
+      this.blurMaterial.uniforms.tInput.value = this.blurTargetB.texture;
+      this.blurMaterial.uniforms.uDirection.value.set(1.8, 0.0);
+      renderer.setRenderTarget(this.blurTargetA);
+      renderer.render(this.quadScene, this.quadCamera);
+
+      this.blurMaterial.uniforms.tInput.value = this.blurTargetA.texture;
+      this.blurMaterial.uniforms.uDirection.value.set(0.0, 1.8);
+      renderer.setRenderTarget(this.blurTargetB);
+      renderer.render(this.quadScene, this.quadCamera);
+    }
+  }
+
+  /**
+   * EffectComposer 向けの Linear HDR 合成パス（Bloom 加算 + ビネット + ボディカム光学歪み/色収差）。
+   * トーンマッピングおよび Linear→sRGB 変換は後続の `OutputPass` で一度だけ行うため、
+   * ここでは常に `uOutputToScreen = 0.0` で Linear HDR のまま出力する。
+   */
+  public renderLinearComposite(
+    renderer: THREE.WebGLRenderer,
+    inputTexture: THREE.Texture,
+    outputTarget: THREE.WebGLRenderTarget | null,
+    dt = 1 / 60,
+  ): void {
+    const shouldRunAutoExposure = this.autoExposureEnabled;
+    if (shouldRunAutoExposure) {
+      this.updateAutoExposure(renderer, inputTexture, dt);
+    }
+
+    this.renderBloomBlurChain(renderer, inputTexture);
+
+    this.compositeMaterial.uniforms.tColor.value = inputTexture;
+    this.compositeMaterial.uniforms.tBloom.value = this.blurTargetB.texture;
+    this.compositeMaterial.uniforms.uOutputToScreen.value = 0.0;
+    this.compositeMaterial.uniforms.uPackLumaInAlpha.value = 0.0;
+    this.quadMesh.material = this.compositeMaterial;
+    renderer.setRenderTarget(outputTarget);
+    renderer.render(this.quadScene, this.quadCamera);
+  }
+
+  /**
+   * OutputPass 後の sRGB テクスチャへ FXAA（および有効時はボディカム粒子ノイズ）を適用する。
+   */
+  public renderFxaa(
+    renderer: THREE.WebGLRenderer,
+    inputTexture: THREE.Texture,
+    outputTarget: THREE.WebGLRenderTarget | null,
+    usePackedLumaAlpha = false,
+  ): void {
+    this.fxaaMaterial.uniforms.tInput.value = inputTexture;
+    this.fxaaMaterial.uniforms.uUsePackedLumaAlpha.value = usePackedLumaAlpha ? 1.0 : 0.0;
+    this.quadMesh.material = this.fxaaMaterial;
+    renderer.setRenderTarget(outputTarget);
+    renderer.render(this.quadScene, this.quadCamera);
+  }
+
   public render(
     renderer: THREE.WebGLRenderer,
     inputTexture: THREE.Texture,
@@ -699,43 +831,7 @@ export class BloomFxaaPass {
       this.updateAutoExposure(renderer, inputTexture, dt);
     }
 
-    const shouldRunBloom =
-      this.bloomEnabled &&
-      (this.compositeMaterial.uniforms.uBloomIntensity.value as number) > 0.001;
-
-    if (shouldRunBloom) {
-      // 1. 高輝度抽出 (Half-res)
-      this.brightMaterial.uniforms.tColor.value = inputTexture;
-      this.quadMesh.material = this.brightMaterial;
-      renderer.setRenderTarget(this.brightTarget);
-      renderer.render(this.quadScene, this.quadCamera);
-
-      // 2. 分離ガウシアンブラー (Quarter-res, 水平→垂直を2パス)
-      this.quadMesh.material = this.blurMaterial;
-      this.blurMaterial.uniforms.tInput.value = this.brightTarget.texture;
-      this.blurMaterial.uniforms.uDirection.value.set(1.0, 0.0);
-      renderer.setRenderTarget(this.blurTargetA);
-      renderer.render(this.quadScene, this.quadCamera);
-
-      this.blurMaterial.uniforms.tInput.value = this.blurTargetA.texture;
-      this.blurMaterial.uniforms.uDirection.value.set(0.0, 1.0);
-      renderer.setRenderTarget(this.blurTargetB);
-      renderer.render(this.quadScene, this.quadCamera);
-
-      // 2回目の広域ブラーで柔らかい光学グレアを作る（medium 等は 1 反復で帯域削減）
-      const shouldRunSecondBlur = this.bloomBlurPasses >= 2;
-      if (shouldRunSecondBlur) {
-        this.blurMaterial.uniforms.tInput.value = this.blurTargetB.texture;
-        this.blurMaterial.uniforms.uDirection.value.set(1.8, 0.0);
-        renderer.setRenderTarget(this.blurTargetA);
-        renderer.render(this.quadScene, this.quadCamera);
-
-        this.blurMaterial.uniforms.tInput.value = this.blurTargetA.texture;
-        this.blurMaterial.uniforms.uDirection.value.set(0.0, 1.8);
-        renderer.setRenderTarget(this.blurTargetB);
-        renderer.render(this.quadScene, this.quadCamera);
-      }
-    }
+    this.renderBloomBlurChain(renderer, inputTexture);
 
     // 3. HDR ブルーム加算 + ACESFilmic + Linear→sRGB 変換
     this.compositeMaterial.uniforms.tColor.value = inputTexture;
@@ -752,11 +848,8 @@ export class BloomFxaaPass {
     renderer.setRenderTarget(this.compositeTarget);
     renderer.render(this.quadScene, this.quadCamera);
 
-    // 4. sRGB 空間での FXAA アンチエイリアス最終出力
-    this.fxaaMaterial.uniforms.tInput.value = this.compositeTarget.texture;
-    this.quadMesh.material = this.fxaaMaterial;
-    renderer.setRenderTarget(outputTarget);
-    renderer.render(this.quadScene, this.quadCamera);
+    // 4. sRGB 空間での FXAA アンチエイリアス最終出力（Luma-in-Alpha パックを利用）
+    this.renderFxaa(renderer, this.compositeTarget.texture, outputTarget, true);
   }
 
   public dispose(): void {

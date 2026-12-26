@@ -2,7 +2,12 @@ import { describe, it, expect } from "vitest";
 import * as THREE from "three";
 import mainSource from "../main.ts?raw";
 import { StructuredLogger, StructuredLogEntrySchema } from "../core/logger";
-import { WeatherSystem } from "../weather/weatherSystem";
+import {
+  COASTAL_TIME_WEATHER_EXPOSURE_TABLE,
+  getExposureForEnvironment,
+  TIME_WEATHER_EXPOSURE_TABLE,
+  WeatherSystem,
+} from "../weather/weatherSystem";
 import { CarModel } from "../vehicle/carModel";
 import { CameraController } from "../core/cameraController";
 import { InputManager } from "../core/inputManager";
@@ -116,6 +121,61 @@ describe("StructuredLogger (Zod Schema) & TimeOfDay × WeatherCondition 直交�
     );
     expect(weatherSystem.rainMaterial.vertexShader.includes("inCabinBox")).toBe(true);
     expect(weatherSystem.rainSplashMaterial.fragmentShader.includes("crownRing")).toBe(true);
+  });
+
+  it("時間帯×天候の露出テーブルが都市・沿岸とも単調かつ妥当で、環境切替時に急変せず補間収束し、main.ts で ACES + SRGBColorSpace が確定されていることを保証する", () => {
+    const times = ["morning", "day", "sunset", "night"] as const;
+    for (const time of times) {
+      const urban = TIME_WEATHER_EXPOSURE_TABLE[time];
+      const coastal = COASTAL_TIME_WEATHER_EXPOSURE_TABLE[time];
+      // 同一時間帯では晴天 < 曇天 < 雨天の順に露出を緩やかに持ち上げて減光を部分補償すること
+      expect(urban.clear).toBeLessThan(urban.cloudy);
+      expect(urban.cloudy).toBeLessThan(urban.rain);
+      expect(coastal.clear).toBeLessThan(coastal.cloudy);
+      expect(coastal.cloudy).toBeLessThan(coastal.rain);
+      // 沿岸は海面バウンス・空フィル光があるため都市より露出を抑えること
+      expect(coastal.clear).toBeLessThan(urban.clear);
+      expect(coastal.cloudy).toBeLessThan(urban.cloudy);
+      expect(coastal.rain).toBeLessThan(urban.rain);
+    }
+
+    // 昼晴天が最小露出、夜間雨天が最大露出であること
+    expect(getExposureForEnvironment("day", "clear", false)).toBe(0.95);
+    expect(getExposureForEnvironment("night", "rain", false)).toBe(1.26);
+    expect(getExposureForEnvironment("day", "clear", true)).toBe(0.9);
+
+    const scene = new THREE.Scene();
+    const weatherSystem = new WeatherSystem(scene);
+    expect(weatherSystem.getCurrentExposure()).toBeCloseTo(0.95, 5);
+    expect(weatherSystem.getTargetExposure()).toBeCloseTo(0.95, 5);
+
+    // 昼晴天 (0.95) -> 夜間雨天 (1.26) へ切替: 即時には急変せず、update() で滑らかに補間・収束すること
+    weatherSystem.setEnvironment("night", "rain");
+    expect(weatherSystem.getTargetExposure()).toBeCloseTo(1.26, 5);
+    expect(weatherSystem.getCurrentExposure()).toBeCloseTo(0.95, 5);
+
+    const origin = new THREE.Vector3();
+    const zeroVel = new THREE.Vector3();
+    weatherSystem.update(0.1, origin, zeroVel);
+    const midExposure = weatherSystem.getCurrentExposure();
+    expect(midExposure).toBeGreaterThan(0.95);
+    expect(midExposure).toBeLessThan(1.26);
+
+    for (let i = 0; i < 40; i += 1) {
+      weatherSystem.update(0.1, origin, zeroVel);
+    }
+    expect(weatherSystem.getCurrentExposure()).toBeCloseTo(1.26, 3);
+
+    // snapExposureToTarget() は初期起動時向けに即時同期できること
+    weatherSystem.setEnvironment("day", "clear");
+    weatherSystem.snapExposureToTarget();
+    expect(weatherSystem.getCurrentExposure()).toBeCloseTo(0.95, 5);
+
+    // main.ts で ACESFilmicToneMapping と SRGBColorSpace が明示確定されていること
+    expect(mainSource).toContain("renderer.outputColorSpace = THREE.SRGBColorSpace;");
+    expect(mainSource).toContain("renderer.toneMapping = THREE.ACESFilmicToneMapping;");
+
+    weatherSystem.dispose();
   });
 
   it("右ハンドル車内の11インチJDMフローティングカーナビが運転席カメラ視野内に配置され、時間帯・天候表示を同期できることを保証する", () => {

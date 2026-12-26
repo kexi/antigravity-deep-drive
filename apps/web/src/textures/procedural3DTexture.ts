@@ -434,6 +434,7 @@ export class Procedural3DTextureGenerator {
     }
 
     const texture = new THREE.Data3DTexture(data, size, size, size);
+    texture.colorSpace = THREE.NoColorSpace;
     texture.format = THREE.RedFormat;
     texture.type = THREE.UnsignedByteType;
     texture.minFilter = THREE.LinearFilter;
@@ -776,6 +777,7 @@ export class Procedural3DTextureGenerator {
 
   private static createRgbaData3DTexture(data: Uint8Array, size: number): THREE.Data3DTexture {
     const texture = new THREE.Data3DTexture(data, size, size, size);
+    texture.colorSpace = THREE.NoColorSpace;
     texture.format = THREE.RGBAFormat;
     texture.type = THREE.UnsignedByteType;
     texture.minFilter = THREE.LinearFilter;

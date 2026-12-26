@@ -51,7 +51,16 @@ describe("GraphicsQuality - 三段階グラフィック品質プリセットと�
     expect(high.mirrorRenderWidth).toBeGreaterThan(medium.mirrorRenderWidth);
     expect(medium.mirrorRenderWidth).toBeGreaterThan(low.mirrorRenderWidth);
 
-    // ポストプロセス制御
+    // MSAA サンプル数・FXAA・ポストプロセス制御
+    expect(high.msaaSamples).toBe(4);
+    expect(medium.msaaSamples).toBe(2);
+    expect(low.msaaSamples).toBe(0);
+    expect(high.msaaSamples).toBeGreaterThan(medium.msaaSamples);
+    expect(medium.msaaSamples).toBeGreaterThan(low.msaaSamples);
+    expect(high.postProcessFxaa).toBe(false);
+    expect(medium.postProcessFxaa).toBe(true);
+    expect(low.postProcessFxaa).toBe(false);
+
     expect(high.postProcessLensFlare).toBe(true);
     expect(high.postProcessMotionBlur).toBe(true);
     expect(medium.postProcessLensFlare).toBe(true);

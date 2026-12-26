@@ -19,6 +19,8 @@ export interface GraphicsQualityPreset {
   mirrorRenderInterval: number;
   mirrorRenderWidth: number;
   mirrorRenderHeight: number;
+  msaaSamples: number;
+  postProcessFxaa: boolean;
   postProcessLensFlare: boolean;
   postProcessMotionBlur: boolean;
 }
@@ -32,8 +34,14 @@ export const GRAPHICS_QUALITY_ORDER: readonly GraphicsQuality[] = ["high", "medi
  *   (2) 3Dボリュメトリック雲レイマーチングのステップ数と太陽方向セルフシャドウ評価、
  *   (3) 2048x2048 シャドウマップ生成パス、
  *   (4) ルームミラー・ドアミラー用の後方カメラ二次レンダリングパス、
- *   (5) 雨粒・路面スプラッシュの InstancedMesh 更新・描画数
+ *   (5) 雨粒・路面スプラッシュの InstancedMesh 更新・描画数、
+ *   (6) WebGL2 MSAA サンプル数およびポスト FXAA パスの有無
  *   の複合要因で決まるため、各サブシステムを段階的に制御して視覚品質とフレームレートを両立させる。
+ * - Why not high プリセットで MSAA 4x と FXAA を常時併用しないか:
+ *   WebGL2 の 4x MSAA（samples: 4）で幾何エッジが十分滑らかになる一方、FXAA を重ねると
+ *   フルスクリーンパスが 1 枚増えるだけでなく道路青看板の漢字や細線が滲んで視認性が低下するため、
+ *   high は MSAA 4x のみ（非 MSAA 環境では RenderPipeline 側で自動 FXAA フォールバック）、
+ *   medium は帯域を抑えた MSAA 2x＋FXAA 補完、low は最軽量の MSAA 0＋FXAA 無効とする。
  */
 export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPreset> = {
   high: {
@@ -54,6 +62,8 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     mirrorRenderInterval: 1,
     mirrorRenderWidth: 512,
     mirrorRenderHeight: 256,
+    msaaSamples: 4,
+    postProcessFxaa: false,
     postProcessLensFlare: true,
     postProcessMotionBlur: true,
   },
@@ -75,6 +85,8 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     mirrorRenderInterval: 2,
     mirrorRenderWidth: 256,
     mirrorRenderHeight: 128,
+    msaaSamples: 2,
+    postProcessFxaa: true,
     postProcessLensFlare: true,
     postProcessMotionBlur: false,
   },
@@ -96,6 +108,8 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     mirrorRenderInterval: 6,
     mirrorRenderWidth: 128,
     mirrorRenderHeight: 64,
+    msaaSamples: 0,
+    postProcessFxaa: false,
     postProcessLensFlare: false,
     postProcessMotionBlur: false,
   },

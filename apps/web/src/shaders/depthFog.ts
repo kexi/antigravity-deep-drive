@@ -2,6 +2,7 @@ import * as THREE from "three";
 import {
   POST_PROCESS_SCREEN_OUTPUT_GLSL,
   resolvePostProcessRenderTargetType,
+  resolvePostProcessSamples,
 } from "./postProcessUtils";
 
 export interface DepthFogOptions {
@@ -10,6 +11,7 @@ export interface DepthFogOptions {
   density?: number;
   heightFalloff?: number;
   startDistance?: number;
+  samples?: number;
   renderer?: THREE.WebGLRenderer;
 }
 
@@ -44,13 +46,15 @@ export class DepthFogPass {
   ) {
     this.sceneCamera = camera;
 
-    // 深度テクスチャ付きレンダーターゲット（モバイル非対応時は UnsignedByteType へ安全フォールバック）
+    // 深度テクスチャ＋WebGL2 MSAA 対応レンダーターゲット（モバイル非対応時は UnsignedByteType / samples=0 へフォールバック）
     const rtType = resolvePostProcessRenderTargetType(options.renderer);
+    const rtSamples = resolvePostProcessSamples(options.samples ?? 0, options.renderer);
     this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
       type: rtType,
+      samples: rtSamples,
       depthBuffer: true,
       depthTexture: new THREE.DepthTexture(width, height, THREE.UnsignedIntType),
     });
@@ -240,6 +244,16 @@ export class DepthFogPass {
 
   public setSize(width: number, height: number): void {
     this.renderTarget.setSize(width, height);
+  }
+
+  public setSamples(requestedSamples: number, renderer?: THREE.WebGLRenderer): number {
+    const nextSamples = resolvePostProcessSamples(requestedSamples, renderer);
+    const hasSamplesChanged = this.renderTarget.samples !== nextSamples;
+    if (hasSamplesChanged) {
+      this.renderTarget.samples = nextSamples;
+      this.renderTarget.dispose();
+    }
+    return nextSamples;
   }
 
   public setOutputToScreen(enabled: boolean, exposure?: number): void {

@@ -4,7 +4,7 @@ status: active
 tags:
   - architecture
 trust_signals:
-  verified_date: 2026-12-19
+  verified_date: 2026-12-26
   author: antigravity
 ---
 
@@ -15,7 +15,7 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 74本）
+## 現行アーキテクチャ SSOT（Active: 75本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
 - [095-privacy-opt-in-location-share-url.md](./095-privacy-opt-in-location-share-url.md): 緯度経度プライバシー保護 — 走行中 URL 自動同期廃止と明示的共有 URL 生成・ログからの精密座標除去
@@ -78,6 +78,7 @@ trust_signals:
 - [032-cockpit-mirrors-backface-culling-and-frame-cadence.md](./032-cockpit-mirrors-backface-culling-and-frame-cadence.md): 車内ルームミラー・左右ドアミラーの描画バジェット階層化と BMesh 法線カリング防止設計
 
 ### シェーダー・描画・天候・ライティング
+- [096-photoreal-pr1-renderer-foundation.md](./096-photoreal-pr1-renderer-foundation.md): フォトリアル化 PR1 レンダラー土台（ACES露出テーブル・colorSpace監査・EffectComposer HalfFloat+MSAA+OutputPass）
 - [086-shader-and-render-pipeline-optimization.md](./086-shader-and-render-pipeline-optimization.md): シェーダー＆描画パイプライン包括最適化（動的パスバイパス・Luma-in-Alpha FXAA・雲2D FBM 95%削減・3D帯域半減・ALUハッシュ・プログラム統合）
 - [004-puddle-shader.md](./004-puddle-shader.md): 物理ベース水たまりシェーダーと動的雨滴リップル法線表現
 - [005-windshield-raindrop-shader.md](./005-windshield-raindrop-shader.md): フロントガラス雨粒シェーダーと動的ワイパー払拭・風圧シミュレーション

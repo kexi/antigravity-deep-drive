@@ -1142,10 +1142,10 @@ vec3 enoGround = mix(
   enoSampleTriplanar(uGroundTex, enoP + vec3(4.1, 8.3, 15.9), enoBw, 0.08),
   0.35
 );
-enoCliff = pow(max(enoCliff, vec3(0.0001)), vec3(2.2));
-enoSand = pow(max(enoSand, vec3(0.0001)), vec3(2.2));
-enoFoliage = pow(max(enoFoliage, vec3(0.0001)), vec3(2.2));
-enoGround = pow(max(enoGround, vec3(0.0001)), vec3(2.2));
+// Why not ここで pow(..., vec3(2.2)) で再ガンマ展開しないか:
+// uCliffTex/uSandTex/uFoliageTex/uGroundTex は SRGBColorSpace (WebGL2 GL_SRGB8_ALPHA8) で
+// アップロード済みのため texture2D() 時点で既にハードウェア Linear 展開されており、
+// 追加の pow(2.2) は二重ガンマ変換（約 ^4.84）による過剰な暗化・彩度破綻を引き起こすため。
 float enoSlopeUp = smoothstep(0.62, 0.84, enoN.y);
 float enoCliffMask = 1.0 - enoSlopeUp;
 float enoBeachMask = (1.0 - smoothstep(1.2, 4.2, enoP.y)) * enoSlopeUp;
