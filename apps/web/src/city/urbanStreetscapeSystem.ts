@@ -14,6 +14,7 @@ import {
   SHARP_JP_FONT_FAMILY,
 } from "../textures/canvasTextureUtils";
 import type { GraphicsQuality } from "../types";
+import { resolveStreetTreeVariation, type StreetTreeSpecies } from "./streetTreeVariation";
 
 /**
  * 水平フラットな OSM 公園芝生クアッドを配置してよいか判定する。
@@ -282,10 +283,13 @@ function deterministicHash(x: number, z: number): number {
 }
 
 interface MeshTemplatePart {
+  readonly name: string;
   readonly geometry: THREE.BufferGeometry;
   readonly material: THREE.Material;
   readonly localMatrix: THREE.Matrix4;
   readonly isEmissive: boolean;
+  readonly isFoliage: boolean;
+  readonly isTreeGuard: boolean;
 }
 
 function extractTemplateParts(root: THREE.Object3D): MeshTemplatePart[] {
@@ -300,16 +304,23 @@ function extractTemplateParts(root: THREE.Object3D): MeshTemplatePart[] {
     const localMatrix = new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld);
     const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     const stdMat = mat as THREE.MeshStandardMaterial;
+    const meshName = mesh.name || "";
+    const matName = stdMat?.name || "";
     const isEmissive = Boolean(
-      stdMat?.name?.includes("Glow") ||
-      stdMat?.name?.includes("Display") ||
+      matName.includes("Glow") ||
+      matName.includes("Display") ||
       (stdMat?.emissive && stdMat.emissive.getHex() > 0),
     );
+    const isFoliage = /foliage|leaf|leaves|petal|blossom|canopy/i.test(`${meshName} ${matName}`);
+    const isTreeGuard = /guard|curb|pit/i.test(`${meshName} ${matName}`);
     parts.push({
+      name: meshName,
       geometry: mesh.geometry.clone(),
       material: mat.clone(),
       localMatrix,
       isEmissive,
+      isFoliage,
+      isTreeGuard,
     });
   });
   return parts;
@@ -346,24 +357,36 @@ export class UrbanStreetscapeSystem {
     y: number;
     z: number;
     scaleH: number;
-    scaleW: number;
+    scaleWX: number;
+    scaleWZ: number;
     yaw: number;
+    leanX: number;
+    leanZ: number;
+    foliageTintHex: number;
   }> = [];
   private sakuraPlacements: Array<{
     x: number;
     y: number;
     z: number;
     scaleH: number;
-    scaleW: number;
+    scaleWX: number;
+    scaleWZ: number;
     yaw: number;
+    leanX: number;
+    leanZ: number;
+    foliageTintHex: number;
   }> = [];
   private ginkgoPlacements: Array<{
     x: number;
     y: number;
     z: number;
     scaleH: number;
-    scaleW: number;
+    scaleWX: number;
+    scaleWZ: number;
     yaw: number;
+    leanX: number;
+    leanZ: number;
+    foliageTintHex: number;
   }> = [];
 
   private stats: UrbanStreetscapeStats = {
@@ -660,35 +683,60 @@ export class UrbanStreetscapeSystem {
         continue;
       }
       const gy = this.sampleGroundY(t.x, t.z);
-      const yaw = deterministicHash(t.x, t.z) * Math.PI * 2.0;
+      const speciesKey: StreetTreeSpecies =
+        t.species === "sakura" ? "sakura" : t.species === "ginkgo" ? "ginkgo" : "zelkova";
+      const variation = resolveStreetTreeVariation({
+        x: t.x,
+        z: t.z,
+        index: i,
+        species: speciesKey,
+      });
 
-      if (t.species === "sakura") {
+      if (speciesKey === "sakura") {
+        const baseH = THREE.MathUtils.clamp(t.heightM / 7.2, 0.65, 1.45);
+        const baseW = THREE.MathUtils.clamp(t.crownM / 5.4, 0.7, 1.4);
         this.sakuraPlacements.push({
           x: t.x,
           y: gy,
           z: t.z,
-          scaleH: THREE.MathUtils.clamp(t.heightM / 7.2, 0.65, 1.45),
-          scaleW: THREE.MathUtils.clamp(t.crownM / 5.4, 0.7, 1.4),
-          yaw,
+          scaleH: THREE.MathUtils.clamp(baseH * variation.heightScale, 0.58, 1.62),
+          scaleWX: THREE.MathUtils.clamp(baseW * variation.crownScaleX, 0.62, 1.62),
+          scaleWZ: THREE.MathUtils.clamp(baseW * variation.crownScaleZ, 0.62, 1.62),
+          yaw: variation.rotationY,
+          leanX: variation.leanXRad,
+          leanZ: variation.leanZRad,
+          foliageTintHex: variation.foliageTintHex,
         });
-      } else if (t.species === "ginkgo") {
+      } else if (speciesKey === "ginkgo") {
+        const baseH = THREE.MathUtils.clamp(t.heightM / 7.6, 0.65, 1.45);
+        const baseW = THREE.MathUtils.clamp(t.crownM / 4.8, 0.7, 1.35);
         this.ginkgoPlacements.push({
           x: t.x,
           y: gy,
           z: t.z,
-          scaleH: THREE.MathUtils.clamp(t.heightM / 7.6, 0.65, 1.45),
-          scaleW: THREE.MathUtils.clamp(t.crownM / 4.8, 0.7, 1.35),
-          yaw,
+          scaleH: THREE.MathUtils.clamp(baseH * variation.heightScale, 0.58, 1.62),
+          scaleWX: THREE.MathUtils.clamp(baseW * variation.crownScaleX, 0.62, 1.6),
+          scaleWZ: THREE.MathUtils.clamp(baseW * variation.crownScaleZ, 0.62, 1.6),
+          yaw: variation.rotationY,
+          leanX: variation.leanXRad,
+          leanZ: variation.leanZRad,
+          foliageTintHex: variation.foliageTintHex,
         });
       } else {
         // zelkova および東京の広葉街路樹（ハナミズキ・トウカエデ・プラタナス等）はケヤキ系モデルで自然に表現
+        const baseH = THREE.MathUtils.clamp(t.heightM / 8.5, 0.55, 1.45);
+        const baseW = THREE.MathUtils.clamp(t.crownM / 5.6, 0.62, 1.4);
         this.zelkovaPlacements.push({
           x: t.x,
           y: gy,
           z: t.z,
-          scaleH: THREE.MathUtils.clamp(t.heightM / 8.5, 0.55, 1.45),
-          scaleW: THREE.MathUtils.clamp(t.crownM / 5.6, 0.62, 1.4),
-          yaw,
+          scaleH: THREE.MathUtils.clamp(baseH * variation.heightScale, 0.5, 1.62),
+          scaleWX: THREE.MathUtils.clamp(baseW * variation.crownScaleX, 0.55, 1.6),
+          scaleWZ: THREE.MathUtils.clamp(baseW * variation.crownScaleZ, 0.55, 1.6),
+          yaw: variation.rotationY,
+          leanX: variation.leanXRad,
+          leanZ: variation.leanZRad,
+          foliageTintHex: variation.foliageTintHex,
         });
       }
     }
@@ -863,8 +911,12 @@ export class UrbanStreetscapeSystem {
         y: number;
         z: number;
         scaleH: number;
-        scaleW: number;
+        scaleWX: number;
+        scaleWZ: number;
         yaw: number;
+        leanX: number;
+        leanZ: number;
+        foliageTintHex: number;
       }>,
     ): Promise<void> => {
       if (placements.length === 0 || this.disposed) {
@@ -881,6 +933,7 @@ export class UrbanStreetscapeSystem {
         subGroup.name = `UrbanTrees_${modelId}`;
         const dummy = new THREE.Object3D();
         const combined = new THREE.Matrix4();
+        const tintColor = new THREE.Color();
 
         for (let p = 0; p < parts.length; p++) {
           const part = parts[p];
@@ -892,13 +945,26 @@ export class UrbanStreetscapeSystem {
           for (let i = 0; i < placements.length; i++) {
             const pl = placements[i];
             dummy.position.set(pl.x, pl.y, pl.z);
-            dummy.rotation.set(0, pl.yaw, 0);
-            dummy.scale.set(pl.scaleW, pl.scaleH, pl.scaleW);
+            if (part.isTreeGuard) {
+              // 植樹桝（御影石枠）は水平・実寸を維持
+              dummy.rotation.set(0, pl.yaw, 0);
+              dummy.scale.set(1, 1, 1);
+            } else {
+              dummy.rotation.set(pl.leanX, pl.yaw, pl.leanZ, "YXZ");
+              dummy.scale.set(pl.scaleWX, pl.scaleH, pl.scaleWZ);
+            }
             dummy.updateMatrix();
             combined.multiplyMatrices(dummy.matrix, part.localMatrix);
             inst.setMatrixAt(i, combined);
+            if (part.isFoliage) {
+              tintColor.setHex(pl.foliageTintHex);
+              inst.setColorAt(i, tintColor);
+            }
           }
           inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) {
+            inst.instanceColor.needsUpdate = true;
+          }
           subGroup.add(inst);
         }
         this.group.add(subGroup);

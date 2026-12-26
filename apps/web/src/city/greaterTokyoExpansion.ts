@@ -94,6 +94,19 @@ export interface GreaterTokyoEmissiveEntry {
   nightIntensity: number;
 }
 
+export interface OuterBuildingRooftopSpec {
+  readonly buildingId: string;
+  readonly chunkId: WorldChunkId;
+  readonly x: number;
+  readonly z: number;
+  readonly roofTopY: number;
+  readonly w: number;
+  readonly d: number;
+  readonly h: number;
+  readonly yaw: number;
+  readonly style: "glass" | "commercial" | "alley";
+}
+
 export interface GreaterTokyoExpansionBundle {
   readonly rootGroup: THREE.Group;
   readonly roadNetworkGroup: THREE.Group;
@@ -103,6 +116,7 @@ export interface GreaterTokyoExpansionBundle {
   readonly emissiveEntries: GreaterTokyoEmissiveEntry[];
   readonly totalRoadLengthKm: number;
   readonly totalOuterBuildingCount: number;
+  readonly outerBuildingRooftops: ReadonlyArray<OuterBuildingRooftopSpec>;
   readonly activateOuterChunkColliders: (chunkId: WorldChunkId) => RAPIER.Collider[];
   readonly deactivateOuterChunkColliders: (chunkId: WorldChunkId) => RAPIER.Collider[];
   readonly setPlateauCoverageSuppression: (
@@ -2079,6 +2093,7 @@ if (gtIsWall) {
     return false;
   };
   let totalOuterBuildingCount = 0;
+  const outerBuildingRooftops: OuterBuildingRooftopSpec[] = [];
 
   const dummyMat4 = new THREE.Object3D();
   const colorHelper = new THREE.Color();
@@ -2248,6 +2263,19 @@ if (gtIsWall) {
         dummyMat4.updateMatrix();
         roofOrigMatrices.push(dummyMat4.matrix.clone());
         roofInst.setMatrixAt(i, dummyMat4.matrix);
+        outerBuildingRooftops.push({
+          buildingId: `gt-outer-${def.id}-${i}`,
+          chunkId: def.id,
+          x: b.x,
+          z: b.z,
+          // RoofCaps は中心 gy + b.h + 0.45, 高さ 0.9 なので最上面は厳密に gy + b.h + 0.90
+          roofTopY: gy + b.h + 0.9,
+          w: b.w,
+          d: b.d,
+          h: b.h,
+          yaw: b.yaw,
+          style: b.style,
+        });
       }
       roofInst.instanceMatrix.needsUpdate = true;
       chunkGroup.add(roofInst);
@@ -2593,6 +2621,7 @@ if (gtIsWall) {
     emissiveEntries,
     totalRoadLengthKm: Number((totalRoadLengthM / 1000).toFixed(1)),
     totalOuterBuildingCount,
+    outerBuildingRooftops,
     activateOuterChunkColliders,
     deactivateOuterChunkColliders,
     setPlateauCoverageSuppression,

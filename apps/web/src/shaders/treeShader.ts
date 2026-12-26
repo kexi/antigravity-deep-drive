@@ -13,6 +13,8 @@ export interface FoliageShaderOptions {
   sunDirection?: THREE.Vector3;
   sunColor?: number;
   nightFactor?: number;
+  treeVariationSeed?: number;
+  treeColorVariationStrength?: number;
 }
 
 export interface TreeBarkShaderOptions {
@@ -295,6 +297,8 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
   public uTipColor: { value: THREE.Color };
   public uAutumnAccentColor: { value: THREE.Color };
   public uNightFactor: { value: number };
+  public uTreeVariationSeed: { value: number };
+  public uTreeColorVariationStrength: { value: number };
   public uFoliageBarkVolumeTex: { value: THREE.Data3DTexture };
 
   constructor(options: FoliageShaderOptions = {}) {
@@ -319,10 +323,12 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
     this.uTipColor = { value: new THREE.Color(options.tipColor ?? 0xfef08a) };
     this.uAutumnAccentColor = { value: new THREE.Color(options.autumnAccentColor ?? 0xf97316) };
     this.uNightFactor = { value: options.nightFactor ?? 0.0 };
+    this.uTreeVariationSeed = { value: options.treeVariationSeed ?? 20261227.0 };
+    this.uTreeColorVariationStrength = { value: options.treeColorVariationStrength ?? 1.0 };
     this.uFoliageBarkVolumeTex = {
       value: Procedural3DTextureGenerator.getSharedFoliageBark3DTexture(),
     };
-    this.customProgramCacheKey = () => "ginkgo-foliage-shader-v2";
+    this.customProgramCacheKey = () => "ginkgo-foliage-shader-v3";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
@@ -335,6 +341,8 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.uTipColor = this.uTipColor;
       shader.uniforms.uAutumnAccentColor = this.uAutumnAccentColor;
       shader.uniforms.uNightFactor = this.uNightFactor;
+      shader.uniforms.uTreeVariationSeed = this.uTreeVariationSeed;
+      shader.uniforms.uTreeColorVariationStrength = this.uTreeColorVariationStrength;
       shader.uniforms.uFoliageBarkVolumeTex = this.uFoliageBarkVolumeTex;
 
       // 頂点シェーダー: 3段階の風揺れ（主幹スウェイ + 枝ガスト + 葉柄支点の扇葉先フラッター）
@@ -345,9 +353,17 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
         uniform float uTime;
         uniform float uWindSpeed;
         uniform float uWindStrength;
+        uniform float uTreeVariationSeed;
         varying vec3 vFoliageWorldPos;
         varying vec3 vFoliageLocalPos;
         varying vec2 vFoliageUv;
+        varying vec3 vTreeColorVar;
+
+        float treeOriginHash(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.53);
+          return fract(p.x * p.y);
+        }
         `,
       );
 
@@ -365,9 +381,21 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
         // 地面からの高さ係数と樹冠中心からの半径係数（InstancedMesh 対応）
         #ifdef USE_INSTANCING
           vec4 worldInstancePos = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vec3 treeOriginWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         #else
           vec4 worldInstancePos = modelMatrix * vec4(position, 1.0);
+          vec3 treeOriginWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         #endif
+
+        // 木 1 本ごとのワールド原点から決定論的シード乱数を生成し、葉の色相・彩度・明度個体差を渡す
+        // Why 頂点シェーダーで原点ハッシュを計算するか: マテリアル複製ゼロ・ドローコール増ゼロのまま
+        // 既存の風揺れ計算に一切干渉せず個体単位で一貫した色調揺らぎを付与できるため。
+        vec2 treeCellKey = floor(treeOriginWorld.xz * 2.0 + 0.5) + vec2(fract(uTreeVariationSeed * 0.00137) * 97.0);
+        vTreeColorVar = vec3(
+          treeOriginHash(treeCellKey + vec2(1.7, 9.2)),
+          treeOriginHash(treeCellKey + vec2(8.3, 2.8)),
+          treeOriginHash(treeCellKey + vec2(4.1, 5.9))
+        );
         float heightFactor = smoothstep(1.8, 8.2, position.y);
         float radialFactor = smoothstep(0.2, 2.2, length(position.xz));
         float treePhase = worldInstancePos.x * 0.17 + worldInstancePos.z * 0.11;
@@ -421,10 +449,12 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
         uniform vec3 uTipColor;
         uniform vec3 uAutumnAccentColor;
         uniform float uNightFactor;
+        uniform float uTreeColorVariationStrength;
         uniform sampler3D uFoliageBarkVolumeTex;
         varying vec3 vFoliageWorldPos;
         varying vec3 vFoliageLocalPos;
         varying vec2 vFoliageUv;
+        varying vec3 vTreeColorVar;
 
         float foliageHash2D(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
@@ -497,7 +527,24 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
         // 樹冠下部のセルフAOと葉柄付け根の奥行き陰影で葉の重なりを立体化
         float leafBaseAo = mix(0.76, 1.06, smoothstep(0.0, 0.75, vFoliageUv.y));
         float canopyAo = mix(0.52, 1.05, smoothstep(0.12, 0.88, canopyHeight * 0.55 + canopyOuter * 0.45)) * mix(0.88, 1.06, foliageVol.a) * leafBaseAo;
-        diffuseColor.rgb = autumnBlend * venation * canopyAo;
+        vec3 baseFoliageColor = autumnBlend * venation * canopyAo;
+
+        // 木 1 本ごとの個体色揺らぎ（若黄緑・標準黄金・濃琥珀への色相シフト＋彩度/明度揺らぎ）
+        if (uTreeColorVariationStrength > 0.001) {
+          float treeHueBias = (vTreeColorVar.x * 2.0 - 1.0) * uTreeColorVariationStrength;
+          vec3 greenGoldShift = vec3(0.76, 0.86, 0.18);
+          vec3 deepAmberShift = vec3(0.95, 0.48, 0.08);
+          vec3 shiftedTone = treeHueBias < 0.0
+            ? mix(baseFoliageColor, baseFoliageColor * vec3(0.88, 1.12, 0.82) + greenGoldShift * 0.14, clamp(-treeHueBias, 0.0, 1.0) * 0.48)
+            : mix(baseFoliageColor, baseFoliageColor * vec3(1.10, 0.88, 0.76) + deepAmberShift * 0.10, clamp(treeHueBias, 0.0, 1.0) * 0.48);
+          float treeSat = mix(0.88, 1.14, vTreeColorVar.y);
+          float treeVal = mix(0.86, 1.14, vTreeColorVar.z);
+          float lumaTree = dot(shiftedTone, vec3(0.299, 0.587, 0.114));
+          vec3 variedTone = mix(vec3(lumaTree), shiftedTone, treeSat) * treeVal;
+          baseFoliageColor = mix(baseFoliageColor, max(variedTone, vec3(0.0)), clamp(uTreeColorVariationStrength, 0.0, 1.0));
+        }
+
+        diffuseColor.rgb = baseFoliageColor;
 
         // 雨天時は濡れた葉がしっとり濃色化
         diffuseColor.rgb *= mix(1.0, 0.78, uRainWetness);
