@@ -2178,12 +2178,17 @@ export class EnoshimaSceneBuilder {
     const bodyGeo = this.trackGeo(new THREE.BoxGeometry(4.35, 0.72, 1.78));
     const cabinGeo = this.trackGeo(new THREE.BoxGeometry(2.25, 0.62, 1.62));
     const glassMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.14, metalness: 0.75 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.14,
+        metalness: 0.75,
+        envMapIntensity: 1.55,
+      }),
     );
     const wheelGeo = this.trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 12));
     wheelGeo.rotateX(Math.PI * 0.5);
     const tireMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88, envMapIntensity: 0.45 }),
     );
 
     // 日本の左側通行: z=14.0（南・海側車線）は西行き (-X, 江の島方面)、z=8.8（北・江ノ電側車線）は東行き (+X, 鎌倉方面)
@@ -2205,6 +2210,7 @@ export class EnoshimaSceneBuilder {
           color: colors[i % colors.length] ?? 0xf2f4f7,
           roughness: 0.28,
           metalness: 0.42,
+          envMapIntensity: 1.25,
         }),
       );
       const body = new THREE.Mesh(bodyGeo, bodyMat);

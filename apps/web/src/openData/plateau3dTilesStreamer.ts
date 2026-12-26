@@ -51,6 +51,8 @@ export function applyUntexturedFacadeShader(
     return;
   }
   mat.userData.hasFacadeShader = true;
+  // 窓部 (roughness=0.14) に空 IBL を映し込みつつ、壁部 (roughness=0.86) は粗面拡散で落ち着かせる
+  mat.envMapIntensity = 1.35;
   mat.customProgramCacheKey = () => FACADE_PROGRAM_CACHE_ID;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFacadeNightFactor = nightUniform;
@@ -2682,6 +2684,7 @@ export class Plateau3DTilesStreamer {
               mat.emissive = new THREE.Color(0xfff1d6);
               mat.emissiveMap = mat.map;
               mat.emissiveIntensity = 0.03 + this.nightFactor * 0.42;
+              mat.envMapIntensity = 1.25;
               emissiveMaterials.push(mat);
             } else {
               // 無テクスチャの下層壁・一般建築プリミティブにワールド空間ファサードシェーダーを注入
@@ -2691,10 +2694,12 @@ export class Plateau3DTilesStreamer {
           } else if (tile.layer === "brid_lod2") {
             mat.roughness = 0.78;
             mat.metalness = 0.14;
+            mat.envMapIntensity = 0.65;
           } else if (tile.layer === "wtr_lod1") {
             mat.color.setHex(0x1e5c78);
             mat.roughness = 0.15;
             mat.metalness = 0.35;
+            mat.envMapIntensity = 1.35;
             mat.transparent = true;
             mat.opacity = 0.78;
           } else if (tile.layer === "veg_cover_lod3") {

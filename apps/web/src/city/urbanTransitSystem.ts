@@ -814,16 +814,19 @@ export class UrbanTransitSystem {
       color: 0x1e242c,
       roughness: 0.72,
       metalness: 0.55,
+      envMapIntensity: 0.45,
     });
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.32,
       metalness: 0.58,
+      envMapIntensity: 1.2,
     });
     const stripeMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.34,
       metalness: 0.25,
+      envMapIntensity: 0.9,
     });
     const windowMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
@@ -831,6 +834,7 @@ export class UrbanTransitSystem {
       emissiveIntensity: THREE.MathUtils.lerp(0.18, 1.55, this.nightFactor),
       roughness: 0.16,
       metalness: 0.65,
+      envMapIntensity: 1.55,
     });
     const roofMat = new THREE.MeshStandardMaterial({
       color: 0x94a3b8,

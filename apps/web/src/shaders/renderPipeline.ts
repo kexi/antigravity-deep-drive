@@ -3,13 +3,14 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { computeScaledRenderDimensions, getGraphicsQualityPreset } from "../core/graphicsQuality";
-import type { GraphicsQuality, TimeOfDay, WeatherCondition } from "../types";
+import type { GraphicsQuality } from "../types";
 import type { WeatherSystem } from "../weather/weatherSystem";
 import { BloomFxaaPass, type BodycamOpticalParams } from "./bloomFxaaPass";
 import { DepthFogPass } from "./depthFog";
 import { LensFlarePass } from "./lensFlare";
 import { MotionBlurPass, type MotionBlurCameraMode } from "./motionBlur";
 import { resolvePostProcessRenderTargetType, resolvePostProcessSamples } from "./postProcessUtils";
+import { SkyEnvironmentIbl, type SkyEnvironmentIblSyncResult } from "./skyEnvironmentIbl";
 
 export interface RenderPipelineFrameParams {
   scene: THREE.Scene;
@@ -25,201 +26,6 @@ export interface RenderPipelineFrameParams {
   /** ボディカム粒子ノイズ等のアニメーション用経過秒 [s] */
   elapsedSec?: number;
 }
-
-interface IblEnvironmentPalette {
-  zenith: number;
-  horizon: number;
-  ground: number;
-  sunColor: number;
-  sunIntensity: number;
-  cityGlowColor: number;
-  cityGlowIntensity: number;
-  baseIntensity: number;
-}
-
-const IBL_TIME_PALETTES: Record<TimeOfDay, IblEnvironmentPalette> = {
-  morning: {
-    zenith: 0x2563eb,
-    horizon: 0xfde68a,
-    ground: 0x111827,
-    sunColor: 0xfff3d6,
-    sunIntensity: 10.0,
-    cityGlowColor: 0x94a3b8,
-    cityGlowIntensity: 0.18,
-    baseIntensity: 0.95,
-  },
-  day: {
-    zenith: 0x0284c7,
-    horizon: 0xdbeafe,
-    ground: 0x1e293b,
-    sunColor: 0xffffff,
-    sunIntensity: 13.5,
-    cityGlowColor: 0x64748b,
-    cityGlowIntensity: 0.12,
-    baseIntensity: 1.08,
-  },
-  sunset: {
-    zenith: 0x312e81,
-    horizon: 0xf97316,
-    ground: 0x1c1412,
-    sunColor: 0xffb36b,
-    sunIntensity: 11.5,
-    cityGlowColor: 0xf59e0b,
-    cityGlowIntensity: 0.45,
-    baseIntensity: 0.88,
-  },
-  night: {
-    zenith: 0x020617,
-    horizon: 0x0f172a,
-    ground: 0x05070d,
-    sunColor: 0x93c5fd,
-    sunIntensity: 2.2,
-    cityGlowColor: 0xf59e0b,
-    cityGlowIntensity: 1.35,
-    baseIntensity: 0.48,
-  },
-};
-
-const COASTAL_SUNSET_IBL_PALETTE: IblEnvironmentPalette = {
-  zenith: 0x3b5d8c,
-  horizon: 0xdca072,
-  ground: 0x1c1917,
-  sunColor: 0xffc98b,
-  sunIntensity: 8.8,
-  cityGlowColor: 0xdca072,
-  cityGlowIntensity: 0.14,
-  baseIntensity: 0.84,
-};
-
-const WEATHER_IBL_MULTIPLIER: Record<WeatherCondition, number> = {
-  clear: 1.0,
-  cloudy: 0.78,
-  rain: 0.65,
-};
-
-const PROCEDURAL_IBL_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vWorldDir;
-  void main() {
-    vWorldDir = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const PROCEDURAL_IBL_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uZenithColor;
-  uniform vec3 uHorizonColor;
-  uniform vec3 uGroundColor;
-  uniform vec3 uSunColor;
-  uniform vec3 uSunDir;
-  uniform float uSunIntensity;
-  uniform vec3 uCityGlowColor;
-  uniform float uCityGlowIntensity;
-  uniform float uCloudCover;
-  uniform float uIsNight;
-  uniform float uCoastalMode;
-
-  varying vec3 vWorldDir;
-
-  float hash11(float p) {
-    return fract(sin(p * 127.1) * 43758.5453123);
-  }
-
-  void main() {
-    vec3 dir = normalize(vWorldDir);
-    vec3 sunDirN = normalize(uSunDir);
-    float y = dir.y;
-    float azimuth = atan(dir.z, dir.x);
-
-    vec3 color;
-    if (uCoastalMode > 0.5) {
-      // 湘南・相模湾 沿岸プロシージャル HDR IBL（WSW 海面バウンス + 北側鎌倉山稜遮蔽 + 黄金ミー散乱）
-      float sunAzCos = max(dot(normalize(vec2(dir.x, dir.z) + vec2(1e-5)), normalize(vec2(sunDirN.x, sunDirN.z) + vec2(1e-5))), 0.0);
-      if (y >= 0.0) {
-        float skyGrad = pow(clamp(y, 0.0, 1.0), 0.5);
-        color = mix(uHorizonColor, uZenithColor, skyGrad);
-
-        // WSW 太陽側の豊かなアンバー・アプリコット Mie 地平線帯
-        float horizonMieBand = exp(-y * 5.8) * pow(sunAzCos, 2.2) * (1.0 - uCloudCover * 0.58) * (1.0 - uIsNight * 0.72);
-        color += uSunColor * horizonMieBand * 0.95;
-
-        // 柔らかい夕暮れ雲バンドのスペキュラ反射
-        float cb = (y - 0.22) / 0.12;
-        float cloudBand = exp(-(cb * cb));
-        float cloudWave = 0.55 + 0.45 * sin(azimuth * 2.5 + 0.6) * cos(azimuth * 4.5 - 0.3);
-        vec3 cloudTint = mix(uHorizonColor * 1.12, uSunColor * 1.0, 0.35);
-        color += cloudTint * cloudBand * cloudWave * (0.22 + uCloudCover * 0.18) * (1.0 - uIsNight * 0.8);
-
-        // 北側（-Z 側）は鎌倉の暗い丘陵シルエットで遮蔽し、南西（+Z, -X）は水平線まで海空を開放する
-        float northMask = smoothstep(0.15, -0.55, dir.z);
-        float hillHeight = (0.065 + 0.055 * (0.5 + 0.5 * sin(azimuth * 3.2 + 1.1))) * northMask;
-        if (y < hillHeight) {
-          vec3 hillColor = mix(vec3(0.025, 0.045, 0.045), uGroundColor * 0.8, 0.45);
-          color = mix(color, hillColor, 0.86);
-        }
-
-        // 高輝度 HDR 太陽ディスク（江ノ電塗装・レール・カーブミラーへの鋭いハイライト反射）
-        float sunCos = max(dot(dir, sunDirN), 0.0);
-        float sunHalo = pow(sunCos, 12.0) * (0.65 * (1.0 - uCloudCover * 0.65));
-        float sunCore = pow(sunCos, 260.0) * uSunIntensity * 1.05 * (1.0 - uCloudCover * 0.78);
-        color += uSunColor * (sunHalo + sunCore);
-      } else {
-        // 下半球: 相模湾の黄金照り返し（太陽方位を強く反射）と深い藍青の海影
-        float seaGrad = pow(clamp(-y, 0.0, 1.0), 0.48);
-        vec3 deepSeaShadow = mix(uGroundColor, vec3(0.02, 0.06, 0.12), 0.65);
-        vec3 seaHorizon = mix(deepSeaShadow, uHorizonColor * 0.56, 0.42);
-        color = mix(seaHorizon, deepSeaShadow * 0.55, seaGrad);
-
-        float oceanGlare = pow(sunAzCos, 4.5) * exp(-abs(y + 0.14) * 4.2) * (1.0 - uCloudCover * 0.6) * (1.0 - uIsNight * 0.75);
-        color += uSunColor * oceanGlare * 1.35;
-      }
-      gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
-      return;
-    }
-
-    if (y >= 0.0) {
-      // 上半球: 地平線から天頂への物理的グラデーション
-      float skyGrad = pow(clamp(y, 0.0, 1.0), 0.55);
-      color = mix(uHorizonColor, uZenithColor, skyGrad);
-
-      // 柔らかい雲の反射帯（車体側面にスタジオ反射のような美しいハイライトラインを作る）
-      float cb = (y - 0.24) / 0.14;
-      float cloudBand = exp(-(cb * cb));
-      float cloudWave = 0.55 + 0.45 * sin(azimuth * 3.0 + 0.8) * cos(azimuth * 5.0 - 0.4);
-      vec3 cloudTint = mix(vec3(1.0), uHorizonColor * 1.15, 0.35);
-      color += cloudTint * cloudBand * cloudWave * (0.28 + uCloudCover * 0.22) * (1.0 - uIsNight * 0.8);
-
-      // 都市スカイラインの暗いシルエット帯と夜間ウィンドウ・ネオン反射
-      float sector = floor((azimuth + 3.14159265) / 0.18);
-      float buildingHeight = 0.04 + hash11(sector) * 0.14;
-      if (y < buildingHeight) {
-        vec3 silhouetteColor = mix(uGroundColor * 0.9, uHorizonColor * 0.28, 0.25);
-        color = mix(color, silhouetteColor, 0.88);
-        // 夜間・夕暮れの窓明かり＆ネオン点群（車体やガラスに街の光が映り込む）
-        float winX = fract((azimuth + 3.14159265) * 28.0);
-        float winY = fract(y * 95.0);
-        float winCell = hash11(floor((azimuth + 3.14159265) * 28.0) + floor(y * 95.0) * 57.0);
-        float isLit = step(0.62, winCell) * step(0.25, winX) * step(winX, 0.75) * step(0.25, winY) * step(winY, 0.72);
-        vec3 accentColor = mix(uCityGlowColor, vec3(0.35, 0.78, 1.0), step(0.84, winCell));
-        color += accentColor * isLit * uCityGlowIntensity * 2.4;
-      }
-
-      // HDR 太陽ディスク + ミー散乱ハロー（クリアコート・クロームに鋭いスペキュラ反射を作る）
-      float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);
-      float sunHalo = pow(sunCos, 16.0) * (0.65 * (1.0 - uCloudCover * 0.65));
-      float sunCore = pow(sunCos, 220.0) * uSunIntensity * (1.0 - uCloudCover * 0.75);
-      color += uSunColor * (sunHalo + sunCore);
-    } else {
-      // 下半球: アスファルト地面の暗いバウンス反射（車体下部を締めてプレスラインを際立たせる）
-      float groundGrad = pow(clamp(-y, 0.0, 1.0), 0.45);
-      vec3 horizonBounce = mix(uGroundColor * 1.35, uHorizonColor * 0.35, 0.35);
-      color = mix(horizonBounce, uGroundColor * 0.45, groundGrad);
-      // 夜間は路面上の街灯反射をうっすら反映
-      color += uCityGlowColor * (0.08 * uCityGlowIntensity) * (1.0 - groundGrad);
-    }
-
-    gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
-  }
-`;
 
 /**
  * 3D シーンを WebGL2 MSAA (samples: 4) + HalfFloat + DepthTexture レンダーターゲットへ描画する専用パス。
@@ -395,7 +201,8 @@ class PostOutputFxaaComposerPass extends Pass {
  * 2. トーンマッピングおよび Linear→sRGB 変換はチェーン末尾の Three.js 公式 `OutputPass` で
  *    1 度だけ適用し、直接描画（タイトル画面・Low 画質）と同一の ACES カーブへ統一する。
  * 3. `DepthFogPass` 実行中は `scene.fog` を一時無効化して二重フォグを根絶し、バイパス時のみ `scene.fog` を使用する。
- * 4. 時間帯 (`TimeOfDay`) × 天候 (`WeatherCondition`) に応じたプロシージャル HDR 環境マップ (PMREM) を生成・キャッシュする。
+ * 4. 既存の `AtmosphericSky`（`skyShader.ts` + 雲シェーダー）から専用シーン経由で PMREM 環境マップをベイクし、
+ *    時間帯・天候切替時のみ再ベイク（旧ターゲットは `dispose()`）して `scene.environment` へ接続する（`SkyEnvironmentIbl` へ委譲）。
  */
 export class RenderPipeline {
   public readonly depthFogPass: DepthFogPass;
@@ -416,9 +223,7 @@ export class RenderPipeline {
   private readonly postProcessRtType: THREE.TextureDataType;
   private activeQuality: GraphicsQuality;
   private activeMsaaSamples: number;
-  private pmremGenerator: THREE.PMREMGenerator | null = null;
-  private iblCache = new Map<string, THREE.WebGLRenderTarget>();
-  private currentIblKey: string | null = null;
+  private skyEnvironmentIbl: SkyEnvironmentIbl | null = null;
   private coastalIblMode = false;
 
   constructor(
@@ -575,12 +380,19 @@ export class RenderPipeline {
     const isChanged = this.coastalIblMode !== enabled;
     this.coastalIblMode = enabled;
     if (isChanged) {
-      this.currentIblKey = null;
+      this.skyEnvironmentIbl?.invalidate();
     }
   }
 
   public isCoastalIblMode(): boolean {
     return this.coastalIblMode;
+  }
+
+  public getSkyEnvironmentIbl(): SkyEnvironmentIbl {
+    if (!this.skyEnvironmentIbl) {
+      this.skyEnvironmentIbl = new SkyEnvironmentIbl(this.renderer);
+    }
+    return this.skyEnvironmentIbl;
   }
 
   public setAutoExposureEnabled(
@@ -710,109 +522,20 @@ export class RenderPipeline {
       vignetteIntensity,
     });
 
-    this.updateEnvironmentIbl(
-      scene,
-      weatherSystem.currentTimeOfDay,
-      weatherSystem.currentWeatherCondition,
-      sunDirection,
-    );
+    this.updateEnvironmentIbl(scene, weatherSystem, quality);
   }
 
   /**
-   * 時間帯 × 天候ごとのプロシージャル HDR PMREM 環境マップを遅延生成・キャッシュ適用する。
+   * 既存の `AtmosphericSky`（`skyShader.ts` + 雲シェーダー）から専用シーン経由で PMREM 環境マップをベイクし、
+   * 時間帯・天候・品質プリセット切替時のみ再ベイク（旧ターゲットは `dispose()`）して `scene.environment` へ接続する。
    */
   public updateEnvironmentIbl(
     scene: THREE.Scene,
-    timeOfDay: TimeOfDay,
-    weather: WeatherCondition,
-    sunDirection?: THREE.Vector3,
-  ): void {
-    const modeTag = this.coastalIblMode ? "coastal" : "urban";
-    const cacheKey = `${timeOfDay}:${weather}:${modeTag}`;
-    const palette =
-      this.coastalIblMode && timeOfDay === "sunset"
-        ? COASTAL_SUNSET_IBL_PALETTE
-        : IBL_TIME_PALETTES[timeOfDay];
-    const weatherMult = WEATHER_IBL_MULTIPLIER[weather];
-    const coastalNightBoost = this.coastalIblMode && timeOfDay === "night" ? 1.38 : 1.0;
-    const targetIntensity = palette.baseIntensity * weatherMult * coastalNightBoost;
-
-    if (this.currentIblKey === cacheKey && this.iblCache.has(cacheKey)) {
-      scene.environmentIntensity = targetIntensity;
-      return;
-    }
-
-    let envRT: THREE.WebGLRenderTarget | null = this.iblCache.get(cacheKey) ?? null;
-    if (!envRT) {
-      envRT = this.buildProceduralEnvironmentPmrem(palette, timeOfDay, weather, sunDirection);
-      if (!envRT) {
-        scene.environmentIntensity = targetIntensity;
-        return;
-      }
-      this.iblCache.set(cacheKey, envRT);
-    }
-
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = targetIntensity;
-    this.currentIblKey = cacheKey;
-  }
-
-  private buildProceduralEnvironmentPmrem(
-    palette: IblEnvironmentPalette,
-    timeOfDay: TimeOfDay,
-    weather: WeatherCondition,
-    sunDirection?: THREE.Vector3,
-  ): THREE.WebGLRenderTarget | null {
-    // ヘッドレス環境など PMREM が利用できない場合は安全にスキップ
-    const hasGlContext = typeof this.renderer.getContext === "function";
-    if (!hasGlContext) {
-      return null;
-    }
-
-    if (!this.pmremGenerator) {
-      this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-      this.pmremGenerator.compileEquirectangularShader();
-    }
-
-    const envScene = new THREE.Scene();
-    const skyBlend = weather === "rain" ? 0.62 : weather === "cloudy" ? 0.42 : 0.0;
-    const overcastColor = new THREE.Color(0x475569);
-    const zenithColor = new THREE.Color(palette.zenith).lerp(overcastColor, skyBlend);
-    const horizonColor = new THREE.Color(palette.horizon).lerp(overcastColor, skyBlend);
-    const groundColor = new THREE.Color(palette.ground);
-    const sunColor = new THREE.Color(palette.sunColor);
-    const cityGlowColor = new THREE.Color(palette.cityGlowColor);
-    const resolvedSunDir = (
-      sunDirection ? sunDirection.clone() : new THREE.Vector3(0.55, 0.45, -0.7)
-    ).normalize();
-
-    const domeGeo = new THREE.SphereGeometry(24, 40, 24);
-    const domeMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uZenithColor: { value: zenithColor },
-        uHorizonColor: { value: horizonColor },
-        uGroundColor: { value: groundColor },
-        uSunColor: { value: sunColor },
-        uSunDir: { value: resolvedSunDir },
-        uSunIntensity: { value: palette.sunIntensity },
-        uCityGlowColor: { value: cityGlowColor },
-        uCityGlowIntensity: { value: palette.cityGlowIntensity },
-        uCloudCover: { value: skyBlend },
-        uIsNight: { value: timeOfDay === "night" ? 1.0 : 0.0 },
-        uCoastalMode: { value: this.coastalIblMode ? 1.0 : 0.0 },
-      },
-      vertexShader: PROCEDURAL_IBL_VERTEX_SHADER,
-      fragmentShader: PROCEDURAL_IBL_FRAGMENT_SHADER,
-      side: THREE.BackSide,
-      toneMapped: false,
-    });
-    const domeMesh = new THREE.Mesh(domeGeo, domeMat);
-    envScene.add(domeMesh);
-
-    const envRT = this.pmremGenerator.fromScene(envScene, 0.015);
-    domeGeo.dispose();
-    domeMat.dispose();
-    return envRT;
+    weatherSystem: WeatherSystem,
+    quality: GraphicsQuality = "high",
+  ): SkyEnvironmentIblSyncResult {
+    const isCoastal = this.coastalIblMode || weatherSystem.isCoastalPresetActive();
+    return this.getSkyEnvironmentIbl().sync(scene, weatherSystem, quality, isCoastal);
   }
 
   /**
@@ -919,13 +642,7 @@ export class RenderPipeline {
     this.outputPass.dispose();
     this.composer.dispose();
 
-    for (const envRT of this.iblCache.values()) {
-      envRT.dispose();
-    }
-    this.iblCache.clear();
-    this.currentIblKey = null;
-
-    this.pmremGenerator?.dispose();
-    this.pmremGenerator = null;
+    this.skyEnvironmentIbl?.dispose();
+    this.skyEnvironmentIbl = null;
   }
 }

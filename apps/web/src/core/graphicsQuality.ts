@@ -14,6 +14,9 @@ export interface GraphicsQualityPreset {
   shadowMapSize: number;
   cloudMarchSteps: number;
   cloudSunSteps: number;
+  iblCloudMarchSteps: number;
+  iblCloudSunSteps: number;
+  iblSigma: number;
   rainParticleCount: number;
   rainSplashCount: number;
   mirrorRenderInterval: number;
@@ -57,6 +60,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     shadowMapSize: 2048,
     cloudMarchSteps: 14,
     cloudSunSteps: 2,
+    iblCloudMarchSteps: 8,
+    iblCloudSunSteps: 1,
+    iblSigma: 0.015,
     rainParticleCount: 8500,
     rainSplashCount: 2600,
     mirrorRenderInterval: 1,
@@ -80,6 +86,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     shadowMapSize: 1024,
     cloudMarchSteps: 8,
     cloudSunSteps: 1,
+    iblCloudMarchSteps: 5,
+    iblCloudSunSteps: 0,
+    iblSigma: 0.02,
     rainParticleCount: 4500,
     rainSplashCount: 1200,
     mirrorRenderInterval: 2,
@@ -103,6 +112,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     shadowMapSize: 512,
     cloudMarchSteps: 4,
     cloudSunSteps: 0,
+    iblCloudMarchSteps: 3,
+    iblCloudSunSteps: 0,
+    iblSigma: 0.025,
     rainParticleCount: 1800,
     rainSplashCount: 0,
     mirrorRenderInterval: 6,

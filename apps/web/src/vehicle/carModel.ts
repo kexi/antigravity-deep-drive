@@ -336,35 +336,40 @@ export class CarModel {
                     stdMat.color.setHex(0x26150d);
                     stdMat.roughness = 0.34;
                     stdMat.metalness = 0.06;
-                    stdMat.envMapIntensity = 0.85;
+                    stdMat.envMapIntensity = 0.45;
                     this.applyCrownInterior3DTexture(stdMat, "wood");
                   } else if (isInteriorSeat) {
                     stdMat.color.setHex(0x1c2029);
+                    stdMat.envMapIntensity = 0.35;
                     this.applyCrownInterior3DTexture(stdMat, "perforated");
                   } else if (isAlcantara) {
                     stdMat.color.setHex(0x181b22);
+                    stdMat.envMapIntensity = 0.35;
                     this.applyCrownInterior3DTexture(stdMat, "alcantara");
                   } else if (isInteriorLeather) {
                     stdMat.color.setHex(0x161920);
+                    stdMat.envMapIntensity = 0.35;
                     this.applyCrownInterior3DTexture(stdMat, "leather");
                   } else if (isSatinSilver) {
                     stdMat.color.setHex(0x94a3b8);
+                    stdMat.envMapIntensity = 0.55;
                     this.applyCrownInterior3DTexture(stdMat, "satin");
                   } else if (isBodyPaint) {
                     // トヨタ クラウン セダン象徴色「プレシャスメタル (1L5)」:
-                    // プロシージャル HDR PMREM の空・太陽・都市シルエットをシャープに映り込ませる高級クリアコート塗装
+                    // スカイ PMREM IBL の空・雲・太陽を鮮やかに映り込ませる高級クリアコート塗装
                     stdMat.color.setHex(0x8e99aa);
                     stdMat.metalness = 0.84;
                     stdMat.roughness = 0.14;
-                    stdMat.envMapIntensity = 1.7;
+                    stdMat.envMapIntensity = 1.45;
                     this.applyVehicleExterior3DTexture(stdMat, "body_mica");
                   } else if (isPianoBlack) {
                     stdMat.color.setHex(0x0b0e14);
                     stdMat.roughness = 0.12;
-                    stdMat.envMapIntensity = 1.45;
+                    stdMat.envMapIntensity = 1.25;
                     this.applyVehicleExterior3DTexture(stdMat, "piano_black");
                   } else if (isTireRubber) {
                     stdMat.color.setHex(0x14171c);
+                    stdMat.envMapIntensity = 0.45;
                     this.applyVehicleExterior3DTexture(stdMat, "tire_rubber");
                   } else if (isExteriorChrome) {
                     // 外装クローム（6ライトモール・王冠/トヨタエンブレム・C R O W Nレタリング・ホイール切削面）:
@@ -372,7 +377,7 @@ export class CarModel {
                     stdMat.color.setHex(0xcfd8e6);
                     stdMat.metalness = 0.92;
                     stdMat.roughness = 0.12;
-                    stdMat.envMapIntensity = 1.65;
+                    stdMat.envMapIntensity = 1.5;
                     stdMat.emissive.setHex(0x000000);
                     stdMat.emissiveIntensity = 0.0;
                     this.applyVehicleExterior3DTexture(stdMat, "wheel_alloy");
@@ -381,7 +386,7 @@ export class CarModel {
                     stdMat.color.setHex(0x3e4756);
                     stdMat.metalness = 0.88;
                     stdMat.roughness = 0.18;
-                    stdMat.envMapIntensity = 1.45;
+                    stdMat.envMapIntensity = 1.3;
                     this.applyVehicleExterior3DTexture(stdMat, "wheel_alloy");
                   } else if (isHeadlightLED) {
                     this.glbHeadlightMaterial = stdMat;
@@ -561,6 +566,7 @@ export class CarModel {
       roughness: 0.28,
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
+      envMapIntensity: 1.45,
     });
     this.applyVehicleExterior3DTexture(bodyMaterial, "body_mica");
 
@@ -569,6 +575,7 @@ export class CarModel {
       color: 0x111827,
       roughness: 0.45,
       metalness: 0.25,
+      envMapIntensity: 1.25,
     });
     this.applyVehicleExterior3DTexture(blackTrimMaterial, "piano_black");
 
@@ -577,6 +584,7 @@ export class CarModel {
       color: 0xf3f4f6,
       metalness: 0.96,
       roughness: 0.08,
+      envMapIntensity: 1.5,
     });
     this.applyVehicleExterior3DTexture(chromeMaterial, "wheel_alloy");
 
@@ -693,6 +701,7 @@ export class CarModel {
       name: "TireRubber",
       color: 0x18181b,
       roughness: 0.88,
+      envMapIntensity: 0.45,
     });
     this.applyVehicleExterior3DTexture(tireMaterial, "tire_rubber");
 
@@ -701,6 +710,7 @@ export class CarModel {
       color: 0xe5e7eb,
       metalness: 0.94,
       roughness: 0.18,
+      envMapIntensity: 1.3,
     });
     this.applyVehicleExterior3DTexture(rimMaterial, "wheel_alloy");
 
@@ -770,6 +780,7 @@ export class CarModel {
       color: 0x1c1e24,
       roughness: 0.62,
       metalness: 0.08,
+      envMapIntensity: 0.35,
     });
     this.applyCrownInterior3DTexture(dashMaterial, "leather");
 
@@ -778,6 +789,7 @@ export class CarModel {
       color: 0x1e222b,
       roughness: 0.88,
       metalness: 0.02,
+      envMapIntensity: 0.35,
     });
     this.applyCrownInterior3DTexture(alcantaraMaterial, "alcantara");
 
@@ -786,6 +798,7 @@ export class CarModel {
       color: 0xc27d44,
       roughness: 0.52,
       metalness: 0.14,
+      envMapIntensity: 0.35,
     });
     this.applyCrownInterior3DTexture(saddleStitchMaterial, "leather");
 
@@ -794,6 +807,7 @@ export class CarModel {
       color: 0x4b2c1b,
       roughness: 0.28,
       metalness: 0.08,
+      envMapIntensity: 0.45,
     });
     this.applyCrownInterior3DTexture(crownWoodMaterial, "wood");
 
@@ -810,6 +824,7 @@ export class CarModel {
       color: 0xd4d4d8,
       metalness: 0.88,
       roughness: 0.22,
+      envMapIntensity: 0.55,
     });
     this.applyCrownInterior3DTexture(chromeBezelMat, "satin");
 
@@ -2166,14 +2181,24 @@ export class CarModel {
     const isSatin = variant === "satin";
 
     let variantCode = 4; // "alcantara"
+    let defaultEnvMapIntensity = 0.35;
     if (isWood) {
       variantCode = 0;
+      defaultEnvMapIntensity = 0.45;
     } else if (isLeather) {
       variantCode = 1;
+      defaultEnvMapIntensity = 0.35;
     } else if (isPerforated) {
       variantCode = 2;
+      defaultEnvMapIntensity = 0.35;
     } else if (isSatin) {
       variantCode = 3;
+      defaultEnvMapIntensity = 0.55;
+    }
+
+    const usesDefaultInteriorEnv = Math.abs(material.envMapIntensity - 1.0) < 1e-4;
+    if (usesDefaultInteriorEnv) {
+      material.envMapIntensity = defaultEnvMapIntensity;
     }
 
     const crownVolumeTex = Procedural3DTextureGenerator.getSharedCrownInterior3DTexture(32);
@@ -2370,14 +2395,24 @@ export class CarModel {
     const isWheelAlloy = surfaceMode === "wheel_alloy";
 
     let modeCode = 4; // "brake_rotor"
+    let defaultEnvMapIntensity = 0.9;
     if (isBodyMica) {
       modeCode = 0;
+      defaultEnvMapIntensity = 1.45;
     } else if (isPianoBlack) {
       modeCode = 1;
+      defaultEnvMapIntensity = 1.25;
     } else if (isTireRubber) {
       modeCode = 2;
+      defaultEnvMapIntensity = 0.45;
     } else if (isWheelAlloy) {
       modeCode = 3;
+      defaultEnvMapIntensity = 1.3;
+    }
+
+    const usesDefaultExteriorEnv = Math.abs(material.envMapIntensity - 1.0) < 1e-4;
+    if (usesDefaultExteriorEnv) {
+      material.envMapIntensity = defaultEnvMapIntensity;
     }
 
     const extVolumeTex = Procedural3DTextureGenerator.getSharedVehicleExterior3DTexture(32);

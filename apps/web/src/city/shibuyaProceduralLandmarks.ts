@@ -198,6 +198,7 @@ export class ShibuyaProceduralLandmarksBuilder {
       metalness: 0.68,
       reflectivity: 0.92,
       clearcoat: 0.82,
+      envMapIntensity: 1.55,
     });
     this.host.shibuyaStreamEmissiveEntries.push({
       material: streamGlassMat,
@@ -646,6 +647,7 @@ export class ShibuyaProceduralLandmarksBuilder {
         roughness: 0.18,
         reflectivity: 0.9,
         clearcoat: 0.75,
+        envMapIntensity: towerTextureMode === "stone_punched" ? 0.95 : 1.55,
       });
       if (shibuyaTowerTex) {
         this.host.shibuyaStreamEmissiveEntries.push({
@@ -2384,6 +2386,7 @@ export class ShibuyaProceduralLandmarksBuilder {
       color: 0xc8dff0,
       roughness: 0.14,
       metalness: 0.15,
+      envMapIntensity: 1.5,
       transparent: true,
       opacity: 0.45,
       side: THREE.DoubleSide,
