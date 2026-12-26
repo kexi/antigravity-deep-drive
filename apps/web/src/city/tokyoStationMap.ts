@@ -56,6 +56,16 @@ import {
   BUILDING_INTERIOR_GLSL_HELPERS,
 } from "../shaders/buildingInteriorShader";
 import {
+  computeWindowLightingFromFactor,
+  JAPANESE_FACADE_GLSL_HELPERS,
+  resolveFacadeDetailQualityLevel,
+  type GroundFloorFeatureSummary,
+} from "../shaders/japaneseFacadeShader";
+import {
+  JapaneseGroundFloorSystem,
+  type GroundFloorBuildingTarget,
+} from "./japaneseGroundFloorSystem";
+import {
   GinkgoFoliageMaterial,
   TreeBarkMaterial,
   createGinkgoBilobaCanopyGeometry,
@@ -375,6 +385,7 @@ export class TokyoStationMap {
   public readonly utilitySystem: RoadUtilitySystem;
   public readonly utilityPoleSystem: UtilityPoleNetworkSystem;
   public readonly roadSurfaceSystem: JapaneseRoadSurfaceSystem;
+  public readonly groundFloorSystem: JapaneseGroundFloorSystem;
   public readonly furnitureSystem: StreetFurnitureSystem;
   public readonly roadInfrastructure: JapaneseRoadInfrastructure;
   private readonly utilityPoleAreaOverrides?: UtilityPoleAreaPolicyOverrides;
@@ -427,6 +438,8 @@ export class TokyoStationMap {
   private isNightActive = false;
   private sharedArchUniforms = {
     uNightModeFactor: { value: 0.0 },
+    uWindowLightFactor: { value: 0.0 },
+    uFacadeDetailQuality: { value: 2.0 },
   };
   private shibuyaStreamEmissiveEntries: Array<{
     material: THREE.MeshStandardMaterial;
@@ -670,8 +683,12 @@ export class TokyoStationMap {
     this.utilitySystem = new RoadUtilitySystem();
     this.utilityPoleSystem = new UtilityPoleNetworkSystem();
     this.roadSurfaceSystem = new JapaneseRoadSurfaceSystem();
+    this.groundFloorSystem = new JapaneseGroundFloorSystem();
     this.utilityPoleAreaOverrides = options?.utilityPoleAreaOverrides;
     this.currentGraphicsQuality = options?.graphicsQuality ?? "high";
+    this.sharedArchUniforms.uFacadeDetailQuality.value = resolveFacadeDetailQualityLevel(
+      this.currentGraphicsQuality,
+    );
     this.furnitureSystem = new StreetFurnitureSystem();
     this.roadInfrastructure = new JapaneseRoadInfrastructure({
       getLaneGraph: () => this.laneGraph,
@@ -3394,6 +3411,23 @@ export class TokyoStationMap {
       mat.envMapIntensity = defaultEnvMapIntensity;
     }
 
+    const matName = mat.name || "";
+    const isPureSignageOrMedia =
+      mat.userData?.preservePureMapColor === true ||
+      matName.includes("Billboard") ||
+      matName.includes("QfrontMedia") ||
+      matName.includes("109Crown") ||
+      matName.includes("ShutokoHighwayGreenSign") ||
+      matName.includes("MagnetFacade") ||
+      matName.includes("CenterGai") ||
+      matName.includes("SkyEdgeGlow") ||
+      matName.includes("Searchlight") ||
+      matName.includes("GoldOrb") ||
+      matName.includes("PinkGlow") ||
+      matName.includes("109Accent") ||
+      matName.includes("YellowAccent");
+    const preservePureMapFlag = isPureSignageOrMedia ? 1.0 : 0.0;
+
     // Why 単一のシェーダープログラムと uniform int uArchSurfaceMode 分岐を使うか:
     // モードごとに異なる GLSL 文字列をコンパイルすると、Three.js の複雑な PBR シェーダーが10種類別々にリンクされ、
     // ANGLE Metal バックエンドでのシェーダーコンパイル時間およびコマンドバッファ切り替え負荷が増大するため。
@@ -3403,6 +3437,9 @@ export class TokyoStationMap {
       shader.uniforms.uPropVolumeTex = { value: propVolumeTex };
       shader.uniforms.uArchSurfaceMode = { value: modeCode };
       shader.uniforms.uNightModeFactor = this.sharedArchUniforms.uNightModeFactor;
+      shader.uniforms.uWindowLightFactor = this.sharedArchUniforms.uWindowLightFactor;
+      shader.uniforms.uFacadeDetailQuality = this.sharedArchUniforms.uFacadeDetailQuality;
+      shader.uniforms.uArchPreservePureMap = { value: preservePureMapFlag };
 
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
@@ -3429,8 +3466,12 @@ export class TokyoStationMap {
         uniform sampler3D uPropVolumeTex;
         uniform int uArchSurfaceMode;
         uniform float uNightModeFactor;
+        uniform float uWindowLightFactor;
+        uniform float uFacadeDetailQuality;
+        uniform float uArchPreservePureMap;
         varying vec3 vArchWorldPos;
         varying vec3 vArchNormal;
+        ${JAPANESE_FACADE_GLSL_HELPERS}
         ${BUILDING_INTERIOR_GLSL_HELPERS}
         `,
       );
@@ -3474,25 +3515,82 @@ export class TokyoStationMap {
         float dWallU = max(fwidth(facadeU) * 1.5, 0.002);
         float dWallV = max(fwidth(facadeV) * 1.5, 0.002);
 
+        // J3: 建物単位シード・エリア重み（渋谷商業 vs 丸の内格式）・相対地上高・窓グリッドパラメータ
+        vec4 j3Seeds = j3ComputeBuildingSeeds(vArchWorldPos, vArchNormal);
+        vec2 j3District = j3ResolveDistrictWeights(vArchWorldPos.xz);
+        float j3GroundY = j3ApproxGroundElevation(vArchWorldPos.xz);
+        float j3RelHeight = max(0.0, vArchWorldPos.y - j3GroundY);
+        vec4 j3GridParams = j3ComputeBuildingWindowGrid(uArchSurfaceMode, j3Seeds, j3District);
+        float j3FacadeGlassMask = 0.0;
+        float j3ShutterMask = 0.0;
+        vec3 j3GroundEmissive = vec3(0.0);
+        float j3FloorId = floor(j3RelHeight / j3GridParams.x);
+        float j3BayId = floor(facadeU / j3GridParams.y);
+        float j3WinNormV = clamp((mod(j3RelHeight, j3GridParams.x) - j3GridParams.z) / max(j3GridParams.x - j3GridParams.z, 0.05), 0.0, 1.0);
+
         #ifdef USE_MAP
         // 実写テクスチャ（PLATEAU LOD2建築、看板、電子ビジョン、道路標識等）が存在する場合は、
-        // プロシージャル色帯や泥色緑ノイズでの上書きを行わず、テクスチャ本来のクリーンな建築色彩を100%保持。
-        // 遠距離（LOD2: archViewDist >= 160.0）ではMipmapサンプリングのみで3Dノイズ演算を完全スキップし、
-        // 近距離でも高周波3Dグレインノイズを排した極微細な大域明暗のみでモアレ・ノイズを防止する
+        // テクスチャ本来のクリーンな建築色彩を尊重しつつ、純粋看板以外の建物壁面には
+        // J3 の建物単位色差・汚れグラデーション（下層暗化・上層退色）・フロアガラス色味差を控えめに重畳する
         if (archViewDist < 160.0 && (uArchSurfaceMode == 1 || uArchSurfaceMode == 3)) {
           diffuseColor.rgb *= mix(0.97, 1.02, archVolMacro.r);
+        }
+        if (isFacadeWall && uArchPreservePureMap < 0.5 && archViewDist < 360.0) {
+          vec3 j3MapBaseTint = mix(vec3(1.0), j3ComputeBuildingBaseTint(j3Seeds, j3District), 0.72);
+          diffuseColor.rgb *= j3MapBaseTint;
+          diffuseColor.rgb = j3ApplyFacadeWeatheringGradient(
+            diffuseColor.rgb,
+            j3RelHeight,
+            facadeU,
+            j3Seeds,
+            j3District,
+            uFacadeDetailQuality
+          );
+          // 窓ガラス領域へ建物・フロアごとのガラス色味差を付与
+          float j3MapFloorSeed = j3Hash21(vec2(j3FloorId + j3Seeds.x * 29.0, j3Seeds.y * 47.0));
+          float j3MapLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          float j3MapGlassLike = 1.0 - smoothstep(0.26, 0.58, j3MapLuma);
+          diffuseColor.rgb = mix(
+            diffuseColor.rgb,
+            diffuseColor.rgb * j3ComputeBuildingGlassTint(j3Seeds, j3MapFloorSeed),
+            j3MapGlassLike * 0.42
+          );
+          // 1F 帯（0..4.5m）のエリア差アクセント（丸の内は石調基壇を引き締め、渋谷は商業1F帯のコントラストを保つ）
+          if (j3RelHeight < 4.5 && archViewDist < 140.0) {
+            float j3GfFactor = 1.0 - smoothstep(3.8, 4.5, j3RelHeight);
+            if (j3District.y > 0.25 && uArchSurfaceMode != 4) {
+              vec3 maruStoneBase = vec3(0.56, 0.53, 0.48) * j3MapBaseTint;
+              float courseLine = 1.0 - smoothstep(0.015 - dWallV, 0.015 + dWallV, mod(j3RelHeight, 0.55));
+              diffuseColor.rgb = mix(
+                diffuseColor.rgb,
+                mix(diffuseColor.rgb * 0.86, maruStoneBase, 0.32) * (1.0 - courseLine * 0.14),
+                j3GfFactor * j3District.y * (1.0 - j3MapGlassLike * 0.7)
+              );
+            }
+          }
         }
         ${BUILDING_INTERIOR_COLOR_FRAGMENT_SNIPPET}
         #else
         // テクスチャ無しプロシージャル壁面への環境映り込み（街路樹の緑・路面の照り返し）
         if (archViewDist < 135.0 && isFacadeWall) {
-          float treeReflectionFactor = smoothstep(1.5, 4.5, vArchWorldPos.y) * (1.0 - smoothstep(8.5, 15.0, vArchWorldPos.y));
-          float groundReflectionFactor = 1.0 - smoothstep(0.0, 3.2, vArchWorldPos.y);
+          float treeReflectionFactor = smoothstep(1.5, 4.5, j3RelHeight) * (1.0 - smoothstep(8.5, 15.0, j3RelHeight));
+          float groundReflectionFactor = 1.0 - smoothstep(0.0, 3.2, j3RelHeight);
           vec3 treeFoliageReflection = vec3(0.12, 0.26, 0.14) * (0.8 + 0.4 * archVolMacro.g);
           vec3 groundWarmReflection = vec3(0.24, 0.22, 0.20) * (0.85 + 0.3 * archVolMacro.r);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb + treeFoliageReflection, treeReflectionFactor * 0.28);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb + groundWarmReflection, groundReflectionFactor * 0.22);
         }
+        // J3: 全プロシージャル外壁へ建物単位の基調色差を付与
+        if (isFacadeWall && uArchPreservePureMap < 0.5) {
+          diffuseColor.rgb *= j3ComputeBuildingBaseTint(j3Seeds, j3District);
+        }
+        float j3FloorSeed = j3Hash21(vec2(j3FloorId + j3Seeds.x * 31.0, j3Seeds.y * 47.0));
+        vec3 j3GlassTint = j3ComputeBuildingGlassTint(j3Seeds, j3FloorSeed);
+        // 高層ビルの中間設備階（ルーバー暗帯）判定
+        float j3MechFloor = floor(10.0 + j3Seeds.w * 5.0);
+        bool j3IsMechFloor = (uArchSurfaceMode == 4 || uArchSurfaceMode == 7 || uArchSurfaceMode == 8) &&
+                             abs(j3FloorId - j3MechFloor) < 0.5 && j3Seeds.z > 0.35;
+
         if (archViewDist > 235.0) {
           // 遠距離（LOD2）: 複雑なプロシージャル計算を完全スキップして軽量均一シェーディング
           diffuseColor.rgb *= mix(0.92, 1.02, archVolMacro.r);
@@ -3519,8 +3617,8 @@ export class TokyoStationMap {
           float biotiteCrystal = mix(archVolMacro.r, archVolMicro.r, 0.52);
           float panelJoint = 0.0;
           if (archViewDist < 180.0 && isFacadeWall) {
-            float panelW = 1.2;
-            float panelH = 0.9;
+            float panelW = mix(1.05, 1.45, j3Seeds.y);
+            float panelH = mix(0.75, 1.05, j3Seeds.x);
             float pRow = floor(facadeV / panelH);
             float pShift = mod(pRow, 2.0) * (panelW * 0.5);
             float uInPanel = mod(facadeU + pShift, panelW);
@@ -3543,24 +3641,31 @@ export class TokyoStationMap {
           vec3 agedBronzeTint = diffuseColor.rgb * mix(0.84, 1.16, archVolMacro.r * 0.6 + propVolSample.b * 0.4);
           diffuseColor.rgb = mix(agedBronzeTint, verdigrisTint, smoothstep(0.42, 0.78, archVolMacro.b) * 0.35);
         } else if (uArchSurfaceMode == 4) {
-          // 全面ガラスカーテンウォール高層タワー（Low-E ガラス ＋ 垂直アルミマリオン ＋ 水平スパンドレル）
+          // 全面ガラスカーテンウォール高層タワー（建物・フロア個体差付き Low-E ガラス＋マリオン＋スパンドレル）
           if (isFacadeWall && archViewDist < 360.0) {
-            float floorH = 3.8;
-            float bayW = 1.8;
-            float spandrelH = 1.05;
-            float mullionW = 0.18;
+            float floorH = j3GridParams.x;
+            float bayW = j3GridParams.y;
+            float spandrelH = j3GridParams.z + (j3FloorSeed - 0.5) * 0.16;
+            float mullionW = j3GridParams.w;
 
-            float vInFloor = mod(facadeV, floorH);
+            float vInFloor = mod(j3RelHeight, floorH);
             float uInBay = mod(facadeU, bayW);
 
             float isSpandrel = 1.0 - smoothstep(spandrelH - dWallV, spandrelH + dWallV, vInFloor);
             float isMullion = 1.0 - smoothstep(mullionW - dWallU, mullionW + dWallU, uInBay);
             float isGlass = (1.0 - isSpandrel) * (1.0 - isMullion);
+            j3FacadeGlassMask = isGlass;
 
             float topShadow = mix(0.84, 1.06, smoothstep(spandrelH, floorH, vInFloor));
-            vec3 glassColor = diffuseColor.rgb * topShadow;
-            vec3 spandrelColor = diffuseColor.rgb * 0.68;
+            vec3 glassColor = diffuseColor.rgb * j3GlassTint * topShadow;
+            vec3 spandrelColor = diffuseColor.rgb * mix(0.60, 0.74, j3Seeds.w);
             vec3 mullionColor = mix(diffuseColor.rgb, vec3(0.85, 0.88, 0.92), 0.55);
+
+            if (j3IsMechFloor) {
+              float louver = 0.5 + 0.5 * sin(vInFloor * 34.0);
+              glassColor = spandrelColor * mix(0.62, 0.82, louver);
+              j3FacadeGlassMask = 0.0;
+            }
 
             diffuseColor.rgb = mix(spandrelColor, glassColor, isGlass);
             diffuseColor.rgb = mix(diffuseColor.rgb, mullionColor, isMullion * 0.85);
@@ -3577,43 +3682,54 @@ export class TokyoStationMap {
           // 鋳鉄・ダークフレーム
           diffuseColor.rgb *= mix(0.84, 1.16, propVolSample.a * 0.65 + propVolSample.b * 0.35) * mix(0.90, 1.06, archVolMacro.b);
         } else if (uArchSurfaceMode == 7) {
-          // 石張り連窓ファサード（丸の内ポストモダン・重厚な石造柱梁 ＋ 縦長窓）
+          // 石張り連窓ファサード（建物・フロア単位の窓サイズ・間隔・階高・ガラス色味バリエーション）
           if (isFacadeWall && archViewDist < 360.0) {
-            float floorH = 3.9;
-            float bayW = 2.4;
-            float spandrelH = 1.45;
-            float pillarW = 0.65;
+            float floorH = j3GridParams.x;
+            float bayW = j3GridParams.y;
+            float spandrelH = j3GridParams.z + (j3FloorSeed - 0.5) * 0.18;
+            float pillarW = j3GridParams.w;
 
-            float vInFloor = mod(facadeV, floorH);
+            float vInFloor = mod(j3RelHeight, floorH);
             float uInBay = mod(facadeU, bayW);
 
             float isSpandrel = 1.0 - smoothstep(spandrelH - dWallV, spandrelH + dWallV, vInFloor);
             float isPillar = 1.0 - smoothstep(pillarW - dWallU, pillarW + dWallU, uInBay);
             float isGlass = (1.0 - isSpandrel) * (1.0 - isPillar);
+            j3FacadeGlassMask = isGlass;
 
             float biotiteCrystal = mix(archVolMacro.r, archVolMicro.r, 0.45);
             vec3 stoneColor = diffuseColor.rgb * mix(0.88, 1.12, biotiteCrystal);
-            vec3 windowDark = diffuseColor.rgb * 0.32;
-            diffuseColor.rgb = mix(stoneColor, windowDark, isGlass * 0.78);
+            vec3 windowDark = diffuseColor.rgb * 0.32 * j3GlassTint;
+            if (j3IsMechFloor) {
+              windowDark = stoneColor * 0.45;
+              j3FacadeGlassMask = 0.0;
+            }
+            diffuseColor.rgb = mix(stoneColor, windowDark, isGlass * 0.80);
           } else {
             diffuseColor.rgb *= mix(0.86, 1.12, archVolMacro.r);
           }
         } else if (uArchSurfaceMode == 8) {
-          // 水平リボン連窓ファサード（中層オフィス・帯状ガラス窓 ＋ メタル/コンクリートスパンドレル）
+          // 水平リボン連窓ファサード（建物・フロア個体差付き帯状ガラス窓＋スパンドレル）
           if (isFacadeWall && archViewDist < 360.0) {
-            float floorH = 3.6;
-            float spandrelH = 1.55;
-            float vInFloor = mod(facadeV, floorH);
+            float floorH = j3GridParams.x;
+            float spandrelH = j3GridParams.z + (j3FloorSeed - 0.5) * 0.16;
+            float vInFloor = mod(j3RelHeight, floorH);
             float isSpandrel = 1.0 - smoothstep(spandrelH - dWallV, spandrelH + dWallV, vInFloor);
             float isGlass = 1.0 - isSpandrel;
 
             vec3 spandrelColor = diffuseColor.rgb * mix(0.92, 1.06, archVolMacro.b);
-            vec3 glassColor = diffuseColor.rgb * 0.50 * mix(0.84, 1.08, smoothstep(spandrelH, floorH, vInFloor));
+            vec3 glassColor = diffuseColor.rgb * 0.50 * j3GlassTint * mix(0.84, 1.08, smoothstep(spandrelH, floorH, vInFloor));
 
-            float bayW = 1.6;
-            float mullionW = 0.12;
+            float bayW = j3GridParams.y;
+            float mullionW = max(0.08, j3GridParams.w * 0.85);
             float uInBay = mod(facadeU, bayW);
             float isMullion = 1.0 - smoothstep(mullionW - dWallU, mullionW + dWallU, uInBay);
+            j3FacadeGlassMask = isGlass * (1.0 - isMullion);
+
+            if (j3IsMechFloor) {
+              glassColor = spandrelColor * 0.52;
+              j3FacadeGlassMask = 0.0;
+            }
 
             diffuseColor.rgb = mix(spandrelColor, glassColor, isGlass);
             diffuseColor.rgb = mix(diffuseColor.rgb, spandrelColor * 1.15, isGlass * isMullion * 0.65);
@@ -3621,26 +3737,61 @@ export class TokyoStationMap {
             diffuseColor.rgb *= mix(0.90, 1.10, archVolMacro.r);
           }
         } else if (uArchSurfaceMode == 9) {
-          // 1F〜2F路面店舗・ショーウィンドウ・ロビーガラス
+          // 1F〜2F路面店舗・ショーウィンドウ・ロビーガラス（エリア差付き1F作り分けの土台）
           if (isFacadeWall && archViewDist < 250.0) {
-            float bayW = 3.6;
+            float bayW = j3GridParams.y;
             float uInBay = mod(facadeU, bayW);
-            float columnW = 0.45;
+            float columnW = j3GridParams.w;
             float isColumn = 1.0 - smoothstep(columnW - dWallU, columnW + dWallU, uInBay);
 
-            float vStore = mod(facadeV, 7.0);
+            float vStore = mod(j3RelHeight, 7.0);
             float baseH = 0.4;
             float transomH = 1.2;
             float isBase = 1.0 - smoothstep(baseH - dWallV, baseH + dWallV, vStore);
             float isTransom = smoothstep(7.0 - transomH - dWallV, 7.0 - transomH + dWallV, vStore);
             float isGlass = (1.0 - isBase) * (1.0 - isTransom) * (1.0 - isColumn);
+            j3FacadeGlassMask = isGlass;
 
             vec3 frameColor = diffuseColor.rgb * 0.72;
-            vec3 glassDisplay = diffuseColor.rgb * 1.18;
+            vec3 glassDisplay = diffuseColor.rgb * 1.14 * j3GlassTint;
             diffuseColor.rgb = mix(frameColor, glassDisplay, isGlass * 0.85);
           } else {
             diffuseColor.rgb *= 1.08;
           }
+        }
+
+        // J3: 1階帯（0..4.65m）の作り分け（庇影・シャッター・ガラス面・看板スペース、渋谷 vs 丸の内エリア差）
+        if (
+          isFacadeWall &&
+          uArchPreservePureMap < 0.5 &&
+          archViewDist < 190.0 &&
+          (uArchSurfaceMode == 1 || uArchSurfaceMode == 4 || uArchSurfaceMode == 7 || uArchSurfaceMode == 8 || uArchSurfaceMode == 9)
+        ) {
+          j3EvaluateGroundFloorFacade(
+            diffuseColor.rgb,
+            j3FacadeGlassMask,
+            j3GroundEmissive,
+            j3ShutterMask,
+            facadeU,
+            j3RelHeight,
+            dWallU,
+            dWallV,
+            j3Seeds,
+            j3District,
+            uWindowLightFactor
+          );
+        }
+
+        // J3: ファサード高さ方向の汚れグラデーション（下層ほど暗く、上部は日射退色）
+        if (isFacadeWall && uArchPreservePureMap < 0.5 && uArchSurfaceMode != 2 && uArchSurfaceMode != 3) {
+          diffuseColor.rgb = j3ApplyFacadeWeatheringGradient(
+            diffuseColor.rgb,
+            j3RelHeight,
+            facadeU,
+            j3Seeds,
+            j3District,
+            uFacadeDetailQuality
+          );
         }
         #endif
         `,
@@ -3650,70 +3801,63 @@ export class TokyoStationMap {
         /* glsl */ `
         #include <emissivemap_fragment>
         #ifdef USE_EMISSIVEMAP
-        // 看板・LEDビジョン・道路標識等の実写 emissiveMap がある場合は、テクスチャ本来の発光色彩を保ちつつ
-        // ビル窓帯（ガラス・商業・店舗）の夜間視差室内天井灯を控えめに重畳して立体奥行きを与える
+        // 純粋看板・LEDビジョン以外の建築窓発光マップへ、時間帯連動のランダム点灯率＆電球色/昼白色色温度変調を適用
         if (
-          uNightModeFactor > 0.05 &&
-          archViewDist < 110.0 &&
           isFacadeWall &&
+          uArchPreservePureMap < 0.5 &&
           (uArchSurfaceMode == 4 || uArchSurfaceMode == 7 || uArchSurfaceMode == 8 || uArchSurfaceMode == 9)
         ) {
-          float emissiveLuma = dot(totalEmissiveRadiance, vec3(0.299, 0.587, 0.114));
-          if (emissiveLuma > 0.04) {
-            float parallaxFade = 1.0 - smoothstep(70.0, 110.0, archViewDist);
-            float floorH = (uArchSurfaceMode == 9) ? 4.2 : 3.5;
-            float bayW = (uArchSurfaceMode == 4) ? 2.8 : 3.2;
-            vec3 roomGlow = evaluateBuildingInteriorParallax(
-              vArchWorldPos,
-              vArchNormal,
-              cameraPosition,
-              uNightModeFactor,
-              floorH,
-              bayW
-            );
-            totalEmissiveRadiance += roomGlow * clamp(emissiveLuma, 0.0, 1.0) * parallaxFade * 0.42;
-          }
-        }
-        #else
-        if (uNightModeFactor > 0.01 && isFacadeWall && archViewDist < 360.0) {
-          bool hasWindows = (uArchSurfaceMode == 4 || uArchSurfaceMode == 7 || uArchSurfaceMode == 8 || uArchSurfaceMode == 9);
-          if (hasWindows) {
-            float floorH = (uArchSurfaceMode == 8) ? 3.6 : (uArchSurfaceMode == 7 ? 3.9 : (uArchSurfaceMode == 9 ? 7.0 : 3.8));
-            float bayW = (uArchSurfaceMode == 8) ? 1.6 : (uArchSurfaceMode == 7 ? 2.4 : (uArchSurfaceMode == 9 ? 3.6 : 1.8));
-            float spandrelH = (uArchSurfaceMode == 8) ? 1.55 : (uArchSurfaceMode == 7 ? 1.45 : (uArchSurfaceMode == 9 ? 0.4 : 1.05));
-            float mullionW = (uArchSurfaceMode == 8) ? 0.12 : (uArchSurfaceMode == 7 ? 0.65 : (uArchSurfaceMode == 9 ? 0.45 : 0.18));
-
-            float vInFloor = mod(facadeV, floorH);
-            float uInBay = mod(facadeU, bayW);
-            float isSpandrel = 1.0 - smoothstep(spandrelH - dWallV, spandrelH + dWallV, vInFloor);
-            float isMullion = 1.0 - smoothstep(mullionW - dWallU, mullionW + dWallU, uInBay);
-            float isGlass = (1.0 - isSpandrel) * (1.0 - isMullion);
-
-            if (isGlass > 0.05) {
-              float floorId = floor(facadeV / floorH);
-              float bayId = floor(facadeU / bayW);
-              vec2 roomSeed = floor(vArchWorldPos.xz * 0.02) * 17.13;
-              float roomHash = interiorHash21(vec2(floorId, bayId) + roomSeed);
-
-              float litThreshold = (uArchSurfaceMode == 9) ? 0.10 : 0.40;
-              if (roomHash > litThreshold) {
-                float colorMix = fract(roomHash * 7.31);
-                vec3 coolLight = vec3(0.92, 0.96, 1.0);
-                vec3 warmLight = vec3(1.0, 0.84, 0.58);
-                vec3 roomLightColor = mix(coolLight, warmLight, colorMix);
-
-                float blindFrac = fract(roomHash * 11.19);
-                float windowNormV = (vInFloor - spandrelH) / max(floorH - spandrelH, 0.001);
-                float blindCoverage = blindFrac * 0.65;
-                float blindFactor = (windowNormV > (1.0 - blindCoverage)) ? 0.15 : 1.0;
-
-                float distFade = 1.0 - smoothstep(280.0, 360.0, archViewDist);
-                float lightIntensity = (uArchSurfaceMode == 9 ? 1.6 : 1.25) * uNightModeFactor * blindFactor * distFade;
-
-                totalEmissiveRadiance += roomLightColor * isGlass * lightIntensity;
+          if (uWindowLightFactor <= 0.02) {
+            totalEmissiveRadiance = vec3(0.0);
+          } else {
+            float emissiveLuma = dot(totalEmissiveRadiance, vec3(0.299, 0.587, 0.114));
+            if (emissiveLuma > 0.015) {
+              vec3 j3ModGlow = j3ComputeWindowLightEmissive(
+                j3Seeds,
+                j3FloorId,
+                j3BayId,
+                j3WinNormV,
+                uWindowLightFactor,
+                uArchSurfaceMode,
+                j3District
+              );
+              // 元の窓専用発光マスク形状を 100% 維持しつつ、窓ごとの点灯ON/OFFと電球色/昼白色へ変調
+              totalEmissiveRadiance = j3ModGlow * clamp(emissiveLuma * 1.25, 0.0, 1.4);
+              if (archViewDist < 110.0) {
+                float parallaxFade = 1.0 - smoothstep(70.0, 110.0, archViewDist);
+                float floorH = (uArchSurfaceMode == 9) ? 4.2 : j3GridParams.x;
+                float bayW = (uArchSurfaceMode == 4) ? max(2.2, j3GridParams.y * 1.15) : max(2.4, j3GridParams.y * 1.1);
+                vec3 roomGlow = evaluateBuildingInteriorParallax(
+                  vArchWorldPos,
+                  vArchNormal,
+                  cameraPosition,
+                  uWindowLightFactor,
+                  floorH,
+                  bayW
+                );
+                totalEmissiveRadiance += roomGlow * clamp(emissiveLuma, 0.0, 1.0) * parallaxFade * 0.36;
               }
             }
           }
+        }
+        #else
+        if (uWindowLightFactor > 0.02 && isFacadeWall && archViewDist < 360.0) {
+          bool hasWindows = (uArchSurfaceMode == 4 || uArchSurfaceMode == 7 || uArchSurfaceMode == 8 || uArchSurfaceMode == 9);
+          if (hasWindows && j3FacadeGlassMask > 0.05) {
+            float distFade = 1.0 - smoothstep(280.0, 360.0, archViewDist);
+            float aboveGroundMask = smoothstep(4.2, 4.65, j3RelHeight);
+            vec3 j3RoomGlow = j3ComputeWindowLightEmissive(
+              j3Seeds,
+              j3FloorId,
+              j3BayId,
+              j3WinNormV,
+              uWindowLightFactor,
+              uArchSurfaceMode,
+              j3District
+            );
+            totalEmissiveRadiance += j3RoomGlow * j3FacadeGlassMask * aboveGroundMask * distFade;
+          }
+          totalEmissiveRadiance += j3GroundEmissive * (1.0 - smoothstep(160.0, 220.0, archViewDist));
         }
         #endif
         `,
@@ -3741,13 +3885,14 @@ export class TokyoStationMap {
           roughnessFactor = clamp(roughnessFactor + (archVolMacro.a - 0.5) * 0.14, 0.08, 0.96);
         }
         float archGlassMask = 0.0;
-        if (isFacadeWall && (uArchSurfaceMode == 4 || uArchSurfaceMode == 8)) {
-          float floorH = (uArchSurfaceMode == 8) ? 3.6 : 3.8;
-          float spandrelH = (uArchSurfaceMode == 8) ? 1.55 : 1.05;
-          float vInFloor = mod(facadeV, floorH);
-          float isSpandrel = 1.0 - smoothstep(spandrelH - dWallV, spandrelH + dWallV, vInFloor);
-          archGlassMask = 1.0 - isSpandrel;
-          roughnessFactor = mix(roughnessFactor, 0.06, archGlassMask * 0.7);
+        if (isFacadeWall && (uArchSurfaceMode == 4 || uArchSurfaceMode == 7 || uArchSurfaceMode == 8 || uArchSurfaceMode == 9)) {
+          archGlassMask = j3FacadeGlassMask;
+          if (j3ShutterMask > 0.05) {
+            roughnessFactor = mix(roughnessFactor, 0.54, j3ShutterMask);
+          }
+          if (archGlassMask > 0.01) {
+            roughnessFactor = mix(roughnessFactor, 0.07, archGlassMask * 0.7);
+          }
         }
         `,
       );
@@ -3756,7 +3901,10 @@ export class TokyoStationMap {
         /* glsl */ `
         #include <metalnessmap_fragment>
         if (archGlassMask > 0.0) {
-          metalnessFactor = mix(metalnessFactor, 0.92, archGlassMask * 0.45);
+          metalnessFactor = mix(metalnessFactor, 0.90, archGlassMask * 0.42);
+        }
+        if (j3ShutterMask > 0.05) {
+          metalnessFactor = mix(metalnessFactor, 0.42, j3ShutterMask);
         }
         `,
       );
@@ -4801,6 +4949,8 @@ export class TokyoStationMap {
     const hasTokyoColliders = (tokyoRuntime?.colliders.length ?? 0) > 0;
     const enableProceduralColliders = showProcedural || !hasTokyoColliders;
     const isPermanentlyHidden = !showProcedural;
+
+    this.groundFloorSystem.setDistrictSuppression("tokyo", showProcedural ? null : bounds);
 
     for (let i = 0; i < this.plateauBuildingGroups.length; i += 1) {
       const bGroup = this.plateauBuildingGroups[i];
@@ -6592,6 +6742,8 @@ export class TokyoStationMap {
       sampleTerrainY: sampleShibuyaTerrainY,
       isNightActive: this.isNightActive,
       registerObstacleCollider: (col) => this.registerCollider(col, true),
+      sharedWindowLightUniform: this.sharedArchUniforms.uWindowLightFactor,
+      sharedFacadeQualityUniform: this.sharedArchUniforms.uFacadeDetailQuality,
     });
     this.greaterTokyoExpansion = bundle;
 
@@ -7417,6 +7569,9 @@ export class TokyoStationMap {
     // 日本の街並み J2: 矩形補修パッチ・歩道線状/点状点字ブロック・車道マンホール/側溝グレーチング統合バッチ
     this.buildJapaneseRoadSurfaceDetails();
 
+    // 日本の街並み J3: 1階の作り分け（庇・シャッター・ガラス面・看板スペース・丸の内石調ピラスター）統合 InstancedMesh
+    this.buildJapaneseGroundFloorDetails();
+
     // コアエリア 4系統インフラ（街灯・防護安全・路面/地下ユーティリティ・沿道ファニチャー）を InstancedMesh へバッチ結合
     this.group.add(this.lightingSystem.bakeInstancedBatches());
     this.group.add(this.barrierSystem.bakeInstancedBatches());
@@ -7425,12 +7580,14 @@ export class TokyoStationMap {
   }
 
   /**
-   * グラフィック品質プリセット（High / Medium / Low）を都市プロップ（電柱・架空電線・道路サーフェス詳細等）へ反映する。
+   * グラフィック品質プリセット（High / Medium / Low）を都市プロップ（電柱・架空電線・道路サーフェス詳細・1階建築ディテール等）へ反映する。
    */
   public setGraphicsQuality(quality: GraphicsQuality): void {
     this.currentGraphicsQuality = quality;
+    this.sharedArchUniforms.uFacadeDetailQuality.value = resolveFacadeDetailQualityLevel(quality);
     this.utilityPoleSystem.setGraphicsQuality(quality);
     this.roadSurfaceSystem.setGraphicsQuality(quality);
+    this.groundFloorSystem.setGraphicsQuality(quality);
     const hasValidFocus = !Number.isNaN(this.lastCulledFocusPos.x);
     if (hasValidFocus) {
       const prevFocus = this.lastCulledFocusPos.clone();
@@ -7444,6 +7601,147 @@ export class TokyoStationMap {
 
   public getRoadSurfaceSummary(): JapaneseRoadSurfaceSummary {
     return this.roadSurfaceSystem.getSummary();
+  }
+
+  public getGroundFloorSummary(): GroundFloorFeatureSummary {
+    return this.groundFloorSystem.getSummary();
+  }
+
+  /**
+   * 日本の街並み J3（ファサードと1階）の 3D 1階建築ディテール（庇・シャッター・ガラス面・看板スペース・丸の内石調ピラスター）を構築する。
+   * 既存の丸の内・渋谷・広域拡張ビル群から対象建物を収集し、最大 6 ドローコールの InstancedMesh バッチへ統合する。
+   */
+  private buildJapaneseGroundFloorDetails(): void {
+    const targets: GroundFloorBuildingTarget[] = [];
+    const seenIds = new Set<string>();
+
+    // 1. 丸の内・渋谷・広域拡張のプロシージャルビル群
+    for (let i = 0; i < this.plateauBuildingGroups.length; i += 1) {
+      const bGroup = this.plateauBuildingGroups[i]!;
+      if (bGroup.userData?.permanentlyHiddenByGlb === true) {
+        continue;
+      }
+      const buildingId = (bGroup.userData?.buildingId as string | undefined) ?? bGroup.name ?? "";
+      if (!buildingId || seenIds.has(buildingId)) {
+        continue;
+      }
+
+      // グループ内の最大ベース BoxGeometry から実寸 (w, d) を取得
+      let maxW = 0;
+      let maxD = 0;
+      for (let c = 0; c < bGroup.children.length; c += 1) {
+        const mesh = bGroup.children[c] as THREE.Mesh;
+        if (!mesh.isMesh) {
+          continue;
+        }
+        const params = (mesh.geometry as THREE.BoxGeometry)?.parameters;
+        if (params && typeof params.width === "number" && typeof params.depth === "number") {
+          if (params.width * params.depth > maxW * maxD) {
+            maxW = params.width;
+            maxD = params.depth;
+          }
+        }
+      }
+      const measuredH =
+        typeof bGroup.userData?.measuredHeight === "number" ? bGroup.userData.measuredHeight : 36;
+      if (maxW < 6 || maxD < 6 || measuredH < 6) {
+        continue;
+      }
+      const bx = bGroup.position.x;
+      const bz = bGroup.position.z;
+      const groundY = bx < -395 ? sampleShibuyaTerrainY(bx, bz) : 0;
+
+      seenIds.add(buildingId);
+      targets.push({
+        buildingId,
+        x: bx,
+        z: bz,
+        groundY,
+        w: maxW,
+        d: maxD,
+        h: measuredH,
+        rotY: bGroup.rotation.y,
+        usage: typeof bGroup.userData?.usage === "string" ? bGroup.userData.usage : undefined,
+      });
+    }
+
+    // 2. 渋谷沿道商業ビル群（センター街・公園通り・道玄坂・宮益坂）の 1F シャッター・ガラス面・高密度看板を補完
+    const streetscapeGroupNames = [
+      "ShibuyaCenterGaiInfrastructure",
+      "ShibuyaKoenDoriStreetscapeGroup",
+      "ShibuyaDogenzakaStreetscapeGroup",
+      "ShibuyaMiyamasuzakaStreetscapeGroup",
+    ];
+    for (let gIdx = 0; gIdx < streetscapeGroupNames.length; gIdx += 1) {
+      const distGroup = this.group.getObjectByName(streetscapeGroupNames[gIdx]!);
+      if (!distGroup) {
+        continue;
+      }
+      const anchorX = distGroup.position.x;
+      const anchorZ = distGroup.position.z;
+      for (let c = 0; c < distGroup.children.length; c += 1) {
+        const child = distGroup.children[c] as THREE.Mesh;
+        if (!child.isMesh) {
+          continue;
+        }
+        const name = child.name || "";
+        const isCommercialBldg =
+          name.startsWith("CenterGaiCommercialBuilding_") ||
+          name.startsWith("Koen") ||
+          name.startsWith("Dogenzaka") ||
+          name.startsWith("Miyamasuzaka");
+        if (!isCommercialBldg || seenIds.has(name)) {
+          continue;
+        }
+        const params = (child.geometry as THREE.BoxGeometry)?.parameters;
+        if (
+          !params ||
+          typeof params.width !== "number" ||
+          typeof params.depth !== "number" ||
+          typeof params.height !== "number"
+        ) {
+          continue;
+        }
+        const wx = anchorX + child.position.x;
+        const wz = anchorZ + child.position.z;
+        const groundY = sampleShibuyaTerrainY(wx, wz);
+        seenIds.add(name);
+        targets.push({
+          buildingId: name,
+          x: wx,
+          z: wz,
+          groundY,
+          w: params.width,
+          d: params.depth,
+          h: Math.max(8, params.height - 3.0),
+          rotY: child.rotation.y,
+          usage: "商業施設",
+          skipAwnings: true,
+        });
+      }
+    }
+
+    const summary = this.groundFloorSystem.build({
+      buildings: targets,
+      isBlockedByRoad: (x, z, clearance) => this.isPointOnDrivableRoad(x, z, clearance),
+      quality: this.currentGraphicsQuality,
+      initialWindowLightFactor: this.sharedArchUniforms.uWindowLightFactor.value,
+    });
+    this.group.add(this.groundFloorSystem.group);
+
+    logger.info("city", "japanese_ground_floor.built", "日本の街並み 1階建築ディテールを構築", {
+      seed: summary.seed,
+      quality: summary.quality,
+      buildingCount: summary.buildingCount,
+      awningCount: summary.awningCount,
+      shutterCount: summary.shutterCount,
+      glassFrontCount: summary.glassFrontCount,
+      shibuyaSignCount: summary.shibuyaSignCount,
+      marunouchiPlaqueCount: summary.marunouchiPlaqueCount,
+      stonePilasterCount: summary.stonePilasterCount,
+      totalDrawCalls: summary.totalDrawCalls,
+      visibleDrawCalls: summary.visibleDrawCalls,
+    });
   }
 
   /**
@@ -8563,13 +8861,48 @@ export class TokyoStationMap {
     }
 
     if (typeof envParams?.nightFactor === "number") {
-      this.lightingSystem.setNightFactor(envParams.nightFactor);
+      const clampedNightFactor = THREE.MathUtils.clamp(envParams.nightFactor, 0, 1);
+      this.lightingSystem.setNightFactor(clampedNightFactor);
+      this.sharedArchUniforms.uWindowLightFactor.value = clampedNightFactor;
+      this.groundFloorSystem.setWindowLightFactor(clampedNightFactor);
+
+      // 建築窓の emissiveIntensity を時間帯（day/morning=0.0, sunset=0.35, night=1.0）へ滑らかに連動させる。
+      // Why not 昼間の雨天に窓を全灯しないか: `shouldEnableHeadlights()` は雨天でも true を返すため、
+      // `envParams.nightFactor`（時間帯基準）で建築窓側だけ日中消灯・夕景段階点灯・夜間本格点灯へ制御する。
+      const windowTimeState = computeWindowLightingFromFactor(clampedNightFactor);
+      for (let i = 0; i < this.shibuyaStreamEmissiveEntries.length; i += 1) {
+        const entry = this.shibuyaStreamEmissiveEntries[i]!;
+        const matName = entry.material.name || "";
+        const isNonBuildingAccent =
+          matName.includes("Billboard") ||
+          matName.includes("Qfront") ||
+          matName.includes("109") ||
+          matName.includes("ShutokoHighwayGreenSign") ||
+          matName.includes("CenterGai") ||
+          matName.includes("LampHead") ||
+          matName.includes("Searchlight") ||
+          matName.includes("Skytree") ||
+          matName.includes("TokyoTower") ||
+          matName.includes("RainbowBridge");
+        if (isNonBuildingAccent) {
+          continue;
+        }
+        entry.material.emissiveIntensity = windowTimeState.isLit
+          ? THREE.MathUtils.lerp(
+              entry.dayIntensity,
+              entry.nightIntensity,
+              windowTimeState.emissiveIntensityScale,
+            )
+          : entry.dayIntensity;
+      }
     }
   }
 
   public setNightMode(isNight: boolean): void {
     this.isNightActive = isNight;
     this.sharedArchUniforms.uNightModeFactor.value = isNight ? 1.0 : 0.0;
+    this.sharedArchUniforms.uWindowLightFactor.value = isNight ? 1.0 : 0.0;
+    this.groundFloorSystem.setWindowLightFactor(isNight ? 1.0 : 0.0);
     this.lightingSystem.setNightFactor(isNight ? 1.0 : 0.0);
     for (let i = 0; i < this.streetLights.length; i++) {
       this.streetLights[i].intensity = isNight ? 22.0 : 0.0;
@@ -9125,6 +9458,7 @@ export class TokyoStationMap {
     this.utilitySystem.dispose();
     this.utilityPoleSystem.dispose();
     this.roadSurfaceSystem.dispose();
+    this.groundFloorSystem.dispose();
     this.furnitureSystem.dispose();
 
     this.sharedFoliageMaterial.dispose();

@@ -67,12 +67,19 @@ vec3 evaluateBuildingInteriorParallax(
   vec2 hitUv = clamp(cellUv + vec2(rayU, rayV) * tHit, 0.0, 1.0);
   float hitDepth = clamp((tHit * safeRayD) / roomDepth, 0.0, 1.0);
 
-  // 部屋ごとの点灯状態と色温度（オフィス寒白 5500K / 店舗・住宅暖白 3100K / 消灯）
-  float litThreshold = mix(0.62, 0.28, nightFactor);
-  float isRoomLit = smoothstep(litThreshold - 0.08, litThreshold + 0.08, roomSeed);
-  vec3 warmTone = vec3(1.0, 0.83, 0.58);
-  vec3 coolTone = vec3(0.84, 0.92, 1.0);
-  vec3 lightTone = mix(warmTone, coolTone, step(0.42, fract(roomSeed * 7.13)));
+  // 部屋ごとの点灯状態と色温度（時間帯連動: 日中 <= 0.02 は非点灯、夕景から段階的に電球色/昼白色で点灯）
+  float normRise = clamp((nightFactor - 0.02) / 0.98, 0.0, 1.0);
+  float litRateScale = 0.28 + 0.72 * pow(normRise, 0.72);
+  float litThreshold = mix(0.86, 1.0 - clamp(0.66 * litRateScale, 0.16, 0.78), step(0.02, nightFactor));
+  float isRoomLit = smoothstep(litThreshold - 0.06, litThreshold + 0.06, roomSeed) * step(0.02, nightFactor);
+  float sunsetWarmShift = exp(-pow((nightFactor - 0.36) / 0.24, 2.0)) * 0.24;
+  float tempRoll = clamp(fract(roomSeed * 7.13) - sunsetWarmShift, 0.0, 1.0);
+  vec3 warmTone = vec3(1.0, 0.76, 0.44);
+  vec3 neutralTone = vec3(1.0, 0.90, 0.72);
+  vec3 coolTone = vec3(0.86, 0.94, 1.0);
+  vec3 lightTone = (tempRoll < 0.5)
+    ? mix(warmTone, neutralTone, tempRoll * 2.0)
+    : mix(neutralTone, coolTone, (tempRoll - 0.5) * 2.0);
 
   // 面の種別シェーディング（天井蛍光灯パネル・床・側壁/奥壁＋ブラインド）
   vec3 roomColor = vec3(0.08, 0.10, 0.13);
@@ -82,7 +89,7 @@ vec3 evaluateBuildingInteriorParallax(
       float panelU = smoothstep(0.20, 0.30, hitUv.x) * (1.0 - smoothstep(0.70, 0.80, hitUv.x));
       float panelD = smoothstep(0.22, 0.34, hitDepth) * (1.0 - smoothstep(0.68, 0.80, hitDepth));
       float ceilingLamp = panelU * panelD;
-      roomColor = mix(vec3(0.32, 0.35, 0.40), lightTone * 1.45, ceilingLamp);
+      roomColor = mix(vec3(0.32, 0.35, 0.40), lightTone * 1.45, ceilingLamp * isRoomLit);
     } else {
       // 床: オフィスカーペット＋天井照明の柔らかな映り込み
       roomColor = vec3(0.14, 0.15, 0.18) * (1.0 - hitDepth * 0.42);
@@ -101,8 +108,10 @@ vec3 evaluateBuildingInteriorParallax(
   float blindMask = smoothstep(1.0 - blindDrop - 0.04, 1.0 - blindDrop + 0.02, cellUv.y);
   roomColor = mix(roomColor, vec3(0.24, 0.25, 0.27), blindMask * 0.65);
 
-  float brightness = mix(0.22, 0.92, isRoomLit) * mix(0.45, 1.15, nightFactor);
-  return roomColor * lightTone * brightness * insideWindow;
+  float dayDepthShade = 0.24;
+  float nightLitBoost = mix(0.20, 1.08, isRoomLit) * (0.28 + 0.72 * pow(normRise, 0.85));
+  float brightness = mix(dayDepthShade, nightLitBoost, step(0.02, nightFactor));
+  return roomColor * mix(vec3(0.92, 0.95, 1.0), lightTone, isRoomLit) * brightness * insideWindow;
 }
 
 /**
@@ -138,18 +147,18 @@ export const BUILDING_INTERIOR_COLOR_FRAGMENT_SNIPPET = /* glsl */ `
           // 窓ガラス領域（暗色ガラス〜中輝度）のみに視差室内を重ね、白壁・コンクリート柱ではレイキャストをスキップ
           float glassLikelihood = 1.0 - smoothstep(0.32, 0.68, lumaTex);
           if (glassLikelihood > 0.02) {
-            float floorH = (uArchSurfaceMode == 9) ? 4.2 : 3.5;
-            float bayW = (uArchSurfaceMode == 4) ? 2.8 : 3.2;
+            float floorH = (uArchSurfaceMode == 9) ? 4.2 : j3GridParams.x;
+            float bayW = (uArchSurfaceMode == 4) ? max(2.2, j3GridParams.y * 1.15) : max(2.4, j3GridParams.y * 1.1);
             vec3 interiorCol = evaluateBuildingInteriorParallax(
               vArchWorldPos,
               vArchNormal,
               cameraPosition,
-              uNightModeFactor,
+              uWindowLightFactor,
               floorH,
               bayW
             );
-            float blendW = interiorFade * glassLikelihood * mix(0.34, 0.62, uNightModeFactor);
-            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + interiorCol, clamp(blendW, 0.0, 0.72));
+            float blendW = interiorFade * glassLikelihood * mix(0.30, 0.62, uWindowLightFactor);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.58 + interiorCol, clamp(blendW, 0.0, 0.72));
           }
         }
 `;
