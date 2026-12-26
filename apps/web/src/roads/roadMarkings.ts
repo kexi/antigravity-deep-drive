@@ -5,11 +5,26 @@ import {
   SHARP_JP_FONT_FAMILY,
 } from "../textures/canvasTextureUtils";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
+import type { GraphicsQuality } from "../types";
+import {
+  attachMarkingWearAttribute,
+  createJapaneseStopTextTexture,
+  packMarkingWearTuple,
+  ROAD_MARKING_WEATHERING_GLSL_HELPERS,
+  sampleMarkingWearAt,
+  setRoadWeatheringGraphicsQuality,
+  setRoadWeatheringRainWetness,
+  SHARED_ROAD_WEATHERING_UNIFORMS,
+} from "./japaneseRoadWeathering";
 import { JAPANESE_ROAD_LAW_SPEC, resolveStopLineWidth } from "./lanes/japaneseRoadLawSpec";
 import type { LaneArrowType } from "./lanes/laneSchema";
 import { japaneseRoadRuleEngine, type IntersectionRulePlan, type RoadRulePlan } from "./rules";
 
-export type RoadMarking3DTextureVariant = "white-paint" | "yellow-paint" | "braille";
+export type RoadMarking3DTextureVariant =
+  | "white-paint"
+  | "yellow-paint"
+  | "braille"
+  | "braille-guidance";
 
 export type RoadLaneArrowType = LaneArrowType;
 
@@ -123,8 +138,17 @@ export class RoadMarkings {
   private whitePaintMat: THREE.MeshStandardMaterial;
   private yellowPaintMat: THREE.MeshStandardMaterial;
   private brailleTileMat: THREE.MeshStandardMaterial;
+  private brailleGuidanceMat: THREE.MeshStandardMaterial;
   private speedLimitMatCache = new Map<number, THREE.MeshStandardMaterial>();
   private stopTextMatCache: THREE.MeshStandardMaterial | null = null;
+
+  public static setGraphicsQuality(quality: GraphicsQuality): void {
+    setRoadWeatheringGraphicsQuality(quality);
+  }
+
+  public static setRainWetness(wetness: number): void {
+    setRoadWeatheringRainWetness(wetness);
+  }
 
   constructor() {
     // Why not: polygonOffset を設定しないと、同一平面付近の路面や交差標示同士でカメラ俯角が浅いときに
@@ -134,10 +158,10 @@ export class RoadMarkings {
     // side: THREE.DoubleSide により急勾配・曲線リボンでもカリングによる白線消失を防止する。
     this.whitePaintMat = new THREE.MeshStandardMaterial({
       name: "RoadMarking_WhitePaint",
-      color: 0xf8fafc,
-      emissive: 0xe2e8f0,
-      emissiveIntensity: 0.42,
-      roughness: 0.46,
+      color: 0xf4f6f8,
+      emissive: 0xdce2e8,
+      emissiveIntensity: 0.34,
+      roughness: 0.5,
       metalness: 0.08,
       side: THREE.DoubleSide,
       polygonOffset: true,
@@ -148,10 +172,10 @@ export class RoadMarkings {
 
     this.yellowPaintMat = new THREE.MeshStandardMaterial({
       name: "RoadMarking_YellowPaint",
-      color: 0xf59e0b, // 日本の道路規制標示オレンジイエロー
-      emissive: 0xf59e0b,
-      emissiveIntensity: 0.45,
-      roughness: 0.48,
+      color: 0xefa114, // 日本の道路規制標示オレンジイエロー（経年退色前の基準色）
+      emissive: 0xe69512,
+      emissiveIntensity: 0.34,
+      roughness: 0.52,
       metalness: 0.08,
       side: THREE.DoubleSide,
       polygonOffset: true,
@@ -162,56 +186,83 @@ export class RoadMarkings {
 
     this.brailleTileMat = new THREE.MeshStandardMaterial({
       name: "RoadMarking_BrailleTile",
-      color: 0xeab308, // 点字ブロック警戒色イエロー（JIS T 9251）
-      emissive: 0xeab308,
-      emissiveIntensity: 0.35,
-      roughness: 0.58,
-      metalness: 0.1,
+      color: 0xe8b50c, // 点字警告ブロック警戒色イエロー（JIS T 9251 点状）
+      emissive: 0xd9a20b,
+      emissiveIntensity: 0.24,
+      roughness: 0.6,
+      metalness: 0.08,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
     this.applyRoadMarking3DTexture(this.brailleTileMat, "braille");
+
+    this.brailleGuidanceMat = new THREE.MeshStandardMaterial({
+      name: "RoadMarking_BrailleGuidanceTile",
+      color: 0xe8b50c, // 点字誘導ブロック警戒色イエロー（JIS T 9251 線状4本凸リブ）
+      emissive: 0xd9a20b,
+      emissiveIntensity: 0.22,
+      roughness: 0.6,
+      metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.applyRoadMarking3DTexture(this.brailleGuidanceMat, "braille-guidance");
   }
 
   /**
-   * 道路標示ペイント（白線・黄線・点字ブロック）へ 3D ボリュームテクスチャ（sampler3D）を注入する
-   * How: getSharedRoadMarkingProp3DTexture(32) の R チャンネル（再帰反射ガラスビーズ粒子）で
-   * 視線・光源角度に応じたマイクロプリズム輝度変調（キラキラ感）を与え、
-   * G チャンネル（溶融塗装膜の微細凹凸・摩耗マスク）で塗装厚み・タイヤ摩耗・点字ブロック防滑骨材を表現する。
-   * Why not 2D テクスチャを使うか:
-   * 破線・実線・矢印・横断歩道・ダイヤ標示などジオメトリ寸法や回転角が多様なメッシュ群に対し、
-   * 3D ワールド空間座標でサンプリングすることで粒子の引き伸ばしや継ぎ目を完全に排除するため。
+   * 道路標示ペイント（白線・黄線・点状/線状点字ブロック）へ 3D ボリュームテクスチャ（sampler3D）および
+   * シード付き個体差摩耗・退色・剥離シェーダーを注入する。
+   * How:
+   * - 頂点属性 `aMarkingWear` (wear, fade, categoryCode, seedPhase) により共有マテリアル・ドローコール増加ゼロのまま、
+   *   横断歩道ストライプ 1 本・破線 1 本・センターライン区間・止まれ文字ごとに異なる摩耗・退色を与える。
+   * - 不透明白線/黄線の重度剥離箇所は砕石粒スケールで `discard` し、下地の本物のアスファルト（PR5 macro/detail・雨天水たまり）を露出させる。
+   *   Why not 不透明メッシュを暗いグレーに塗るか: 逆光や雨天反射時に路面より暗い黒筋シルエットになるため。
+   * - 点字ブロックは JIS T 9251 準拠の点状（5×5 ドーム突起）と線状（4 本平行凸リブ）をモード分岐で立体表現する。
    */
   public applyRoadMarking3DTexture(
     material: THREE.MeshStandardMaterial,
     variant: RoadMarking3DTextureVariant,
   ): void {
     const volumeTex = Procedural3DTextureGenerator.getSharedRoadMarkingProp3DTexture(32);
-    const isBraille = variant === "braille";
+    const isBrailleWarning = variant === "braille";
+    const isBrailleGuidance = variant === "braille-guidance";
     const isYellow = variant === "yellow-paint";
-    const variantCode = isBraille ? 2 : isYellow ? 1 : 0;
+    const variantCode = isBrailleGuidance ? 3 : isBrailleWarning ? 2 : isYellow ? 1 : 0;
+    const isTransparentMarking = Boolean(material.transparent);
 
     material.userData.uRoadPropVolumeTex = volumeTex;
     material.userData.roadMarkingVariant = variant;
-    material.customProgramCacheKey = () => "road-marking-3d-unified-v4";
+    material.userData.hasJapaneseRoadWeathering = true;
+    material.customProgramCacheKey = () => "road-marking-3d-unified-v5";
 
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uRoadPropVolumeTex = { value: volumeTex };
       shader.uniforms.uMarkingVariant = { value: variantCode };
+      shader.uniforms.uMarkingIsTransparent = { value: isTransparentMarking ? 1.0 : 0.0 };
+      shader.uniforms.uMarkingWearQuality = SHARED_ROAD_WEATHERING_UNIFORMS.uMarkingWearQuality;
+      shader.uniforms.uMarkingWearSeed = SHARED_ROAD_WEATHERING_UNIFORMS.uMarkingWearSeed;
+      shader.uniforms.uRoadMarkingRainWetness =
+        SHARED_ROAD_WEATHERING_UNIFORMS.uRoadMarkingRainWetness;
 
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
         `#include <common>
+attribute vec4 aMarkingWear;
 varying vec3 vMarkingWorldPos;
-varying vec3 vMarkingLocalPos;`,
+varying vec3 vMarkingLocalPos;
+varying vec2 vMarkingUv;
+varying vec4 vMarkingWear;`,
       );
 
       shader.vertexShader = shader.vertexShader.replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
 vMarkingLocalPos = position;
-vMarkingWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;`,
+vMarkingWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+vMarkingUv = uv;
+vMarkingWear = aMarkingWear;`,
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -220,8 +271,15 @@ vMarkingWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;`,
 precision highp sampler3D;
 uniform sampler3D uRoadPropVolumeTex;
 uniform int uMarkingVariant;
+uniform float uMarkingIsTransparent;
+uniform float uMarkingWearQuality;
+uniform float uMarkingWearSeed;
+uniform float uRoadMarkingRainWetness;
 varying vec3 vMarkingWorldPos;
-varying vec3 vMarkingLocalPos;`,
+varying vec3 vMarkingLocalPos;
+varying vec2 vMarkingUv;
+varying vec4 vMarkingWear;
+${ROAD_MARKING_WEATHERING_GLSL_HELPERS}`,
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -233,7 +291,20 @@ vec4 markVoxMacro = vec4(0.5);
 float glassBeadSignal = 0.5;
 float paintFilmMask = 0.5;
 float beadSparkle = 0.0;
-if (markCamDist < 65.0) {
+float markEffectiveWear = 0.25;
+float markEffectiveFade = 0.20;
+vec2 tactileBumpGrad = vec2(0.0);
+
+// 頂点属性 aMarkingWear 未指定ジオメトリ向けのシード付きワールド空間フォールバック
+vec2 markFallbackCell = floor(vMarkingWorldPos.xz * 0.16);
+vec2 markFallbackRnd = markingHash2D(markFallbackCell + vec2(uMarkingWearSeed * 43.0, 7.1));
+float hasAttrWear = step(0.001, vMarkingWear.x);
+markEffectiveWear = mix(0.22 + markFallbackRnd.x * 0.40, vMarkingWear.x, hasAttrWear);
+markEffectiveFade = mix(0.16 + markFallbackRnd.y * 0.34, vMarkingWear.y, hasAttrWear);
+float markCategory = mix(0.0, vMarkingWear.z, hasAttrWear);
+float markSeedPhase = mix(markFallbackRnd.x, vMarkingWear.w, hasAttrWear);
+
+if (markCamDist < 95.0) {
   markVoxFine = texture(uRoadPropVolumeTex, vMarkingWorldPos * 14.0);
   markVoxMacro = texture(uRoadPropVolumeTex, vMarkingWorldPos * 1.35 + vec3(0.31, 0.17, 0.59));
   glassBeadSignal = mix(markVoxFine.r, markVoxMacro.r, 0.25);
@@ -241,44 +312,140 @@ if (markCamDist < 65.0) {
   vec3 viewDirWorld = (cameraPosition - vMarkingWorldPos) / max(markCamDist, 0.001);
   float grazingFactor = pow(clamp(1.0 - abs(viewDirWorld.y), 0.0, 1.0), 1.6);
   beadSparkle = clamp(smoothstep(0.56, 0.94, glassBeadSignal) * (0.45 + 0.65 * grazingFactor), 0.0, 1.0);
+}
 
+if (uMarkingVariant == 2 || uMarkingVariant == 3) {
+  // 点字ブロック（JIS T 9251）: 2=点状（警告 5x5 ドーム）/ 3=線状（誘導 4本平行凸リブ）
+  vec2 tileSpace = (uMarkingVariant == 3) ? vMarkingUv : (vMarkingWorldPos.xz / 0.30);
+  vec2 tileId = floor(tileSpace);
+  vec2 tile30Uv = fract(tileSpace);
+  vec2 tileRnd = markingHash2D(tileId + vec2(uMarkingWearSeed * 31.0, markSeedPhase * 17.0));
+  float tileGroutX = smoothstep(0.0, 0.038, tile30Uv.x) * smoothstep(1.0, 0.962, tile30Uv.x);
+  float tileGroutY = smoothstep(0.0, 0.038, tile30Uv.y) * smoothstep(1.0, 0.962, tile30Uv.y);
+  float tileGroutMask = tileGroutX * tileGroutY;
+
+  float reliefProfile = 0.0;
   if (uMarkingVariant == 2) {
-    // 点字ブロック（視覚障害者誘導用ブロック JIS T 9251）：セラミック/樹脂の防滑微細グリット＆30cm角タイル目地・突起陰影
-    vec2 tile30Uv = fract(vMarkingWorldPos.xz / 0.30);
-    float tileGroutX = smoothstep(0.0, 0.045, tile30Uv.x) * smoothstep(1.0, 0.955, tile30Uv.x);
-    float tileGroutY = smoothstep(0.0, 0.045, tile30Uv.y) * smoothstep(1.0, 0.955, tile30Uv.y);
-    float tileGroutMask = tileGroutX * tileGroutY;
-    vec2 tileCell = fract(vMarkingWorldPos.xz / 0.06) - 0.5;
-    float domeBump = smoothstep(0.34, 0.14, length(tileCell)) * tileGroutMask;
-    float ceramicGrit = mix(markVoxFine.r, markVoxFine.g, 0.5);
-    float brailleShade = (0.86 + (ceramicGrit - 0.5) * 0.22 + domeBump * 0.16) * mix(0.42, 1.0, tileGroutMask);
-    diffuseColor.rgb *= clamp(brailleShade, 0.38, 1.18);
+    // 5×5＝25 個の円形ドーム突起（30cm 角タイル内 60mm ピッチ）
+    vec2 domeCell = fract(tile30Uv * 5.0) - 0.5;
+    float domeDist = length(domeCell);
+    reliefProfile = smoothstep(0.34, 0.14, domeDist) * tileGroutMask;
+    float domeSlope = smoothstep(0.38, 0.22, domeDist) * (1.0 - smoothstep(0.18, 0.08, domeDist));
+    tactileBumpGrad = -normalize(domeCell + vec2(0.0001)) * domeSlope * 0.22 * tileGroutMask;
   } else {
-    // 白線・黄線（溶融型トラフィックペイント JIS K 5665）：ガラスビーズ再帰反射＋塗装膜凹凸
-    // Why not 暗い wornAsphaltTint(0.26) を 32% もブレンドするか:
-    // アスファルト側が太陽光・街灯・雨天鏡面反射で明るく輝く場面で、ペイント側のアルベドを暗く落とすと
-    // 白線・黄線が路面より暗い黒筋（シルエット）に見えてしまうため、高い塗装膜反射率（0.88〜1.0）を維持する。
-    float tireTrackWear = smoothstep(0.24, 0.58, paintFilmMask);
-    vec3 wornAsphaltTint = (uMarkingVariant == 1) ? vec3(0.82, 0.54, 0.10) : vec3(0.76, 0.80, 0.85);
-    diffuseColor.rgb = mix(wornAsphaltTint, diffuseColor.rgb, 0.86 + 0.14 * tireTrackWear);
-    vec3 retroTint = (uMarkingVariant == 1) ? vec3(1.0, 0.84, 0.38) : vec3(0.96, 0.98, 1.0);
-    diffuseColor.rgb = clamp(diffuseColor.rgb + retroTint * beadSparkle * 0.24, vec3(0.0), vec3(1.12));
+    // 4 本平行凸リブ（30cm 角タイル内 75mm ピッチ、前後端 18mm 余白付き）
+    float ribCellX = fract(tile30Uv.x * 4.0) - 0.5;
+    float endMarginY = smoothstep(0.04, 0.11, tile30Uv.y) * smoothstep(0.96, 0.89, tile30Uv.y);
+    float ribProfileX = smoothstep(0.24, 0.09, abs(ribCellX));
+    reliefProfile = ribProfileX * endMarginY * tileGroutMask;
+    float ribSlopeX = sign(ribCellX) * smoothstep(0.28, 0.15, abs(ribCellX)) * (1.0 - smoothstep(0.12, 0.04, abs(ribCellX)));
+    tactileBumpGrad = vec2(-ribSlopeX * 0.24 * endMarginY, 0.0) * tileGroutMask;
   }
+
+  float ceramicGrit = mix(markVoxFine.r, markVoxFine.g, 0.5);
+  float tileWeatherFade = clamp(markEffectiveFade * 0.75 + (tileRnd.x - 0.5) * 0.22, 0.0, 0.65);
+  float tileGrime = clamp(markEffectiveWear * 0.55 + tileRnd.y * 0.24, 0.0, 0.52) * (1.0 - reliefProfile * 0.55);
+  vec3 weatheredYellow = mix(diffuseColor.rgb, vec3(0.74, 0.64, 0.34), tileWeatherFade * 0.45);
+  vec3 dirtTint = vec3(0.34, 0.33, 0.30);
+  diffuseColor.rgb = mix(weatheredYellow, dirtTint, tileGrime * 0.36);
+
+  float reliefLod = 1.0 - smoothstep(32.0, 72.0, markCamDist);
+  float brailleShade =
+    (0.90 + (ceramicGrit - 0.5) * 0.16 + reliefProfile * 0.24 * reliefLod) *
+    mix(0.46, 1.0, mix(1.0, tileGroutMask, reliefLod)) *
+    (0.94 + tileRnd.x * 0.12);
+  diffuseColor.rgb *= clamp(brailleShade, 0.36, 1.24);
+  diffuseColor.rgb *= mix(1.0, 0.82, uRoadMarkingRainWetness);
+} else {
+  // 白線・黄線・横断歩道・止まれ文字（溶融型トラフィックペイント JIS K 5665 + シード付き摩耗・退色・剥離）
+  bool isCrosswalk = abs(markCategory - 1.0) < 0.4;
+  bool isCenterLine = abs(markCategory - 2.0) < 0.4;
+  bool isLaneDivider = abs(markCategory - 3.0) < 0.4;
+  bool isStopText = abs(markCategory - 4.0) < 0.4;
+
+  // 区間単位の緩やかな経年ムラ（30m 程度の施工時期差）
+  float sectionWearNoise = markingValueNoise2D(vMarkingWorldPos.xz * 0.055 + vec2(markSeedPhase * 11.3, uMarkingWearSeed * 23.0));
+  float localWear = clamp(markEffectiveWear * (0.72 + 0.56 * sectionWearNoise), 0.06, 0.92);
+  float localFade = clamp(markEffectiveFade * (0.76 + 0.48 * sectionWearNoise), 0.04, 0.88);
+
+  // 進行方向タイヤ通過帯に沿った異方性擦れ・剥離パターン
+  vec2 streakCoord = vec2(vMarkingUv.x * 5.8 + markSeedPhase * 9.7, vMarkingUv.y * 0.85 + uMarkingWearSeed * 13.0);
+  if (isCrosswalk) {
+    // 横断歩道ゼブラ縞: タイヤ通過方向（vMarkingUv.y 方向）の強い縦筋擦れ＋中央付近のホイールトラック集中摩耗
+    float tireBand = 0.65 + 0.45 * sin(vMarkingUv.y * 6.28318 + markSeedPhase * 6.28318);
+    streakCoord = vec2(vMarkingUv.x * 4.2 + markSeedPhase * 17.3, vMarkingUv.y * 1.15);
+    localWear = clamp(localWear * (0.78 + 0.42 * tireBand), 0.12, 0.95);
+  } else if (isStopText) {
+    // 「止まれ」文字: 左右のタイヤ通過位置（u ≈ 0.24, 0.76）を中心に縦方向の強い擦れ
+    float wheelL = exp(-pow((vMarkingUv.x - 0.24) * 5.2, 2.0));
+    float wheelR = exp(-pow((vMarkingUv.x - 0.76) * 5.2, 2.0));
+    float wheelMask = clamp(wheelL + wheelR, 0.0, 1.0);
+    streakCoord = vec2(vMarkingUv.x * 9.0 + markSeedPhase * 13.1, vMarkingUv.y * 1.8);
+    localWear = clamp(localWear * (0.62 + 0.72 * wheelMask), 0.12, 0.92);
+  } else if (isCenterLine || isLaneDivider) {
+    // センターライン・車線境界線: 車線変更や踏み越しによる断続的かすれ・端部欠け
+    streakCoord = vec2(vMarkingUv.x * 3.4 + markSeedPhase * 7.1, vMarkingWorldPos.z * 0.24 + vMarkingWorldPos.x * 0.18);
+  }
+
+  float wearPattern = paintFilmMask;
+  if (uMarkingWearQuality >= 0.5 && markCamDist < 85.0) {
+    float fbmStreak = markingFbm2D(streakCoord);
+    float fineChip = markingValueNoise2D(vMarkingWorldPos.xz * 7.5 + vec2(markSeedPhase * 19.0, 3.3));
+    wearPattern = mix(fbmStreak, fineChip, 0.36) * 0.72 + paintFilmMask * 0.28;
+  }
+
+  // エッジ（線・縞の縁）のチッピング欠け
+  float edgeProx = 1.0 - smoothstep(0.0, 0.16, min(vMarkingUv.x, 1.0 - vMarkingUv.x));
+  float wearScore = clamp((1.0 - wearPattern) * 0.85 + edgeProx * (isCrosswalk ? 0.22 : 0.14), 0.0, 1.0);
+  float peelThreshold = clamp(1.06 - localWear * 0.62, 0.36, 0.98);
+  float peelAmount = smoothstep(peelThreshold - 0.14, peelThreshold + 0.06, wearScore);
+
+  // 透過標示（「止まれ」・速度文字）はアルファで滑らかにかすれさせ、不透明標示は近中距離で砕石粒スケール剥離を discard して本物の下地アスファルトを露出する
+  if (uMarkingIsTransparent > 0.5) {
+    float alphaFade = clamp(1.0 - peelAmount * (0.58 + 0.30 * localWear), 0.0, 1.0);
+    diffuseColor.a *= alphaFade;
+    if (diffuseColor.a < 0.04) discard;
+  } else if (uMarkingWearQuality >= 0.5 && markCamDist < 72.0) {
+    float peelLod = 1.0 - smoothstep(46.0, 72.0, markCamDist);
+    float microChipNoise = (uMarkingWearQuality >= 1.5)
+      ? markingValueNoise2D(vMarkingWorldPos.xz * 18.0 + vec2(markSeedPhase * 29.0, 5.1))
+      : paintFilmMask;
+    float chipCut = peelAmount * peelLod - (microChipNoise - 0.5) * 0.24;
+    if (chipCut > 0.64) discard;
+  }
+
+  // 退色・排気/タイヤ汚れ（黄線は紫外線退色した淡黄土方向へ、白線はくすんだ灰白方向へ）
+  vec3 fadedTarget = (uMarkingVariant == 1)
+    ? vec3(0.76, 0.60, 0.32)
+    : vec3(0.70, 0.72, 0.74);
+  diffuseColor.rgb = mix(diffuseColor.rgb, fadedTarget, clamp(localFade * 0.52 + peelAmount * 0.34, 0.0, 0.68));
+  // 剥離境界の薄い残存塗装縁を自然になじませる（過度な黒筋化を防ぐため下限 0.58 を維持）
+  diffuseColor.rgb *= mix(1.0, 0.74, peelAmount * 0.62);
+  diffuseColor.rgb *= mix(1.0, 0.84, uRoadMarkingRainWetness);
+
+  // ガラスビーズ再帰反射のキラキラ感（摩耗した箇所ほどビーズ剥落で減少）
+  float intactBeadFactor = clamp(1.0 - localWear * 0.58 - peelAmount * 0.45, 0.15, 1.0);
+  vec3 retroTint = (uMarkingVariant == 1) ? vec3(1.0, 0.84, 0.38) : vec3(0.96, 0.98, 1.0);
+  diffuseColor.rgb = clamp(diffuseColor.rgb + retroTint * beadSparkle * 0.20 * intactBeadFactor, vec3(0.0), vec3(1.10));
 }`,
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <metalnessmap_fragment>",
         `#include <metalnessmap_fragment>
-if (markCamDist < 65.0) {
-  if (uMarkingVariant == 2) {
+if (markCamDist < 95.0) {
+  if (uMarkingVariant == 2 || uMarkingVariant == 3) {
     float ceramicGritR = mix(markVoxFine.r, markVoxFine.g, 0.5);
-    roughnessFactor = clamp(roughnessFactor + (0.5 - ceramicGritR) * 0.22, 0.38, 0.88);
-    metalnessFactor = clamp(metalnessFactor + beadSparkle * 0.06, 0.04, 0.22);
+    roughnessFactor = clamp(roughnessFactor + (0.5 - ceramicGritR) * 0.22 + markEffectiveWear * 0.12 - uRoadMarkingRainWetness * 0.24, 0.26, 0.92);
+    metalnessFactor = clamp(metalnessFactor + beadSparkle * 0.05, 0.04, 0.22);
   } else {
-    // ガラスビーズが露出している箇所は低ラフネス・高反射、摩耗箇所は高ラフネス
-    roughnessFactor = clamp(roughnessFactor - beadSparkle * 0.20 + (1.0 - paintFilmMask) * 0.18, 0.24, 0.86);
-    metalnessFactor = clamp(metalnessFactor + beadSparkle * 0.14, 0.04, 0.32);
+    // ガラスビーズ露出箇所は低ラフネス・高反射、摩耗・退色箇所は高ラフネス化
+    roughnessFactor = clamp(
+      roughnessFactor - beadSparkle * 0.18 + (1.0 - paintFilmMask) * 0.16 + markEffectiveWear * 0.24 - uRoadMarkingRainWetness * 0.22,
+      0.22,
+      0.92
+    );
+    metalnessFactor = clamp(metalnessFactor + beadSparkle * 0.12 * (1.0 - markEffectiveWear * 0.6), 0.04, 0.30);
   }
 }`,
       );
@@ -286,18 +453,18 @@ if (markCamDist < 65.0) {
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <normal_fragment_maps>",
         `#include <normal_fragment_maps>
-if (markCamDist < 36.0) {
+if (markCamDist < 40.0) {
   // Why not dFdx(vMarkingWorldPos) * dFdx(markingHeight) を使うか:
   // 浅い視線角（グレージング角）やリボンメッシュ境界で dFdx(worldPos) が数十mへ爆発し、
   // ビュースペースの normal と逆向きに相殺して normalize(0) -> NaN 白フラッシュを引き起こすため、
-  // 3D ボリュームサンプルの有界な差分を viewMatrix でビュースペースへ変換して安全に摂動を加える。
+  // 有界な解析勾配＋3D ボリューム差分を viewMatrix でビュースペースへ変換して安全に摂動を加える。
   vec3 markMicroShift = vec3(
-    (markVoxFine.r - 0.5) * 0.07,
+    (markVoxFine.r - 0.5) * 0.07 + tactileBumpGrad.x,
     0.0,
-    (markVoxFine.g - 0.5) * 0.07
+    (markVoxFine.g - 0.5) * 0.07 + tactileBumpGrad.y
   );
   vec3 markViewPerturb = mat3(viewMatrix) * markMicroShift;
-  vec3 markCombinedN = normal + clamp(markViewPerturb, vec3(-0.12), vec3(0.12));
+  vec3 markCombinedN = normal + clamp(markViewPerturb, vec3(-0.22), vec3(0.22));
   normal = markCombinedN / max(length(markCombinedN), 0.001);
 }`,
       );
@@ -305,9 +472,11 @@ if (markCamDist < 36.0) {
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <emissivemap_fragment>",
         `#include <emissivemap_fragment>
-if (uMarkingVariant != 2 && markCamDist < 65.0) {
-  vec3 beadRetroGlow = (uMarkingVariant == 1) ? vec3(1.0, 0.72, 0.16) : vec3(0.92, 0.96, 1.0);
-  totalEmissiveRadiance += clamp(beadRetroGlow * (0.14 + beadSparkle * 0.24), vec3(0.0), vec3(0.38));
+if (uMarkingVariant != 2 && uMarkingVariant != 3 && markCamDist < 85.0) {
+  float wearEmissiveAtten = clamp(1.0 - markEffectiveWear * 0.55 - markEffectiveFade * 0.30, 0.25, 1.0);
+  vec3 beadRetroGlow = (uMarkingVariant == 1) ? vec3(0.95, 0.68, 0.16) : vec3(0.90, 0.94, 0.98);
+  totalEmissiveRadiance = totalEmissiveRadiance * wearEmissiveAtten +
+    clamp(beadRetroGlow * (0.10 + beadSparkle * 0.20) * wearEmissiveAtten, vec3(0.0), vec3(0.32));
 }`,
       );
     };
@@ -414,27 +583,37 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
         const offset = (JAPANESE_ROAD_LAW_SPEC.centerLine.doubleWhiteGapM + lw) * 0.5;
         for (const [zStart, zEnd] of spans) {
           const spanLen = zEnd - zStart;
+          const midZ = (zStart + zEnd) * 0.5;
           for (const side of [-1, 1] as const) {
             const geo = new THREE.PlaneGeometry(lw, spanLen);
             geo.rotateX(-Math.PI / 2);
+            attachMarkingWearAttribute(
+              geo,
+              packMarkingWearTuple(sampleMarkingWearAt("centerLine", side * offset, midZ, side)),
+            );
             const mesh = new THREE.Mesh(geo, this.whitePaintMat);
             mesh.name = `CenterLine_DoubleWhite_${side > 0 ? "R" : "L"}`;
             mesh.userData.markingType = "CenterLine";
             mesh.userData.paintColor = "white";
-            mesh.position.set(side * offset, 0.02, (zStart + zEnd) * 0.5);
+            mesh.position.set(side * offset, 0.02, midZ);
             group.add(mesh);
           }
         }
       } else {
         for (const [zStart, zEnd] of spans) {
           const spanLen = zEnd - zStart;
+          const midZ = (zStart + zEnd) * 0.5;
           const geo = new THREE.PlaneGeometry(width, spanLen);
           geo.rotateX(-Math.PI / 2);
+          attachMarkingWearAttribute(
+            geo,
+            packMarkingWearTuple(sampleMarkingWearAt("centerLine", 0, midZ, 11)),
+          );
           const mesh = new THREE.Mesh(geo, this.whitePaintMat);
           mesh.name = "CenterLine_SolidWhite";
           mesh.userData.markingType = "CenterLine";
           mesh.userData.paintColor = "white";
-          mesh.position.set(0, 0.02, (zStart + zEnd) * 0.5);
+          mesh.position.set(0, 0.02, midZ);
           group.add(mesh);
         }
       }
@@ -448,13 +627,18 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
       const spans = this.computeIncludedZSpans(length, excludeZRanges);
       for (const [zStart, zEnd] of spans) {
         const spanLen = zEnd - zStart;
+        const midZ = (zStart + zEnd) * 0.5;
         const geo = new THREE.PlaneGeometry(width, spanLen);
         geo.rotateX(-Math.PI / 2);
+        attachMarkingWearAttribute(
+          geo,
+          packMarkingWearTuple(sampleMarkingWearAt("centerLine", 0, midZ, 23)),
+        );
         const mesh = new THREE.Mesh(geo, this.yellowPaintMat);
         mesh.name = "CenterLine_Solid";
         mesh.userData.markingType = "CenterLine";
         mesh.userData.paintColor = "yellow";
-        mesh.position.set(0, 0.02, (zStart + zEnd) * 0.5);
+        mesh.position.set(0, 0.02, midZ);
         group.add(mesh);
       }
       return group;
@@ -466,7 +650,9 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
     const dashLength = 5.0;
     const gapLength = 5.0;
     const cycle = dashLength + gapLength;
+    let dashIdx = 0;
     for (let z = -length / 2 + dashLength / 2; z < length / 2; z += cycle) {
+      dashIdx += 1;
       const isExcluded = this.isZRangeExcluded(
         z - dashLength * 0.5,
         z + dashLength * 0.5,
@@ -477,6 +663,10 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
       }
       const geo = new THREE.PlaneGeometry(width, dashLength);
       geo.rotateX(-Math.PI / 2);
+      attachMarkingWearAttribute(
+        geo,
+        packMarkingWearTuple(sampleMarkingWearAt("centerLine", 0, z, dashIdx * 7)),
+      );
       const mesh = new THREE.Mesh(geo, this.whitePaintMat);
       mesh.name = "CenterLine_Dash";
       mesh.userData.markingType = "CenterLine";
@@ -537,13 +727,18 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
         if (hasValidYellowLen) {
           validYellowRanges.push([segStart, segEnd]);
           const yellowLen = segEnd - segStart;
+          const midY = (segStart + segEnd) * 0.5;
           const yellowGeo = new THREE.PlaneGeometry(width, yellowLen);
           yellowGeo.rotateX(-Math.PI / 2);
+          attachMarkingWearAttribute(
+            yellowGeo,
+            packMarkingWearTuple(sampleMarkingWearAt("centerLine", x, midY, 31)),
+          );
           const yellowMesh = new THREE.Mesh(yellowGeo, this.yellowPaintMat);
           yellowMesh.name = "LaneDivider_SolidYellow";
           yellowMesh.userData.markingType = "LaneDivider";
           yellowMesh.userData.isNoLaneChangeYellow = true;
-          yellowMesh.position.set(x, 0.02, (segStart + segEnd) * 0.5);
+          yellowMesh.position.set(x, 0.02, midY);
           group.add(yellowMesh);
         }
       }
@@ -553,7 +748,9 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
         ...validYellowRanges.map(([z0, z1]) => [z0 - 0.6, z1 + 0.6] as readonly [number, number]),
       ];
 
+      let dashSerial = 0;
       for (let z = -length / 2 + dashLength / 2; z < length / 2; z += cycle) {
+        dashSerial += 1;
         const isExcluded = this.isZRangeExcluded(
           z - dashLength * 0.5,
           z + dashLength * 0.5,
@@ -564,6 +761,10 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
         }
         const geo = new THREE.PlaneGeometry(width, dashLength);
         geo.rotateX(-Math.PI / 2);
+        attachMarkingWearAttribute(
+          geo,
+          packMarkingWearTuple(sampleMarkingWearAt("laneDivider", x, z, dashSerial * 13)),
+        );
         const mesh = new THREE.Mesh(geo, this.whitePaintMat);
         mesh.name = "LaneDivider_Dash";
         mesh.userData.markingType = "LaneDivider";
@@ -597,6 +798,10 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
 
       const leftGeo = new THREE.PlaneGeometry(width, spanLen);
       leftGeo.rotateX(-Math.PI / 2);
+      attachMarkingWearAttribute(
+        leftGeo,
+        packMarkingWearTuple(sampleMarkingWearAt("laneDivider", leftX, midZ, 41)),
+      );
       const leftMesh = new THREE.Mesh(leftGeo, this.whitePaintMat);
       leftMesh.name = "ShoulderLine_Left";
       leftMesh.userData.markingType = "ShoulderLine";
@@ -605,6 +810,10 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
 
       const rightGeo = new THREE.PlaneGeometry(width, spanLen);
       rightGeo.rotateX(-Math.PI / 2);
+      attachMarkingWearAttribute(
+        rightGeo,
+        packMarkingWearTuple(sampleMarkingWearAt("laneDivider", rightX, midZ, 43)),
+      );
       const rightMesh = new THREE.Mesh(rightGeo, this.whitePaintMat);
       rightMesh.name = "ShoulderLine_Right";
       rightMesh.userData.markingType = "ShoulderLine";
@@ -643,6 +852,10 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
       const x = startX + i * step;
       const geo = new THREE.PlaneGeometry(stripeWidth, stripeLength);
       geo.rotateX(-Math.PI / 2);
+      attachMarkingWearAttribute(
+        geo,
+        packMarkingWearTuple(sampleMarkingWearAt("crosswalk", x, zPosition, i * 19 + 5)),
+      );
       const mesh = new THREE.Mesh(geo, this.whitePaintMat);
       mesh.name = "CrosswalkStripe";
       mesh.userData.markingType = "CrosswalkStripe";
@@ -921,7 +1134,8 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
 
   /**
    * 指示標示（路面文字標示）: 「止まれ」（細街路・非優先道路の一時停止線手前ペイント）
-   * How: 標識令に準拠し、停止線手前（約 2.5m〜3.5m）の進行車線中央へ白色縦長文字「止まれ」を描画する。
+   * How: 標識令に準拠し、停止線手前（約 2.5m〜3.5m）の進行車線中央へ白色縦長文字「止まれ」を描画し、
+   * 設置座標シードに基づくタイヤ通過擦れ・かすれ・退色個体差を付与する。
    */
   public createStopTextRoadMarking(x: number, z: number, rotationY = 0): THREE.Group {
     const group = new THREE.Group();
@@ -931,59 +1145,38 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
     group.position.set(x, 0.024, z);
     group.rotation.y = rotationY;
 
-    const hasDocument = typeof document !== "undefined";
-    if (hasDocument) {
-      if (!this.stopTextMatCache) {
-        const hiRes = createHiResCanvas2D(512, 512, 2);
-        const canvas = hiRes?.canvas ?? document.createElement("canvas");
-        if (!hiRes) {
-          canvas.width = 512;
-          canvas.height = 512;
-        }
-        const ctx = hiRes?.ctx ?? canvas.getContext("2d");
-        if (ctx) {
-          ctx.clearRect(0, 0, 512, 512);
-          ctx.save();
-          ctx.scale(1.0, 2.0);
-          ctx.fillStyle = "#f8fafc";
-          ctx.font = `900 124px ${SHARP_JP_FONT_FAMILY}`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText("止まれ", 256, 128);
-          ctx.restore();
-        }
-        const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
-        const mat = new THREE.MeshStandardMaterial({
-          color: 0xf8fafc,
-          emissive: 0xe2e8f0,
-          emissiveIntensity: 0.42,
-          map: tex,
-          transparent: true,
-          side: THREE.DoubleSide,
-          roughness: 0.46,
-          metalness: 0.08,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -3,
-          polygonOffsetUnits: -3,
-        });
-        this.applyRoadMarking3DTexture(mat, "white-paint");
-        this.stopTextMatCache = mat;
-      }
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.6), this.stopTextMatCache);
-      plane.name = "StopText_Plane";
-      plane.userData.markingType = "StopText";
-      plane.userData.paintColor = "white";
-      plane.rotation.x = -Math.PI / 2;
-      group.add(plane);
-    } else {
-      const fallback = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.4), this.whitePaintMat);
-      fallback.name = "StopText_FallbackPlane";
-      fallback.userData.markingType = "StopText";
-      fallback.userData.paintColor = "white";
-      fallback.rotation.x = -Math.PI / 2;
-      group.add(fallback);
+    const wearTuple = packMarkingWearTuple(sampleMarkingWearAt("stopText", x, z, 71));
+    group.userData.wearSample = wearTuple;
+
+    if (!this.stopTextMatCache) {
+      const tex = createJapaneseStopTextTexture();
+      const mat = new THREE.MeshStandardMaterial({
+        name: "RoadMarking_StopText",
+        color: 0xf4f6f8,
+        emissive: 0xdce2e8,
+        emissiveIntensity: 0.34,
+        map: tex,
+        transparent: true,
+        side: THREE.DoubleSide,
+        roughness: 0.5,
+        metalness: 0.08,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      });
+      this.applyRoadMarking3DTexture(mat, "white-paint");
+      this.stopTextMatCache = mat;
     }
+
+    const planeGeo = new THREE.PlaneGeometry(2.05, 2.75);
+    attachMarkingWearAttribute(planeGeo, wearTuple);
+    const plane = new THREE.Mesh(planeGeo, this.stopTextMatCache);
+    plane.name = "StopText_Plane";
+    plane.userData.markingType = "StopText";
+    plane.userData.paintColor = "white";
+    plane.rotation.x = -Math.PI / 2;
+    group.add(plane);
 
     return group;
   }
@@ -1042,6 +1235,10 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
 
   public getBrailleTileMaterial(): THREE.MeshStandardMaterial {
     return this.brailleTileMat;
+  }
+
+  public getBrailleGuidanceMaterial(): THREE.MeshStandardMaterial {
+    return this.brailleGuidanceMat;
   }
 
   /**
@@ -1103,6 +1300,12 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
         const stripeGeo = new THREE.PlaneGeometry(stripeLength, stripeWidth);
         stripeGeo.rotateX(-Math.PI / 2);
         stripeGeo.rotateY(diagAngle);
+        const posX = offset * Math.cos(diagAngle);
+        const posZ = offset * Math.sin(diagAngle);
+        attachMarkingWearAttribute(
+          stripeGeo,
+          packMarkingWearTuple(sampleMarkingWearAt("crosswalk", posX, posZ, entry.index * 17)),
+        );
         const stripeMesh = new THREE.Mesh(stripeGeo, this.whitePaintMat);
         stripeMesh.name = `ScrambleDiagonalStripe_${isNeSw ? "NE_SW" : "NW_SE"}_${entry.index}`;
         stripeMesh.userData.markingType = "CrosswalkStripe";
@@ -1110,11 +1313,7 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
         stripeMesh.userData.stripeWidth = stripeWidth;
         stripeMesh.userData.diagonalDir = dir;
         stripeMesh.userData.stripeIndex = entry.index;
-        stripeMesh.position.set(
-          offset * Math.cos(diagAngle),
-          stripeY,
-          offset * Math.sin(diagAngle),
-        );
+        stripeMesh.position.set(posX, stripeY, posZ);
         stripeMesh.receiveShadow = true;
         scrambleInterGroup.add(stripeMesh);
       }
@@ -1170,14 +1369,16 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
         const stripeGeo = new THREE.PlaneGeometry(perimStripeWidth, perimStripeLen);
         stripeGeo.rotateX(-Math.PI / 2);
         stripeGeo.rotateY(rotY);
+        const stripeX = isXAxis ? edge.fixedCoord : alongOffset;
+        const stripeZ = isXAxis ? alongOffset : edge.fixedCoord;
+        attachMarkingWearAttribute(
+          stripeGeo,
+          packMarkingWearTuple(sampleMarkingWearAt("crosswalk", stripeX, stripeZ, i * 23)),
+        );
         const stripeMesh = new THREE.Mesh(stripeGeo, this.whitePaintMat);
         stripeMesh.name = `ScramblePerimStripe_${edge.name}_${i}`;
         stripeMesh.userData.markingType = "CrosswalkStripe";
-        stripeMesh.position.set(
-          isXAxis ? edge.fixedCoord : alongOffset,
-          0.024,
-          isXAxis ? alongOffset : edge.fixedCoord,
-        );
+        stripeMesh.position.set(stripeX, 0.024, stripeZ);
         stripeMesh.receiveShadow = true;
         scrambleInterGroup.add(stripeMesh);
       }
@@ -1290,6 +1491,10 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
           const sx = nsStartX + i * step;
           const geo = new THREE.PlaneGeometry(stripeW, cwDepth);
           geo.rotateX(-Math.PI / 2);
+          attachMarkingWearAttribute(
+            geo,
+            packMarkingWearTuple(sampleMarkingWearAt("crosswalk", sx, cwZ, i * 29 + zSign * 3)),
+          );
           const mesh = new THREE.Mesh(geo, this.whitePaintMat);
           mesh.name = `IntersectionCrosswalk_NS_${zSign > 0 ? "North" : "South"}`;
           mesh.userData.markingType = "IntersectionCrosswalkNS";
@@ -1336,6 +1541,10 @@ if (uMarkingVariant != 2 && markCamDist < 65.0) {
           const sz = ewStartZ + i * step;
           const geo = new THREE.PlaneGeometry(cwDepth, stripeW);
           geo.rotateX(-Math.PI / 2);
+          attachMarkingWearAttribute(
+            geo,
+            packMarkingWearTuple(sampleMarkingWearAt("crosswalk", cwX, sz, i * 31 + xSign * 5)),
+          );
           const mesh = new THREE.Mesh(geo, this.whitePaintMat);
           mesh.name = `IntersectionCrosswalk_EW_${xSign > 0 ? "East" : "West"}`;
           mesh.userData.markingType = "IntersectionCrosswalkEW";

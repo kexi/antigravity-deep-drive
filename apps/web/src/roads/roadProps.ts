@@ -3,6 +3,12 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
 import { assetManager } from "../assets/assetManager";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
+import {
+  createJapaneseManholeAtlasTextures,
+  createJapaneseRoadGratingTextures,
+  createRoadWeatheringRng,
+  hashRoadCoordinateSeed,
+} from "./japaneseRoadWeathering";
 import { JapaneseRoadSigns } from "./roadSigns";
 import {
   TrafficSignalController,
@@ -134,7 +140,7 @@ varying vec3 vPropWorldNormal;`,
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <color_fragment>",
       `#include <color_fragment>
-if (diffuseColor.a < 0.5) discard;
+if (uRoadPropMode != 1 && diffuseColor.a < 0.5) discard;
 float propCamDist = length(cameraPosition - vPropWorldPos);
 vec4 propVoxFine = vec4(0.5);
 vec4 propVoxMacro = vec4(0.5);
@@ -350,6 +356,8 @@ export class RoadProps {
   private guardrailSlots: GuardrailSlot[] = [];
   private glbGuardrailTemplate: THREE.Group | null = null;
   private isLoadingGuardrailGlb = false;
+  private manholeVariantGeometries: THREE.BufferGeometry[] = [];
+  private gratingGeometry: THREE.BufferGeometry;
 
   constructor() {
     this.signs = new JapaneseRoadSigns();
@@ -411,19 +419,42 @@ export class RoadProps {
     });
     applyRoadProp3DTexture(this.delineatorWhiteMat, "retroreflector");
 
+    const manholeTextures = createJapaneseManholeAtlasTextures();
     this.manholeMat = new THREE.MeshStandardMaterial({
-      color: 0x334155, // 鋳鉄ダークグレー
-      metalness: 0.85,
-      roughness: 0.5,
+      name: "RoadProp_JapaneseManholeAtlas",
+      color: 0xffffff,
+      map: manholeTextures.map,
+      bumpMap: manholeTextures.bumpMap,
+      bumpScale: 0.018,
+      transparent: true,
+      alphaTest: 0.08,
+      metalness: 0.56,
+      roughness: 0.54,
+      polygonOffset: true,
+      polygonOffsetFactor: -1.5,
+      polygonOffsetUnits: -1.5,
     });
     applyRoadProp3DTexture(this.manholeMat, "manhole");
 
+    const gratingTextures = createJapaneseRoadGratingTextures();
     this.gratingMat = new THREE.MeshStandardMaterial({
-      color: 0x475569, // 亜鉛メッキグレーチング
-      metalness: 0.9,
-      roughness: 0.4,
+      name: "RoadProp_JapaneseRoadGrating",
+      color: 0xffffff,
+      map: gratingTextures.map,
+      bumpMap: gratingTextures.bumpMap,
+      bumpScale: 0.016,
+      metalness: 0.64,
+      roughness: 0.44,
+      polygonOffset: true,
+      polygonOffsetFactor: -1.5,
+      polygonOffsetUnits: -1.5,
     });
     applyRoadProp3DTexture(this.gratingMat, "grating");
+
+    this.manholeVariantGeometries = [0, 1, 2, 3].map((variant) =>
+      this.createSharedManholeDecalGeometry(variant),
+    );
+    this.gratingGeometry = this.createSharedGratingGeometry();
 
     this.poleMat = new THREE.MeshStandardMaterial({
       color: 0x64748b, // 信号柱・標識柱グレー
@@ -1153,40 +1184,121 @@ export class RoadProps {
   }
 
   /**
-   * マンホール（鋳鉄丸型蓋：直径60cm、外周リング）
+   * 2x2 アトラスの指定象限をマップした共有円形マンホールデカール＋微小段差フランジジオメトリを生成する。
+   * How: 中央部（蓋＋受枠）が外周アスファルト復旧カラーより約 6mm 盛り上がる段差円盤を 1 ジオメトリで構成し、
+   * 従来の 3 メッシュ（Torus + Cylinder + Cylinder）から 1 メッシュへ統合しつつ実写の微妙な段差感と AO を両立する。
    */
-  public createManhole(x: number, z: number): THREE.Group {
+  private createSharedManholeDecalGeometry(variant: number): THREE.BufferGeometry {
+    const col = variant % 2;
+    const row = Math.floor(variant / 2);
+    const uMin = col * 0.5;
+    const vMin = (1 - row) * 0.5;
+
+    const segments = 24;
+    const outerR = 0.44;
+    const lidR = 0.32;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    // 中心頂点 (index 0)
+    positions.push(0, 0.0085, 0);
+    uvs.push(uMin + 0.25, vMin + 0.25);
+
+    // 内リング（鋳鉄蓋＋受枠エッジ: わずかに持ち上げ）: indices 1 .. segments
+    // 外リング（周囲復旧タール＆コンタクト AO 外縁: 路面へ密着）: indices segments+1 .. 2*segments
+    for (let i = 0; i < segments; i += 1) {
+      const a = (i / segments) * Math.PI * 2;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      const innerFrac = lidR / outerR;
+      positions.push(cosA * lidR, 0.007, sinA * lidR);
+      uvs.push(uMin + 0.25 + cosA * 0.25 * innerFrac, vMin + 0.25 - sinA * 0.25 * innerFrac);
+    }
+    for (let i = 0; i < segments; i += 1) {
+      const a = (i / segments) * Math.PI * 2;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      positions.push(cosA * outerR, 0.001, sinA * outerR);
+      uvs.push(uMin + 0.25 + cosA * 0.25, vMin + 0.25 - sinA * 0.25);
+    }
+
+    for (let i = 0; i < segments; i += 1) {
+      const next = (i + 1) % segments;
+      const inCurr = 1 + i;
+      const inNext = 1 + next;
+      const outCurr = 1 + segments + i;
+      const outNext = 1 + segments + next;
+      // +Y 上向き法線（XZ 平面で CCW）
+      indices.push(0, inNext, inCurr);
+      indices.push(inCurr, inNext, outNext);
+      indices.push(inCurr, outNext, outCurr);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return geo;
+  }
+
+  /**
+   * L 型側溝に埋め込まれる細目グレーチングの共有ジオメトリ（上向き薄型フランジ付き）。
+   */
+  private createSharedGratingGeometry(): THREE.BufferGeometry {
+    const geo = new THREE.BoxGeometry(0.3, 0.012, 0.74);
+    geo.translate(0, 0.006, 0);
+    return geo;
+  }
+
+  /**
+   * マンホール（円形デカール＋微妙な段差感＋4種アトラス・シード付き回転/個体差）
+   */
+  public createManhole(
+    x: number,
+    z: number,
+    options?: { seed?: number; variant?: number },
+  ): THREE.Group {
     const group = new THREE.Group();
-    group.position.set(x, 0.015, z);
+    group.name = "RoadManholeGroup";
+    group.position.set(x, 0.008, z);
 
-    // 外枠リング
-    const rimGeo = new THREE.TorusGeometry(0.36, 0.03, 8, 24);
-    rimGeo.rotateX(Math.PI / 2);
-    const rim = new THREE.Mesh(rimGeo, this.manholeMat);
-    group.add(rim);
+    const seed = options?.seed ?? hashRoadCoordinateSeed(x, z, 503);
+    const rng = createRoadWeatheringRng(seed);
+    const variant =
+      options?.variant !== undefined ? ((options.variant % 4) + 4) % 4 : Math.floor(rng() * 4);
+    const yawRad = rng() * Math.PI * 2;
+    const scaleJitter = 0.94 + rng() * 0.14;
 
-    // 蓋本体
-    const plateGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.02, 24);
-    const plate = new THREE.Mesh(plateGeo, this.manholeMat);
-    plate.position.y = 0.005;
-    group.add(plate);
-
-    // 中心紋章エンブレム
-    const crestGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.025, 6);
-    const crest = new THREE.Mesh(crestGeo, this.manholeMat);
-    crest.position.y = 0.008;
-    group.add(crest);
+    const decalMesh = new THREE.Mesh(this.manholeVariantGeometries[variant], this.manholeMat);
+    decalMesh.name = `RoadManhole_V${variant}`;
+    decalMesh.rotation.y = yawRad;
+    decalMesh.scale.set(scaleJitter, 1, scaleJitter);
+    decalMesh.receiveShadow = true;
+    decalMesh.userData.roadSurfacePropKind = "manhole";
+    decalMesh.userData.roadSurfacePropVariant = variant;
+    decalMesh.userData.roadSurfacePropSeed = seed;
+    group.userData.roadSurfacePropKind = "manhole";
+    group.userData.roadSurfacePropVariant = variant;
+    group.userData.roadSurfacePropSeed = seed;
+    group.add(decalMesh);
 
     return group;
   }
 
   /**
-   * 側溝・グレーチング（集水桝）
+   * 側溝グレーチング（細目亜鉛メッキ鋼格子＋深い暗渠影・共有ジオメトリ）
    */
-  public createGrating(x: number, z: number): THREE.Mesh {
-    const geo = new THREE.BoxGeometry(0.4, 0.03, 0.8);
-    const mesh = new THREE.Mesh(geo, this.gratingMat);
-    mesh.position.set(x, 0.01, z);
+  public createGrating(x: number, z: number, options?: { seed?: number }): THREE.Mesh {
+    const seed = options?.seed ?? hashRoadCoordinateSeed(x, z, 709);
+    const mesh = new THREE.Mesh(this.gratingGeometry, this.gratingMat);
+    mesh.name = "RoadGrating";
+    mesh.position.set(x, 0.003, z);
+    mesh.receiveShadow = true;
+    mesh.userData.roadSurfacePropKind = "grating";
+    mesh.userData.roadSurfacePropSeed = seed;
     return mesh;
   }
 

@@ -15,7 +15,7 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 78本）
+## 現行アーキテクチャ SSOT（Active: 79本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
 - [095-privacy-opt-in-location-share-url.md](./095-privacy-opt-in-location-share-url.md): 緯度経度プライバシー保護 — 走行中 URL 自動同期廃止と明示的共有 URL 生成・ログからの精密座標除去
@@ -48,6 +48,7 @@ trust_signals:
 - [050-shibuya-109-scramble-square-photorealistic-modeling-and-signage.md](./050-shibuya-109-scramble-square-photorealistic-modeling-and-signage.md): SHIBUYA 109・渋谷スクランブルスクエアのフォトリアル3Dモデリング・実写テクスチャ・夜間発光サイネージ刷新
 
 ### 道路・車線・歩道・信号・8系統インフラ
+- [100-streetscape-j2-road-japan.md](./100-streetscape-j2-road-japan.md): 日本の街並み J2 道路の日本化（路面標示摩耗・止まれ・矩形補修パッチ・4種マンホール・側溝グレーチング・線状/点状点字ブロック・縁石明度差＆接地AO）
 - [099-streetscape-j1-utility-poles.md](./099-streetscape-j1-utility-poles.md): 日本の街並み J1 電柱（InstancedMesh）＋カテナリー架空電線ネットワーク（エリア別密度・丸の内地中化・品質LOD連動）
 - [072-realtime-driving-rule-system-and-cross-domain-law-engine.md](./072-realtime-driving-rule-system-and-cross-domain-law-engine.md): リアルタイム交通ルール・安全運転評価システムと4系統横断道路法令ルールエンジン拡充
 - [071-japanese-road-rule-engine.md](./071-japanese-road-rule-engine.md): 日本の道路交通法・道路構造令・標識令 準拠ルールエンジン設計と全系統再構築
