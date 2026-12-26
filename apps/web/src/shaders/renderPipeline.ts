@@ -13,6 +13,7 @@ import {
   type CsmSunSyncStats,
 } from "./csmSun";
 import { DepthFogPass } from "./depthFog";
+import { GtaoPassController, type GtaoDiagnostics, type GtaoOutputMode } from "./gtaoPass";
 import { LensFlarePass } from "./lensFlare";
 import { MotionBlurPass, type MotionBlurCameraMode } from "./motionBlur";
 import { resolvePostProcessRenderTargetType, resolvePostProcessSamples } from "./postProcessUtils";
@@ -69,12 +70,56 @@ class SceneDepthMsaaPass extends Pass {
   }
 }
 
+class GtaoComposerPass extends Pass {
+  public scene: THREE.Scene | null = null;
+  public camera: THREE.PerspectiveCamera | null = null;
+  private readonly gtaoController: GtaoPassController;
+  private readonly sceneTarget: THREE.WebGLRenderTarget;
+
+  constructor(gtaoController: GtaoPassController, sceneTarget: THREE.WebGLRenderTarget) {
+    super();
+    this.gtaoController = gtaoController;
+    this.sceneTarget = sceneTarget;
+    this.needsSwap = true;
+  }
+
+  public override setSize(width: number, height: number): void {
+    this.gtaoController.setSize(width, height);
+  }
+
+  public override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    _readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+    maskActive: boolean,
+  ): void {
+    const activeScene = this.scene;
+    const activeCamera = this.camera;
+    const isMissingSceneOrCamera = activeScene === null || activeCamera === null;
+    if (isMissingSceneOrCamera) {
+      return;
+    }
+    this.gtaoController.render(
+      renderer,
+      activeScene,
+      activeCamera,
+      this.sceneTarget,
+      writeBuffer,
+      deltaTime,
+      maskActive,
+    );
+  }
+}
+
 class DepthFogComposerPass extends Pass {
   private readonly depthFogPass: DepthFogPass;
+  private readonly readInputFromComposer: () => boolean;
 
-  constructor(depthFogPass: DepthFogPass) {
+  constructor(depthFogPass: DepthFogPass, readInputFromComposer: () => boolean) {
     super();
     this.depthFogPass = depthFogPass;
+    this.readInputFromComposer = readInputFromComposer;
     this.needsSwap = true;
   }
 
@@ -85,10 +130,14 @@ class DepthFogComposerPass extends Pass {
   public override render(
     renderer: THREE.WebGLRenderer,
     writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
   ): void {
     this.depthFogPass.setOutputToScreen(false);
     const target = this.renderToScreen ? null : writeBuffer;
-    this.depthFogPass.render(renderer, this.depthFogPass.renderTarget.texture, target);
+    const inputTexture = this.readInputFromComposer()
+      ? readBuffer.texture
+      : this.depthFogPass.renderTarget.texture;
+    this.depthFogPass.render(renderer, inputTexture, target);
   }
 }
 
@@ -201,9 +250,12 @@ class PostOutputFxaaComposerPass extends Pass {
  * 【責務】
  * 1. `EffectComposer`（HalfFloat レンダーターゲット）上で
  *    `SceneDepthMsaaPass` (WebGL2 MSAA samples:4 + HalfFloat + DepthTexture) →
+ *    `GtaoPass` (Linear HDR 接地 AO・品質プリセット連動 High=1.0x / Medium=0.5x / Low=OFF) →
  *    `DepthFogPass` → `LensFlarePass` (動的) → `MotionBlurPass` (動的) →
  *    `BloomLinearPass` (Linear HDR) → `OutputPass` (ACESFilmic + SRGBColorSpace) →
  *    `FxaaPass` (品質プリセット連動・任意) の単一出力順序を統括する。
+ *    Why GTAO を DepthFog より前（RenderPass 直後）に置くか:
+ *    遠景フォグはカメラと建物の間の大気散乱であり、フォグ後に AO を乗算すると霧で霞んだ遠景が不自然に黒ずむため。
  * 2. トーンマッピングおよび Linear→sRGB 変換はチェーン末尾の Three.js 公式 `OutputPass` で
  *    1 度だけ適用し、直接描画（タイトル画面・Low 画質）と同一の ACES カーブへ統一する。
  * 3. `DepthFogPass` 実行中は `scene.fog` を一時無効化して二重フォグを根絶し、バイパス時のみ `scene.fog` を使用する。
@@ -211,6 +263,7 @@ class PostOutputFxaaComposerPass extends Pass {
  *    時間帯・天候切替時のみ再ベイク（旧ターゲットは `dispose()`）して `scene.environment` へ接続する（`SkyEnvironmentIbl` へ委譲）。
  */
 export class RenderPipeline {
+  public readonly gtaoPass: GtaoPassController;
   public readonly depthFogPass: DepthFogPass;
   public readonly lensFlarePass: LensFlarePass;
   public readonly motionBlurPass: MotionBlurPass;
@@ -223,6 +276,7 @@ export class RenderPipeline {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly scenePass: SceneDepthMsaaPass;
+  private readonly gtaoComposerPass: GtaoComposerPass;
   private readonly depthFogComposerPass: DepthFogComposerPass;
   private readonly lensFlareComposerPass: LensFlareComposerPass;
   private readonly motionBlurComposerPass: MotionBlurComposerPass;
@@ -259,6 +313,14 @@ export class RenderPipeline {
       samples: this.activeMsaaSamples,
     });
     this.sceneRenderTarget = this.depthFogPass.renderTarget;
+    this.gtaoPass = new GtaoPassController(
+      renderer,
+      camera,
+      this.sceneRenderTarget.depthTexture as THREE.DepthTexture,
+      scaled.width,
+      scaled.height,
+      initialQuality,
+    );
     this.lensFlarePass = new LensFlarePass(scaled.width, scaled.height, { renderer });
     this.motionBlurPass = new MotionBlurPass(scaled.width, scaled.height, renderer);
     this.bloomFxaaPass = new BloomFxaaPass(scaled.width, scaled.height, {
@@ -285,7 +347,12 @@ export class RenderPipeline {
     this.composer.setPixelRatio(1);
 
     this.scenePass = new SceneDepthMsaaPass(this.sceneRenderTarget);
-    this.depthFogComposerPass = new DepthFogComposerPass(this.depthFogPass);
+    this.gtaoComposerPass = new GtaoComposerPass(this.gtaoPass, this.sceneRenderTarget);
+    this.gtaoComposerPass.enabled = this.gtaoPass.isEffectivelyEnabled(initialQuality);
+    this.depthFogComposerPass = new DepthFogComposerPass(
+      this.depthFogPass,
+      () => this.gtaoComposerPass.enabled,
+    );
     this.lensFlareComposerPass = new LensFlareComposerPass(
       this.lensFlarePass,
       this.sceneRenderTarget,
@@ -306,6 +373,7 @@ export class RenderPipeline {
     this.fxaaComposerPass.enabled = initialFxaaEnabled;
 
     this.composer.addPass(this.scenePass);
+    this.composer.addPass(this.gtaoComposerPass);
     this.composer.addPass(this.depthFogComposerPass);
     this.composer.addPass(this.lensFlareComposerPass);
     this.composer.addPass(this.motionBlurComposerPass);
@@ -357,7 +425,17 @@ export class RenderPipeline {
     const fxaaEnabled = this.resolveEffectiveFxaa(preset.msaaSamples, preset.postProcessFxaa);
     this.bloomFxaaPass.setParams({ fxaaEnabled });
     this.fxaaComposerPass.enabled = fxaaEnabled || this.bloomFxaaPass.hasFilmGrain();
+    this.gtaoPass.setQuality(quality, this.sceneRenderTarget.width, this.sceneRenderTarget.height);
+    this.gtaoComposerPass.enabled = this.gtaoPass.isEffectivelyEnabled(quality);
     return { msaaSamples: this.activeMsaaSamples, fxaaEnabled };
+  }
+
+  public getGtaoDiagnostics(): GtaoDiagnostics {
+    return this.gtaoPass.getDiagnostics();
+  }
+
+  public setGtaoOutputMode(mode: GtaoOutputMode): void {
+    this.gtaoPass.setOutputMode(mode);
   }
 
   public getActiveMsaaSamples(): number {
@@ -374,6 +452,7 @@ export class RenderPipeline {
 
   public getPostProcessCompileTargets(): Array<{ name: string; material: THREE.ShaderMaterial }> {
     return [
+      ...this.gtaoPass.getCompileTargets(),
       { name: "DepthFog", material: this.depthFogPass.material },
       { name: "LensFlare", material: this.lensFlarePass.material },
       { name: "MotionBlur", material: this.motionBlurPass.material },
@@ -622,10 +701,12 @@ export class RenderPipeline {
     this.lensFlarePass.material.uniforms.uCameraFar.value = camera.far;
 
     const activePreset = getGraphicsQualityPreset(quality);
+    const shouldRunGtaoPass = isTitleScreenDismissed && this.gtaoPass.isEffectivelyEnabled(quality);
     const shouldRunLensFlarePass = isTitleScreenDismissed && activePreset.postProcessLensFlare;
     const isWalkMode = cameraMode === "walk";
     const shouldRunMotionBlurPass = isTitleScreenDismissed && motionBlurEnabled && !isWalkMode;
-    const canRenderDirectlyToScreen = !shouldRunLensFlarePass && !shouldRunMotionBlurPass;
+    const canRenderDirectlyToScreen =
+      !shouldRunGtaoPass && !shouldRunLensFlarePass && !shouldRunMotionBlurPass;
 
     const savedRendererExposure = this.renderer.toneMappingExposure;
     this.renderer.toneMappingExposure = exposure;
@@ -667,6 +748,9 @@ export class RenderPipeline {
 
     this.scenePass.scene = scene;
     this.scenePass.camera = camera;
+    this.gtaoComposerPass.scene = scene;
+    this.gtaoComposerPass.camera = camera;
+    this.gtaoComposerPass.enabled = shouldRunGtaoPass;
     this.lensFlareComposerPass.enabled = isLensFlareActive;
     this.motionBlurComposerPass.enabled = isMotionBlurActive;
     this.fxaaComposerPass.enabled =
@@ -677,6 +761,8 @@ export class RenderPipeline {
     } finally {
       this.scenePass.scene = null;
       this.scenePass.camera = null;
+      this.gtaoComposerPass.scene = null;
+      this.gtaoComposerPass.camera = null;
       const shouldRestoreExposure =
         this.bloomFxaaPass.isAutoExposureEnabled() ||
         (params.exposure !== undefined && savedRendererExposure !== exposure);
@@ -687,6 +773,7 @@ export class RenderPipeline {
   }
 
   public dispose(): void {
+    this.gtaoPass.dispose();
     this.depthFogPass.dispose();
     this.lensFlarePass.dispose();
     this.motionBlurPass.dispose();
