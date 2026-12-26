@@ -260,6 +260,7 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     const outputDisposeSpy = vi.spyOn(pipeline.outputPass, "dispose");
     const lutDisposeSpy = vi.spyOn(pipeline.colorGradingLutPass, "dispose");
     const filmFinishDisposeSpy = vi.spyOn(pipeline.filmFinishPass, "dispose");
+    const planarReflectionDisposeSpy = vi.spyOn(pipeline.planarRoadReflection, "dispose");
     const composerDisposeSpy = vi.spyOn(pipeline.composer, "dispose");
 
     pipeline.dispose();
@@ -271,6 +272,7 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     expect(outputDisposeSpy).toHaveBeenCalledTimes(1);
     expect(lutDisposeSpy).toHaveBeenCalledTimes(1);
     expect(filmFinishDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(planarReflectionDisposeSpy).toHaveBeenCalledTimes(1);
     expect(composerDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -414,5 +416,76 @@ describe("RenderPipeline - EffectComposer HalfFloat・WebGL2 MSAA・単一 Outpu
     // 4. Enoshima トライプラナー地形シェーダーで SRGBColorSpace テクスチャへ二重 pow(2.2) デコードを行わないこと
     expect(enoshimaIslandBuilderRaw).not.toContain("enoCliff = pow(max(enoCliff");
     expect(enoshimaIslandBuilderRaw).not.toContain("enoSand = pow(max(enoSand");
+  });
+
+  it("雨天時（wetness > 0.02）のみ路面 1 平面 Planar Reflection を先行実行し、晴天時および Low プリセットでは完全バイパスすることを保証する", () => {
+    const { renderer, renderCalls } = createMockRenderer({ isWebGL2: true, maxSamples: 4 });
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+    camera.position.set(0, 2.2, 8);
+    camera.lookAt(0, 1.5, -20);
+    camera.updateMatrixWorld();
+
+    const scene = new THREE.Scene();
+    const pipeline = new RenderPipeline(renderer, camera, 1280, 720, "high");
+
+    // 1. 晴天・乾燥（wetness = 0）: 反射 RT は未作成・追加シーン描画 0
+    renderCalls.length = 0;
+    pipeline.render({
+      scene,
+      camera,
+      quality: "high",
+      isTitleScreenDismissed: true,
+      motionBlurEnabled: false,
+      speedKmh: 0,
+      cameraMode: "chase",
+      wetness: 0.0,
+      groundPlaneY: 0.0,
+    });
+    expect(pipeline.getPlanarReflectionDiagnostics().activeLastFrame).toBe(false);
+    expect(pipeline.planarRoadReflection.getRenderTarget()).toBeNull();
+    const drySceneDraws = renderCalls.filter((c) => c.scene === scene);
+    expect(drySceneDraws).toHaveLength(1);
+
+    // 2. 雨天（wetness = 1.0）High: 半解像度 640×360 へ 1 回だけ先行反射描画 → メイン描画
+    renderCalls.length = 0;
+    pipeline.render({
+      scene,
+      camera,
+      quality: "high",
+      isTitleScreenDismissed: true,
+      motionBlurEnabled: false,
+      speedKmh: 0,
+      cameraMode: "chase",
+      wetness: 1.0,
+      groundPlaneY: 0.0,
+    });
+    const highDiag = pipeline.getPlanarReflectionDiagnostics();
+    expect(highDiag.activeLastFrame).toBe(true);
+    expect(highDiag.renderTargetWidth).toBe(640);
+    expect(highDiag.renderTargetHeight).toBe(360);
+    const rainSceneDraws = renderCalls.filter((c) => c.scene === scene);
+    expect(rainSceneDraws).toHaveLength(2);
+    expect(rainSceneDraws[0]?.target).toBe(pipeline.planarRoadReflection.getRenderTarget());
+    expect(rainSceneDraws[1]?.target).toBe(pipeline.sceneRenderTarget);
+    // 重複 updateMatrixWorld 排除後に scene.matrixWorldAutoUpdate が元の true へ必ず復元されること
+    expect(scene.matrixWorldAutoUpdate).toBe(true);
+
+    // 3. Low プリセット: 雨天でも反射スキップ（メイン直接描画 1 回のみ）
+    renderCalls.length = 0;
+    pipeline.render({
+      scene,
+      camera,
+      quality: "low",
+      isTitleScreenDismissed: true,
+      motionBlurEnabled: false,
+      speedKmh: 0,
+      cameraMode: "chase",
+      wetness: 1.0,
+      groundPlaneY: 0.0,
+    });
+    expect(pipeline.getPlanarReflectionDiagnostics().activeLastFrame).toBe(false);
+    expect(renderCalls).toHaveLength(1);
+
+    pipeline.dispose();
   });
 });

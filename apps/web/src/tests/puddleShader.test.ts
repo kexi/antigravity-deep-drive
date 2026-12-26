@@ -71,6 +71,7 @@ describe("PuddleMaterial & JapaneseRoadMaterial - Physically Based Puddles, Ripp
           #include <normal_fragment_maps>
           #include <roughnessmap_fragment>
           #include <metalnessmap_fragment>
+          #include <lights_fragment_end>
         }
       `,
     };
@@ -94,12 +95,17 @@ describe("PuddleMaterial & JapaneseRoadMaterial - Physically Based Puddles, Ripp
     const hasEnvReflection = mockShader.fragmentShader.includes("calculatePuddleEnvReflection");
     const hasPuddleNoise = mockShader.fragmentShader.includes("puddleFbm");
     const hasNormalModulation = mockShader.fragmentShader.includes("perturbedN");
-    const hasRoughnessMirroring = mockShader.fragmentShader.includes(
-      "roughnessFactor = mix(wetAsphaltRoughness, 0.02, puddleCore)",
-    );
-    const hasEmissivePlanarMirror = mockShader.fragmentShader.includes(
-      "totalEmissiveRadiance += puddleEnvReflection * puddleCore",
-    );
+    const hasRoughnessMirroring =
+      mockShader.fragmentShader.includes(
+        "mix(dryRoughness, 0.38, uRainWetness * puddleDistFade)",
+      ) &&
+      mockShader.fragmentShader.includes("float puddleTargetRoughness = 0.08 + 0.04") &&
+      mockShader.fragmentShader.includes(
+        "roughnessFactor = mix(wetAsphaltRoughness, puddleTargetRoughness, puddleCore)",
+      );
+    const hasPlanarReflectionBlend =
+      mockShader.fragmentShader.includes("samplePlanarRoadReflection") &&
+      mockShader.fragmentShader.includes("reflectedLight.indirectSpecular");
     const hasCloudProjection = mockShader.fragmentShader.includes("skyCloudUv");
 
     expect(hasRippleFunction).toBe(true);
@@ -108,9 +114,9 @@ describe("PuddleMaterial & JapaneseRoadMaterial - Physically Based Puddles, Ripp
     expect(hasPuddleNoise).toBe(true);
     expect(hasNormalModulation).toBe(true);
     expect(hasRoughnessMirroring).toBe(true);
-    expect(hasEmissivePlanarMirror).toBe(true);
+    expect(hasPlanarReflectionBlend).toBe(true);
     expect(hasCloudProjection).toBe(true);
-    expect(puddleMat.customProgramCacheKey()).toBe("puddle-planar-mirror-unified-v6");
+    expect(puddleMat.customProgramCacheKey()).toBe("puddle-planar-mirror-unified-v7");
     const puddleHashBody =
       mockShader.fragmentShader.match(/vec2 puddleHash2D\([^)]*\)\s*\{[^}]*\}/)?.[0] ?? "";
     expect(puddleHashBody.length).toBeGreaterThan(0);
@@ -145,6 +151,7 @@ describe("PuddleMaterial & JapaneseRoadMaterial - Physically Based Puddles, Ripp
           #include <normal_fragment_maps>
           #include <roughnessmap_fragment>
           #include <metalnessmap_fragment>
+          #include <lights_fragment_end>
         }
       `,
     };
@@ -158,9 +165,11 @@ describe("PuddleMaterial & JapaneseRoadMaterial - Physically Based Puddles, Ripp
     const hasRoadPuddleReflection = mockShader.fragmentShader.includes(
       "calculateRoadPuddleReflection",
     );
-    const hasRoadEmissiveMirror = mockShader.fragmentShader.includes(
-      "totalEmissiveRadiance += roadPuddleRefl * puddle",
-    );
+    const hasRoadPlanarReflection =
+      mockShader.fragmentShader.includes("samplePlanarRoadReflection") &&
+      mockShader.fragmentShader.includes("reflectedLight.indirectSpecular") &&
+      mockShader.fragmentShader.includes("float puddleTargetRough = 0.07 + 0.04") &&
+      mockShader.fragmentShader.includes("mix(roughnessFactor, 0.36");
     const hasMultiScaleSampling =
       mockShader.fragmentShader.includes("coordFine") &&
       mockShader.fragmentShader.includes("coordCoarse") &&
@@ -178,13 +187,13 @@ describe("PuddleMaterial & JapaneseRoadMaterial - Physically Based Puddles, Ripp
 
     expect(hasWheelRutBasin).toBe(true);
     expect(hasRoadPuddleReflection).toBe(true);
-    expect(hasRoadEmissiveMirror).toBe(true);
+    expect(hasRoadPlanarReflection).toBe(true);
     expect(hasMultiScaleSampling).toBe(true);
     expect(hasUpwardBumpNormal).toBe(true);
     expect(hasLongRangePuddleNormal).toBe(true);
     expect(hasMeniscusRing).toBe(true);
     expect(hasZeroRippleWhenNotRaining).toBe(true);
-    expect(roadMat.customProgramCacheKey()).toBe("japanese-road-mat-3d-unified-v7");
+    expect(roadMat.customProgramCacheKey()).toBe("japanese-road-mat-3d-unified-v8");
     const roadHashBody =
       mockShader.fragmentShader.match(/vec2 roadHash2D\([^)]*\)\s*\{[^}]*\}/)?.[0] ?? "";
     expect(roadHashBody.length).toBeGreaterThan(0);

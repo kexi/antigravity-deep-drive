@@ -2,6 +2,11 @@ import * as THREE from "three";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
 import type { SidewalkPavingStyle } from "../roads/types";
 import type { GraphicsQuality } from "../types";
+import {
+  PLANAR_ROAD_REFLECTION_GLSL_HELPERS,
+  WET_ROAD_PBR_COEFFICIENTS,
+  bindSharedPlanarReflectionUniforms,
+} from "./planarRoadReflection";
 
 export interface PuddleShaderOptions {
   baseColor?: number;
@@ -116,7 +121,9 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
     };
     this.uPavingDetailLevel = PuddleMaterial.sharedPavingDetailLevel;
     this.uSidewalkPavingMode = { value: pavingModeMap[pavingStyle] };
-    this.customProgramCacheKey = () => "puddle-planar-mirror-unified-v6";
+    this.customProgramCacheKey = () => "puddle-planar-mirror-unified-v7";
+
+    const puddleWetCoeffs = WET_ROAD_PBR_COEFFICIENTS.puddleMaterial;
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uRainWetness = this.uRainWetness;
@@ -133,6 +140,7 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.uPavingVariation2D = this.uPavingVariation2D;
       shader.uniforms.uPavingDetailLevel = this.uPavingDetailLevel;
       shader.uniforms.uSidewalkPavingMode = this.uSidewalkPavingMode;
+      bindSharedPlanarReflectionUniforms(shader.uniforms);
 
       // 頂点シェーダー: ワールド座標・舗装メートルUVの伝達
       shader.vertexShader = shader.vertexShader.replace(
@@ -174,6 +182,7 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
         uniform int uSidewalkPavingMode;
         varying vec3 vWorldPosition;
         varying vec2 vPavingUv;
+        ${PLANAR_ROAD_REFLECTION_GLSL_HELPERS}
 
         // 非三角関数 ALU ハッシュ（40km 座標系での浮動小数点精度バンディング解消＋sin 撤廃による高速化）
         vec2 puddleHash2D(vec2 p) {
@@ -481,13 +490,15 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
         #include <metalnessmap_fragment>
         roughnessFactor = clamp(roughnessFactor + pavingRoughBlendDelta, 0.18, 0.96);
         float cachedPuddleCore = 0.0;
+        float cachedPuddleDistFade = 0.0;
         vec3 cachedPuddleRippleN = vec3(0.0, 0.0, 1.0);
         if (uSidewalkPavingMode > 0 && uRainWetness > 0.01 && pavingCamDist < 58.0) {
-          diffuseColor.rgb *= mix(1.0, 0.65, sidewalkPaving.y * clamp(uRainWetness, 0.0, 1.0));
-          roughnessFactor = clamp(roughnessFactor + sidewalkPaving.y * 0.14, 0.1, 0.96);
+          diffuseColor.rgb *= mix(1.0, 0.72, sidewalkPaving.y * clamp(uRainWetness, 0.0, 1.0));
+          roughnessFactor = clamp(roughnessFactor + sidewalkPaving.y * 0.12, 0.1, 0.96);
         }
         if (uRainWetness > 0.01 && pavingCamDist < 175.0) {
           float puddleDistFade = 1.0 - smoothstep(125.0, 175.0, pavingCamDist);
+          cachedPuddleDistFade = puddleDistFade;
           float pNoise = samplePuddleBasin(vWorldPosition.xz, pavingCamDist);
           float effectiveThreshold = uPuddleThreshold - uRainWetness * 0.08;
 
@@ -499,27 +510,25 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           // 水際メニスカスリング（表面張力による境界の濃い縁取り）
           float meniscusRing = wetEdge * (1.0 - puddleCore);
 
-          // 1. カラー変調: 濡れ縁で石材・アスファルトが濃く暗くなり、水たまり内部は下地を減衰させて鏡面反射を主役にする
-          float darkeningFactor = mix(1.0, 0.36, wetEdge * clamp(uRainWetness * 1.2, 0.0, 1.0));
-          diffuseColor.rgb *= darkeningFactor;
-          diffuseColor.rgb *= mix(1.0, 0.18, puddleCore);
-          diffuseColor.rgb *= (1.0 - meniscusRing * 0.28);
+          // 1. 実測ベースカラー暗化（PR6）: 一般湿潤 38% 暗化（×0.62）、濡れ縁追加 ×0.86（合計 47%）、水たまり追加 ×0.85（合計 50%）
+          diffuseColor.rgb *= mix(1.0, ${puddleWetCoeffs.dampAlbedoMultiplier.toFixed(2)}, uRainWetness * puddleDistFade);
+          diffuseColor.rgb *= mix(1.0, ${puddleWetCoeffs.wetEdgeAdditionalMultiplier.toFixed(2)}, wetEdge * clamp(uRainWetness, 0.0, 1.0));
+          diffuseColor.rgb *= mix(1.0, ${puddleWetCoeffs.puddleAdditionalAlbedoMultiplier.toFixed(2)}, puddleCore);
+          diffuseColor.rgb *= (1.0 - meniscusRing * ${puddleWetCoeffs.meniscusDarken.toFixed(2)});
 
-          // 2. 粗さ (Roughness): 水たまり内部はほぼ完全な鏡面 (0.02)
+          // 2. 実測ベース粗さ (Roughness): 湿り 0.38（目安 0.30〜0.50）、水たまり 0.08〜0.12（目安 0.05〜0.15）
           float dryRoughness = roughnessFactor;
-          float wetAsphaltRoughness = mix(dryRoughness, 0.24, uRainWetness * puddleDistFade);
-          roughnessFactor = mix(wetAsphaltRoughness, 0.02, puddleCore);
+          float wetAsphaltRoughness = mix(dryRoughness, ${puddleWetCoeffs.dampRoughness.toFixed(2)}, uRainWetness * puddleDistFade);
+          float puddleTargetRoughness = ${puddleWetCoeffs.puddleRoughnessBase.toFixed(2)} + ${puddleWetCoeffs.puddleRoughnessRippleBoost.toFixed(2)} * clamp(uRippleIntensity * uRainWetness, 0.0, 1.0);
+          roughnessFactor = mix(wetAsphaltRoughness, puddleTargetRoughness, puddleCore);
 
-          // 3. メタルネス (Metalness / Reflectivity): フレネル鏡面反射を強化
-          metalnessFactor = mix(metalnessFactor, 0.84, puddleCore * 0.94);
+          // 3. 誘電体水膜として metalness を 0.04 へ正規化（旧 0.84 の非物理鏡面化を撤廃）
+          metalnessFactor = mix(metalnessFactor, ${puddleWetCoeffs.puddleMetalness.toFixed(2)}, puddleCore);
 
-          // 4. 解析的平面鏡面反射: 空・太陽・都市ビル群・街灯ネオンの映り込みを加算（波紋法線もここで1回だけ算出）
+          // 4. 水たまり波紋法線のキャッシュ評価（Planar UV 歪みおよび法線平坦化で共有）
           if (puddleCore > 0.01) {
             float rippleLod = 1.0 - smoothstep(55.0, 115.0, pavingCamDist);
             cachedPuddleRippleN = calculateRainRipples(vWorldPosition.xz, uTime, (uRainWetness * uRippleIntensity) * rippleLod);
-            vec3 puddleWorldN = normalize(vec3(cachedPuddleRippleN.x * 0.72, cachedPuddleRippleN.z, cachedPuddleRippleN.y * 0.72));
-            vec3 puddleEnvReflection = clamp(calculatePuddleEnvReflection(vWorldPosition, puddleWorldN, puddleCore), vec3(0.0), vec3(1.50));
-            totalEmissiveRadiance += puddleEnvReflection * puddleCore;
           }
         }
         `,
@@ -542,6 +551,72 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
           float isPuddleArea = cachedPuddleCore * normalDistFade;
           vec3 perturbedN = vec3(cachedPuddleRippleN.x, cachedPuddleRippleN.z, cachedPuddleRippleN.y);
           normal = normalize(mix(normal, normalize(mat3(viewMatrix) * perturbedN), isPuddleArea * 0.95));
+        }
+        `,
+      );
+
+      // 単一平面 Planar Reflection を歩道・広場の水たまりマスクへ Schlick フレネルで合成（IBL 二重加算防止）
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <lights_fragment_end>",
+        /* glsl */ `
+        #include <lights_fragment_end>
+
+        if (uRainWetness > 0.01 && pavingCamDist < 175.0) {
+          float puddleNoV = clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0);
+          float pOmv = 1.0 - puddleNoV;
+          float pOmv2 = pOmv * pOmv;
+          float waterFresnel = 0.02 + 0.98 * (pOmv2 * pOmv2 * pOmv);
+
+          float planarPuddleWeight = 0.0;
+          float dampPlanarBlend = 0.0;
+          if (uPlanarReflectionStrength > 0.001) {
+            if (cachedPuddleCore > 0.01) {
+              float distortScale = 0.024 + 0.016 * clamp(uRippleIntensity, 0.0, 1.0);
+              float puddleBlurPx = mix(0.0, 0.85, clamp(uRippleIntensity, 0.0, 1.0));
+              vec4 planarPuddle = samplePlanarRoadReflection(vWorldPosition, cachedPuddleRippleN.xy, distortScale, puddleBlurPx, pavingCamDist);
+              planarPuddleWeight = planarPuddle.a * cachedPuddleDistFade;
+              if (planarPuddleWeight > 0.001) {
+                float puddleBlend = cachedPuddleCore * planarPuddleWeight;
+                float puddleReflGain = mix(0.10, 1.0, waterFresnel) * (0.88 + 0.12 * cachedPuddleCore);
+                reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, planarPuddle.rgb * puddleReflGain, puddleBlend);
+              }
+            }
+
+            float dampMask = uRainWetness * (1.0 - cachedPuddleCore) * cachedPuddleDistFade;
+            if (dampMask > 0.02 && pavingCamDist < 100.0) {
+              float dampDistFade = 1.0 - smoothstep(60.0, 100.0, pavingCamDist);
+              vec4 planarDamp = samplePlanarRoadReflection(vWorldPosition, vec2(0.0), 0.0, 2.8, pavingCamDist);
+              dampPlanarBlend = dampMask * dampDistFade * planarDamp.a * 0.20;
+              if (dampPlanarBlend > 0.001) {
+                float dampRoughAtten = clamp(1.0 - roughnessFactor * 0.65, 0.2, 0.85);
+                reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, planarDamp.rgb * waterFresnel * dampRoughAtten, dampPlanarBlend);
+              }
+            }
+          }
+
+          if (cachedPuddleCore > 0.01) {
+            float rippleTilt = length(cachedPuddleRippleN.xy);
+            vec3 rippleEdgeSparkle = mix(uSkyHorizonColor, vec3(0.90, 0.96, 1.0), 0.55)
+              * smoothstep(0.02, 0.20, rippleTilt)
+              * (0.05 + 0.14 * clamp(uRippleIntensity, 0.0, 1.0));
+            reflectedLight.indirectSpecular += rippleEdgeSparkle * cachedPuddleCore * cachedPuddleDistFade;
+
+            float fallbackMask = cachedPuddleCore * (1.0 - planarPuddleWeight);
+            if (fallbackMask > 0.01) {
+              vec3 puddleWorldN = normalize(vec3(cachedPuddleRippleN.x * 0.72, cachedPuddleRippleN.z, cachedPuddleRippleN.y * 0.72));
+              vec3 puddleEnvReflection = clamp(calculatePuddleEnvReflection(vWorldPosition, puddleWorldN, cachedPuddleCore), vec3(0.0), vec3(1.25));
+              reflectedLight.indirectSpecular = mix(
+                reflectedLight.indirectSpecular,
+                puddleEnvReflection * mix(0.25, 0.95, waterFresnel),
+                fallbackMask
+              );
+            }
+          }
+
+          float reflectedFraction = clamp(cachedPuddleCore * waterFresnel * 0.65 + dampPlanarBlend * waterFresnel * 0.35, 0.0, 0.72);
+          float diffuseEnergyKeep = 1.0 - reflectedFraction;
+          reflectedLight.directDiffuse *= diffuseEnergyKeep;
+          reflectedLight.indirectDiffuse *= diffuseEnergyKeep;
         }
         `,
       );

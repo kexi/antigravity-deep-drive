@@ -1,6 +1,11 @@
 import * as THREE from "three";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
 import type { PuddleEnvironmentSyncParams } from "../shaders/puddleShader";
+import {
+  PLANAR_ROAD_REFLECTION_GLSL_HELPERS,
+  WET_ROAD_PBR_COEFFICIENTS,
+  bindSharedPlanarReflectionUniforms,
+} from "../shaders/planarRoadReflection";
 import type { GraphicsQuality } from "../types";
 
 /**
@@ -123,7 +128,9 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
     this.uIsIntersection = { value: isIntersection ? 1.0 : 0.0 };
     this.uIsIntersectionPad = { value: isIntersectionPad ? 1.0 : 0.0 };
     this.uRoadWidth = { value: options.roadWidth ?? 15.0 };
-    this.customProgramCacheKey = () => "japanese-road-mat-3d-unified-v7";
+    this.customProgramCacheKey = () => "japanese-road-mat-3d-unified-v8";
+
+    const roadWetCoeffs = WET_ROAD_PBR_COEFFICIENTS.japaneseRoad;
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uRainWetness = this.uRainWetness;
@@ -141,6 +148,7 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.uIsIntersection = this.uIsIntersection;
       shader.uniforms.uIsIntersectionPad = this.uIsIntersectionPad;
       shader.uniforms.uRoadWidth = this.uRoadWidth;
+      bindSharedPlanarReflectionUniforms(shader.uniforms);
 
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
@@ -185,6 +193,7 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         varying vec3 vWorldPos;
         varying vec3 vLocalRoadPos;
         varying vec2 vRoadUv;
+        ${PLANAR_ROAD_REFLECTION_GLSL_HELPERS}
 
         // 非三角関数 ALU ハッシュ（40km 座標系での浮動小数点精度バンディング解消＋sin 撤廃による高速化）
         vec2 roadHash2D(vec2 p) {
@@ -718,11 +727,13 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         float grainSparkleMask = (0.22 + 0.38 * aggregateContrast + silicaChip * 0.45) * (1.0 - poreCrevice * 0.62) * 0.45;
         vec3 dryAggregateSheen = clamp((skySheenColor * 0.18 + uSunColor * microSunGlint * 0.22) * microFresnel * grainSparkleMask, vec3(0.0), vec3(0.22));
 
-        // Aチャンネル + 轍（Wheel Ruts）: 3D水たまり深度（凹部に水が溜まり、周囲に濡れ縁、内部は鏡面反射に変化）
+        // Aチャンネル + 轍（Wheel Ruts）: 3D水たまり深度（凹部に水が溜まり、周囲に濡れ縁、内部は実景平面反射へ）
         float puddleCoreMask = 0.0;
+        float cachedRoadDistanceFade = 0.0;
         vec3 puddleRippleVec = vec3(0.0, 0.0, 1.0);
         if (uRainWetness > 0.01 && roadCamDist < 185.0) {
           float distanceFade = 1.0 - smoothstep(130.0, 185.0, roadCamDist);
+          cachedRoadDistanceFade = distanceFade;
           float basinDepth = sampleRoadPuddleBasin(vWorldPos, vLocalRoadPos, roadLatX, roadLongZ, voxelMacro.a, crackDarkness, roadCamDist);
           float threshold = 0.58 - uRainWetness * 0.10;
 
@@ -733,29 +744,111 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
           float meniscusRing = wetRim * (1.0 - puddle);
           puddleCoreMask = puddle;
 
-          // 濡れたアスファルトのしっとりとした色調変化（水たまり内部は下地アスファルトを強く減衰させ鏡面反射を際立たせる）
-          diffuseColor.rgb *= mix(1.0, 0.38, uRainWetness * distanceFade);
-          diffuseColor.rgb *= (1.0 - meniscusRing * 0.28);
-          diffuseColor.rgb *= mix(1.0, 0.18, puddle);
+          // 実測ベース係数（PR6）:
+          // - 湿りアスファルト albedo: 44% 暗化（×0.56、目安 30〜50%）、水たまり追加 ×0.84（合計 ~53% 暗化）、メニスカス縁 -14%
+          // - 湿りアスファルト roughness: 0.36（目安 0.30〜0.50）、水たまり roughness: 0.07〜0.11（目安 0.05〜0.15）
+          // - 水は誘電体（IOR 1.333）のため metalness を 0.04 へ正規化（旧 0.86 の非物理鏡面化を撤廃）
+          diffuseColor.rgb *= mix(1.0, ${roadWetCoeffs.dampAlbedoMultiplier.toFixed(2)}, uRainWetness * distanceFade);
+          diffuseColor.rgb *= (1.0 - meniscusRing * ${roadWetCoeffs.meniscusDarken.toFixed(2)});
+          diffuseColor.rgb *= mix(1.0, ${roadWetCoeffs.puddleAdditionalAlbedoMultiplier.toFixed(2)}, puddle);
 
-          roughnessFactor = mix(roughnessFactor, 0.015, puddle); // 水たまり完全鏡面化
-          roughnessFactor = mix(roughnessFactor, 0.26, uRainWetness * (1.0 - puddle) * distanceFade);
-          metalnessFactor = mix(metalnessFactor, 0.86, puddle * 0.94);
+          float puddleTargetRough = ${roadWetCoeffs.puddleRoughnessBase.toFixed(2)} + ${roadWetCoeffs.puddleRoughnessRippleBoost.toFixed(2)} * clamp(uRippleIntensity * uRainWetness, 0.0, 1.0);
+          roughnessFactor = mix(roughnessFactor, ${roadWetCoeffs.dampRoughness.toFixed(2)}, uRainWetness * (1.0 - puddle) * distanceFade);
+          roughnessFactor = mix(roughnessFactor, puddleTargetRough, puddle);
+          metalnessFactor = mix(metalnessFactor, ${roadWetCoeffs.puddleMetalness.toFixed(2)}, puddle);
 
-          // 湿潤アスファルト被膜（非水たまり部）の3D骨材マイクロファセット光沢
+          // 湿潤アスファルト被膜（非水たまり部）の微細な骨材光沢
           float dampFilmFactor = uRainWetness * (1.0 - puddle);
-          totalEmissiveRadiance += clamp(dryAggregateSheen * (1.0 + dampFilmFactor * 1.25) * (1.0 - puddle * 0.90), vec3(0.0), vec3(0.55));
+          totalEmissiveRadiance += clamp(dryAggregateSheen * (1.0 + dampFilmFactor * 0.65) * (1.0 - puddle * 0.95), vec3(0.0), vec3(0.30));
 
-          // 水たまり表面の解析的平面鏡面反射を加算（降雨時のみ同心円着水波紋を評価し、雨上がり晴天時は穏やかな鏡面にする）
+          // 降雨時のみ同心円着水波紋を評価し、雨上がり晴天時は穏やかな微風さざ波にする
           if (puddle > 0.01) {
             float rippleLod = 1.0 - smoothstep(55.0, 115.0, roadCamDist);
             puddleRippleVec = calculatePuddleRipples(vWorldPos.xz, uTime, (uRainWetness * uRippleIntensity) * rippleLod);
-            vec3 puddleWorldN = normalize(vec3(puddleRippleVec.x * 0.72, puddleRippleVec.z, puddleRippleVec.y * 0.72));
-            vec3 roadPuddleRefl = clamp(calculateRoadPuddleReflection(vWorldPos, vLocalRoadPos, roadLatX, roadLongZ, puddleWorldN, puddle), vec3(0.0), vec3(1.55));
-            totalEmissiveRadiance += roadPuddleRefl * puddle;
           }
         } else {
           totalEmissiveRadiance += dryAggregateSheen;
+        }
+        `,
+      );
+
+      // 間接鏡面項 (`reflectedLight.indirectSpecular`) へ単一平面 Planar Reflection を水たまりマスク連動でブレンド
+      // Why lights_fragment_end で indirectSpecular を置換するか:
+      // PR2 の PMREM IBL 反射と Planar Reflection が二重加算されて白飛びするのを防ぎつつ、
+      // 太陽光・ヘッドライト・街灯の directSpecular と物理エネルギー保存を両立させるため。
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <lights_fragment_end>",
+        /* glsl */ `
+        #include <lights_fragment_end>
+
+        if (uRainWetness > 0.01 && roadCamDist < 185.0) {
+          float roadNoV = clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0);
+          float rOmv = 1.0 - roadNoV;
+          float rOmv2 = rOmv * rOmv;
+          // 水の物理 Schlick フレネル (IOR = 1.333, F0 = 0.020)
+          float waterFresnel = 0.02 + 0.98 * (rOmv2 * rOmv2 * rOmv);
+
+          float planarPuddleWeight = 0.0;
+          float dampPlanarBlend = 0.0;
+          if (uPlanarReflectionStrength > 0.001) {
+            if (puddleCoreMask > 0.01) {
+              float distortScale = 0.024 + 0.016 * clamp(uRippleIntensity, 0.0, 1.0);
+              float puddleBlurPx = mix(0.0, 0.85, clamp(uRippleIntensity, 0.0, 1.0));
+              vec4 planarPuddle = samplePlanarRoadReflection(vWorldPos, puddleRippleVec.xy, distortScale, puddleBlurPx, roadCamDist);
+              planarPuddleWeight = planarPuddle.a * cachedRoadDistanceFade;
+              if (planarPuddleWeight > 0.001) {
+                float puddleBlend = puddleCoreMask * planarPuddleWeight;
+                // 水たまり内部の鏡面反射（垂直近傍でも浅い反射感を残しつつグレージング角で鮮明化）
+                float puddleReflGain = mix(0.10, 1.0, waterFresnel) * (0.88 + 0.12 * puddleCoreMask);
+                vec3 planarSpec = planarPuddle.rgb * puddleReflGain;
+                reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, planarSpec, puddleBlend);
+              }
+            }
+
+            // 湿潤アスファルト膜（非水たまり部）へのソフトブラー実景映り込み（過剰鏡面化を抑えた控えめな光沢）
+            float dampMask = uRainWetness * (1.0 - puddleCoreMask) * cachedRoadDistanceFade;
+            if (dampMask > 0.02 && roadCamDist < 110.0) {
+              float dampDistFade = 1.0 - smoothstep(65.0, 110.0, roadCamDist);
+              vec4 planarDamp = samplePlanarRoadReflection(vWorldPos, vec2(0.0), 0.0, 2.8, roadCamDist);
+              dampPlanarBlend = dampMask * dampDistFade * planarDamp.a * 0.24;
+              if (dampPlanarBlend > 0.001) {
+                float dampRoughAtten = clamp(1.0 - roughnessFactor * 0.65, 0.2, 0.85);
+                vec3 dampSpec = planarDamp.rgb * waterFresnel * dampRoughAtten;
+                reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, dampSpec, dampPlanarBlend);
+              }
+            }
+          }
+
+          // 波紋傾斜の微細ハイライト（降雨リップル視認性維持）
+          if (puddleCoreMask > 0.01) {
+            float rippleSlope = length(puddleRippleVec.xy);
+            vec3 rippleSparkle = mix(uSkyHorizonColor, vec3(0.92, 0.97, 1.0), 0.55)
+              * smoothstep(0.02, 0.20, rippleSlope)
+              * (0.05 + 0.14 * clamp(uRippleIntensity, 0.0, 1.0));
+            reflectedLight.indirectSpecular += rippleSparkle * puddleCoreMask * cachedRoadDistanceFade;
+
+            // フォールバック（Low プリセット / UV 画面端 / 渋谷急坂遠方の平面高さズレ帯のみ）
+            float fallbackMask = puddleCoreMask * (1.0 - planarPuddleWeight);
+            if (fallbackMask > 0.01) {
+              vec3 puddleWorldN = normalize(vec3(puddleRippleVec.x * 0.72, puddleRippleVec.z, puddleRippleVec.y * 0.72));
+              vec3 fallbackRefl = clamp(
+                calculateRoadPuddleReflection(vWorldPos, vLocalRoadPos, roadLatX, roadLongZ, puddleWorldN, puddleCoreMask),
+                vec3(0.0),
+                vec3(1.25)
+              );
+              reflectedLight.indirectSpecular = mix(
+                reflectedLight.indirectSpecular,
+                fallbackRefl * mix(0.25, 0.95, waterFresnel),
+                fallbackMask
+              );
+            }
+          }
+
+          // エネルギー保存: 鏡面反射が奪う分だけ拡散反射を自然減衰
+          float reflectedFraction = clamp(puddleCoreMask * waterFresnel * 0.65 + dampPlanarBlend * waterFresnel * 0.35, 0.0, 0.72);
+          float diffuseEnergyKeep = 1.0 - reflectedFraction;
+          reflectedLight.directDiffuse *= diffuseEnergyKeep;
+          reflectedLight.indirectDiffuse *= diffuseEnergyKeep;
         }
         `,
       );

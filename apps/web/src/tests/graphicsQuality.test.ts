@@ -103,18 +103,27 @@ describe("GraphicsQuality - 三段階グラフィック品質プリセットと�
     expect(high.postProcessColorGrading).toBe(true);
     expect(high.postProcessFilmFinish).toBe(true);
     expect(high.filmFinishChromaticAberration).toBe(true);
+    expect(high.planarReflectionEnabled).toBe(true);
+    expect(high.planarReflectionScale).toBe(0.5);
+    expect(high.planarReflectionMaxFar).toBeGreaterThan(medium.planarReflectionMaxFar);
 
     expect(medium.postProcessLensFlare).toBe(true);
     expect(medium.postProcessMotionBlur).toBe(false);
     expect(medium.postProcessColorGrading).toBe(true);
     expect(medium.postProcessFilmFinish).toBe(true);
     expect(medium.filmFinishChromaticAberration).toBe(false);
+    expect(medium.planarReflectionEnabled).toBe(true);
+    expect(medium.planarReflectionScale).toBe(0.25);
+    expect(medium.planarReflectionMaxFar).toBeGreaterThan(0);
 
     expect(low.postProcessLensFlare).toBe(false);
     expect(low.postProcessMotionBlur).toBe(false);
     expect(low.postProcessColorGrading).toBe(false);
     expect(low.postProcessFilmFinish).toBe(false);
     expect(low.filmFinishChromaticAberration).toBe(false);
+    expect(low.planarReflectionEnabled).toBe(false);
+    expect(low.planarReflectionScale).toBe(0.0);
+    expect(low.planarReflectionMaxFar).toBe(0);
   });
 
   it("isGraphicsQuality / getGraphicsQualityPreset / getNextGraphicsQuality が正常値・巡回・不正値フォールバックを正しく処理することを保証する", () => {

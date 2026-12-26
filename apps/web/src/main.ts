@@ -2931,6 +2931,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
         isCoastalIbl: renderPipeline.isCoastalIblMode(),
         cameraMode: cameraController.mode,
         csm: renderPipeline.getCsmDiagnostics(),
+        planarReflection: renderPipeline.getPlanarReflectionDiagnostics(),
       }),
     },
     dev: {
@@ -2998,6 +2999,7 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   const reusableHeadlightPosR = new THREE.Vector3();
   const reusableVehicleForward = new THREE.Vector3();
   const reusableCameraForward = new THREE.Vector3();
+  const cockpitReflectionExcludeObjects: readonly THREE.Object3D[] = [carModel.group];
   const preStepPlayerVel = { x: 0, y: 0, z: 0 };
   let npcCollisionAudioCooldownSec = 0;
   let lastSpeedText = "";
@@ -3424,6 +3426,10 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     const currentExposure = weatherSystem.getCurrentExposure();
     renderer.toneMappingExposure = currentExposure;
 
+    // 路面 1 平面 Planar Reflection 用の足元標高（丸の内=0.0m、渋谷・江ノ島=現在地点の路面標高）
+    const activeRoadPlaneY = sampleWorldGroundY(activeFocusPos.x, activeFocusPos.z);
+    const shouldExcludeCarFromReflection = cameraController.mode === "cockpit" || isWalkMode;
+
     renderPipeline.render({
       scene,
       camera: cameraController.camera,
@@ -3435,6 +3441,10 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       exposure: currentExposure,
       dt,
       elapsedSec: currentTime * 0.001,
+      wetness: weatherSystem.wetness,
+      groundPlaneY: activeRoadPlaneY,
+      sky: weatherSystem.sky,
+      excludeObjects: shouldExcludeCarFromReflection ? cockpitReflectionExcludeObjects : undefined,
     });
 
     // HUD 更新

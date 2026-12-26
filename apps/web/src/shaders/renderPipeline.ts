@@ -21,8 +21,13 @@ import { FilmFinishPassController, type FilmFinishDiagnostics } from "./filmFini
 import { GtaoPassController, type GtaoDiagnostics, type GtaoOutputMode } from "./gtaoPass";
 import { LensFlarePass } from "./lensFlare";
 import { MotionBlurPass, type MotionBlurCameraMode } from "./motionBlur";
+import {
+  PlanarRoadReflectionController,
+  type PlanarRoadReflectionDiagnostics,
+} from "./planarRoadReflection";
 import { resolvePostProcessRenderTargetType, resolvePostProcessSamples } from "./postProcessUtils";
 import { SkyEnvironmentIbl, type SkyEnvironmentIblSyncResult } from "./skyEnvironmentIbl";
+import type { AtmosphericSky } from "./skyShader";
 
 export interface RenderPipelineFrameParams {
   scene: THREE.Scene;
@@ -37,6 +42,14 @@ export interface RenderPipelineFrameParams {
   dt?: number;
   /** ボディカム粒子ノイズ等のアニメーション用経過秒 [s] */
   elapsedSec?: number;
+  /** 路面湿潤度 (0..1)。0.02 超かつ品質プリセット有効時のみ路面 1 平面 Planar Reflection を実行 */
+  wetness?: number;
+  /** 単一反射平面のワールド標高 Y [m]（既定 0.0） */
+  groundPlaneY?: number;
+  /** 反射パス中の雲レイマーチステップ軽量化用スカイドーム参照 */
+  sky?: AtmosphericSky | null;
+  /** 反射パス中のみ一時除外するオブジェクト群（例: コックピット視点時の自車） */
+  excludeObjects?: readonly THREE.Object3D[];
 }
 
 /**
@@ -330,6 +343,7 @@ export class RenderPipeline {
   public readonly composer: EffectComposer;
   public readonly sceneRenderTarget: THREE.WebGLRenderTarget;
   public readonly csmSun: CsmSunController;
+  public readonly planarRoadReflection: PlanarRoadReflectionController;
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly camera: THREE.PerspectiveCamera;
@@ -393,6 +407,12 @@ export class RenderPipeline {
     });
     this.colorGradingLutPass = new ColorGradingLutPassController(renderer, initialQuality, "day");
     this.filmFinishPass = new FilmFinishPassController(initialQuality, "day");
+    this.planarRoadReflection = new PlanarRoadReflectionController(
+      renderer,
+      scaled.width,
+      scaled.height,
+      initialQuality,
+    );
 
     // Why EffectComposer の ping-pong RT を HalfFloat + samples: 0 にするか:
     // 3D ジオメトリのハードウェア MSAA は sceneRenderTarget (samples: 4) で解決済みであり、
@@ -504,7 +524,24 @@ export class RenderPipeline {
     this.colorGradingComposerPass.enabled = this.colorGradingLutPass.isEffectivelyEnabled(quality);
     this.filmFinishPass.setQuality(quality);
     this.filmFinishComposerPass.enabled = this.filmFinishPass.isEffectivelyEnabled(quality);
+    this.planarRoadReflection.setQuality(
+      quality,
+      this.sceneRenderTarget.width,
+      this.sceneRenderTarget.height,
+    );
     return { msaaSamples: this.activeMsaaSamples, fxaaEnabled };
+  }
+
+  public setPlanarReflectionEnabled(enabled: boolean): void {
+    this.planarRoadReflection.setUserEnabled(enabled);
+  }
+
+  public isPlanarReflectionEnabled(): boolean {
+    return this.planarRoadReflection.isUserEnabled();
+  }
+
+  public getPlanarReflectionDiagnostics(): PlanarRoadReflectionDiagnostics {
+    return this.planarRoadReflection.getDiagnostics();
   }
 
   public setColorGradingEnabled(enabled: boolean): void {
@@ -626,6 +663,7 @@ export class RenderPipeline {
     const scaled = computeScaledRenderDimensions(viewportWidth, viewportHeight, preset.renderScale);
     this.applyQualityAntiAliasing(quality);
     this.composer.setSize(scaled.width, scaled.height);
+    this.planarRoadReflection.setSize(scaled.width, scaled.height, quality);
     if (this.csmSun.isEnabled()) {
       this.csmSun.updateFrustums(this.camera);
     }
@@ -798,87 +836,121 @@ export class RenderPipeline {
       this.csmSun.syncVisibleMaterials(scene);
     }
 
-    // レンズフレア深度復元のためカメラの near/far を毎フレーム同期
-    this.lensFlarePass.material.uniforms.uCameraNear.value = camera.near;
-    this.lensFlarePass.material.uniforms.uCameraFar.value = camera.far;
+    // 雨天・濡れ路面（wetness > 0.02）かつ品質プリセット有効時のみ路面 1 平面 Planar Reflection を先行描画
+    // 晴天・乾燥時または Low プリセットでは即座にスキップされコスト 0 を保証する
+    // Why matrixWorldAutoUpdate を 1 回に統合するか:
+    // 反射パスとメインパスでシーン内オブジェクトの姿勢は同一のため、毎フレーム 25,000+ ノードに対する
+    // `scene.updateMatrixWorld()` の重複走査（約 14ms）を 1 回へ統合し、反射パスの CPU オーバーヘッドを削減する。
+    const savedSceneMatrixAutoUpdate = scene.matrixWorldAutoUpdate;
+    let didLockSceneMatrixWorld = false;
+    const willAttemptPlanarReflection =
+      (params.wetness ?? 0) > 0.02 && this.planarRoadReflection.isEffectivelyEnabled(quality);
+    if (willAttemptPlanarReflection && savedSceneMatrixAutoUpdate) {
+      scene.updateMatrixWorld();
+      scene.matrixWorldAutoUpdate = false;
+      didLockSceneMatrixWorld = true;
+    }
 
-    const activePreset = getGraphicsQualityPreset(quality);
-    const shouldRunGtaoPass = isTitleScreenDismissed && this.gtaoPass.isEffectivelyEnabled(quality);
-    const shouldRunLensFlarePass = isTitleScreenDismissed && activePreset.postProcessLensFlare;
-    const isWalkMode = cameraMode === "walk";
-    const shouldRunMotionBlurPass = isTitleScreenDismissed && motionBlurEnabled && !isWalkMode;
-    const shouldRunColorGradingPass =
-      isTitleScreenDismissed && this.colorGradingLutPass.isEffectivelyEnabled(quality);
-    const shouldRunFilmFinishPass =
-      isTitleScreenDismissed && this.filmFinishPass.isEffectivelyEnabled(quality);
-    const canRenderDirectlyToScreen =
-      !shouldRunGtaoPass &&
-      !shouldRunLensFlarePass &&
-      !shouldRunMotionBlurPass &&
-      !shouldRunColorGradingPass &&
-      !shouldRunFilmFinishPass;
+    try {
+      this.planarRoadReflection.render({
+        renderer: this.renderer,
+        scene,
+        camera,
+        quality,
+        wetness: params.wetness ?? 0,
+        planeY: params.groundPlaneY ?? 0,
+        sky: params.sky,
+        excludeObjects: params.excludeObjects,
+      });
 
-    const savedRendererExposure = this.renderer.toneMappingExposure;
-    this.renderer.toneMappingExposure = exposure;
+      // レンズフレア深度復元のためカメラの near/far を毎フレーム同期
+      this.lensFlarePass.material.uniforms.uCameraNear.value = camera.near;
+      this.lensFlarePass.material.uniforms.uCameraFar.value = camera.far;
 
-    if (canRenderDirectlyToScreen) {
+      const activePreset = getGraphicsQualityPreset(quality);
+      const shouldRunGtaoPass =
+        isTitleScreenDismissed && this.gtaoPass.isEffectivelyEnabled(quality);
+      const shouldRunLensFlarePass = isTitleScreenDismissed && activePreset.postProcessLensFlare;
+      const isWalkMode = cameraMode === "walk";
+      const shouldRunMotionBlurPass = isTitleScreenDismissed && motionBlurEnabled && !isWalkMode;
+      const shouldRunColorGradingPass =
+        isTitleScreenDismissed && this.colorGradingLutPass.isEffectivelyEnabled(quality);
+      const shouldRunFilmFinishPass =
+        isTitleScreenDismissed && this.filmFinishPass.isEffectivelyEnabled(quality);
+      const canRenderDirectlyToScreen =
+        !shouldRunGtaoPass &&
+        !shouldRunLensFlarePass &&
+        !shouldRunMotionBlurPass &&
+        !shouldRunColorGradingPass &&
+        !shouldRunFilmFinishPass;
+
+      const savedRendererExposure = this.renderer.toneMappingExposure;
+      this.renderer.toneMappingExposure = exposure;
+
+      if (canRenderDirectlyToScreen) {
+        try {
+          this.renderer.setRenderTarget(null);
+          this.renderer.render(scene, camera);
+        } finally {
+          const shouldRestoreDirectExposure =
+            params.exposure !== undefined && savedRendererExposure !== exposure;
+          if (shouldRestoreDirectExposure) {
+            this.renderer.toneMappingExposure = savedRendererExposure;
+          }
+        }
+        return;
+      }
+
+      // 実際に可視寄与があるパスだけを有効化し、不要なフルスクリーン HDR パスをバイパスする
+      if (shouldRunLensFlarePass) {
+        this.lensFlarePass.updateSunPosition(camera);
+      }
+      const isLensFlareActive = shouldRunLensFlarePass && this.lensFlarePass.isEffectivelyActive();
+
+      if (shouldRunMotionBlurPass && !isWalkMode) {
+        this.motionBlurPass.update(speedKmh, true, {
+          cameraNear: camera.near,
+          cameraFar: camera.far,
+          cameraMode,
+        });
+      }
+      const isMotionBlurActive =
+        shouldRunMotionBlurPass && this.motionBlurPass.isEffectivelyActive();
+
+      // 中間パスはすべて Linear HDR のまま接続し、OutputPass のみでトーンマッピング + sRGB 変換を行う
+      this.depthFogPass.setOutputToScreen(false);
+      this.lensFlarePass.setOutputToScreen(false);
+      this.motionBlurPass.setOutputToScreen(false);
+      this.bloomFxaaPass.setOutputToScreen(false, exposure);
+
+      this.scenePass.scene = scene;
+      this.scenePass.camera = camera;
+      this.gtaoComposerPass.scene = scene;
+      this.gtaoComposerPass.camera = camera;
+      this.gtaoComposerPass.enabled = shouldRunGtaoPass;
+      this.lensFlareComposerPass.enabled = isLensFlareActive;
+      this.motionBlurComposerPass.enabled = isMotionBlurActive;
+      this.fxaaComposerPass.enabled = this.bloomFxaaPass.isFxaaEnabled();
+      this.colorGradingComposerPass.enabled = shouldRunColorGradingPass;
+      this.filmFinishComposerPass.enabled = shouldRunFilmFinishPass;
+
       try {
-        this.renderer.setRenderTarget(null);
-        this.renderer.render(scene, camera);
+        this.composer.render(dt);
       } finally {
-        const shouldRestoreDirectExposure =
-          params.exposure !== undefined && savedRendererExposure !== exposure;
-        if (shouldRestoreDirectExposure) {
+        this.scenePass.scene = null;
+        this.scenePass.camera = null;
+        this.gtaoComposerPass.scene = null;
+        this.gtaoComposerPass.camera = null;
+        const shouldRestoreExposure =
+          this.bloomFxaaPass.isAutoExposureEnabled() ||
+          (params.exposure !== undefined && savedRendererExposure !== exposure);
+        if (shouldRestoreExposure) {
           this.renderer.toneMappingExposure = savedRendererExposure;
         }
       }
-      return;
-    }
-
-    // 実際に可視寄与があるパスだけを有効化し、不要なフルスクリーン HDR パスをバイパスする
-    if (shouldRunLensFlarePass) {
-      this.lensFlarePass.updateSunPosition(camera);
-    }
-    const isLensFlareActive = shouldRunLensFlarePass && this.lensFlarePass.isEffectivelyActive();
-
-    if (shouldRunMotionBlurPass && !isWalkMode) {
-      this.motionBlurPass.update(speedKmh, true, {
-        cameraNear: camera.near,
-        cameraFar: camera.far,
-        cameraMode,
-      });
-    }
-    const isMotionBlurActive = shouldRunMotionBlurPass && this.motionBlurPass.isEffectivelyActive();
-
-    // 中間パスはすべて Linear HDR のまま接続し、OutputPass のみでトーンマッピング + sRGB 変換を行う
-    this.depthFogPass.setOutputToScreen(false);
-    this.lensFlarePass.setOutputToScreen(false);
-    this.motionBlurPass.setOutputToScreen(false);
-    this.bloomFxaaPass.setOutputToScreen(false, exposure);
-
-    this.scenePass.scene = scene;
-    this.scenePass.camera = camera;
-    this.gtaoComposerPass.scene = scene;
-    this.gtaoComposerPass.camera = camera;
-    this.gtaoComposerPass.enabled = shouldRunGtaoPass;
-    this.lensFlareComposerPass.enabled = isLensFlareActive;
-    this.motionBlurComposerPass.enabled = isMotionBlurActive;
-    this.fxaaComposerPass.enabled = this.bloomFxaaPass.isFxaaEnabled();
-    this.colorGradingComposerPass.enabled = shouldRunColorGradingPass;
-    this.filmFinishComposerPass.enabled = shouldRunFilmFinishPass;
-
-    try {
-      this.composer.render(dt);
     } finally {
-      this.scenePass.scene = null;
-      this.scenePass.camera = null;
-      this.gtaoComposerPass.scene = null;
-      this.gtaoComposerPass.camera = null;
-      const shouldRestoreExposure =
-        this.bloomFxaaPass.isAutoExposureEnabled() ||
-        (params.exposure !== undefined && savedRendererExposure !== exposure);
-      if (shouldRestoreExposure) {
-        this.renderer.toneMappingExposure = savedRendererExposure;
+      if (didLockSceneMatrixWorld) {
+        scene.matrixWorldAutoUpdate = savedSceneMatrixAutoUpdate;
       }
     }
   }
@@ -892,6 +964,7 @@ export class RenderPipeline {
     this.outputPass.dispose();
     this.colorGradingLutPass.dispose();
     this.filmFinishPass.dispose();
+    this.planarRoadReflection.dispose();
     this.composer.dispose();
 
     this.skyEnvironmentIbl?.dispose();
