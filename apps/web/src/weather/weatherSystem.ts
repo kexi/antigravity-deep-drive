@@ -417,6 +417,7 @@ export class WeatherSystem {
   public seaBounceLight: THREE.DirectionalLight;
   public skyFillLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
+  private externalSunShadowActive = false;
   private readonly seaBounceOffset = new THREE.Vector3(-85, -8, 48);
   private readonly skyFillOffset = new THREE.Vector3(18, 95, -55);
   public rainMesh: THREE.InstancedMesh;
@@ -833,7 +834,7 @@ export class WeatherSystem {
     this.currentGraphicsQuality = quality;
     const preset = getGraphicsQualityPreset(quality);
 
-    this.dirLight.castShadow = preset.shadowsEnabled;
+    this.dirLight.castShadow = this.externalSunShadowActive ? false : preset.shadowsEnabled;
     const hasShadowSizeChanged =
       this.dirLight.shadow.mapSize.width !== preset.shadowMapSize ||
       this.dirLight.shadow.mapSize.height !== preset.shadowMapSize;
@@ -881,6 +882,46 @@ export class WeatherSystem {
 
   public isCoastalPresetActive(): boolean {
     return this.isCoastalPreset;
+  }
+
+  public isExternalSunShadowActive(): boolean {
+    return this.externalSunShadowActive;
+  }
+
+  /**
+   * 外部の CSM シャドウコントローラ（`CsmSunController`）が太陽の DirectionalLight シャドウを担っているかを切り替える。
+   * - Why `dirLight` をシーンから退避するか:
+   *   CSM 有効中はシーン内に `cascades` 本の太陽光 `DirectionalLight` が存在する。
+   *   元の単一 `dirLight` をシーンへ残すと (1) 二重照射・`NUM_DIR_LIGHT_SHADOWS` 超過、
+   *   (2) `shaderPrebuilder` 第2パスでの非表示ライト強制可視化による不要シェーダーバリアント生成が起こるため、
+   *   CSM 有効中はシーンから外し、Low 品質フォールバック・破棄時のみ復帰させる。
+   */
+  public setExternalSunShadowActive(active: boolean): void {
+    const isStateUnchanged = this.externalSunShadowActive === active;
+    this.externalSunShadowActive = active;
+    const preset = getGraphicsQualityPreset(this.currentGraphicsQuality);
+
+    if (active) {
+      this.dirLight.castShadow = false;
+      this.dirLight.visible = false;
+      const isAttachedToScene = this.dirLight.parent === this.scene;
+      if (isAttachedToScene) {
+        this.scene.remove(this.dirLight);
+        this.scene.remove(this.dirLight.target);
+      }
+      return;
+    }
+
+    this.dirLight.visible = true;
+    this.dirLight.castShadow = preset.shadowsEnabled;
+    const isDetachedFromScene = this.dirLight.parent !== this.scene;
+    if (isDetachedFromScene) {
+      this.scene.add(this.dirLight);
+      this.scene.add(this.dirLight.target);
+    }
+    if (!isStateUnchanged) {
+      this.applyShadowFrustumForPreset();
+    }
   }
 
   /**

@@ -12,6 +12,10 @@ export interface GraphicsQualityPreset {
   shadowsEnabled: boolean;
   shadowMapType: THREE.ShadowMapType;
   shadowMapSize: number;
+  csmEnabled: boolean;
+  csmCascades: number;
+  csmMaxFar: number;
+  csmShadowMapSize: number;
   cloudMarchSteps: number;
   cloudSunSteps: number;
   iblCloudMarchSteps: number;
@@ -58,6 +62,10 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     shadowsEnabled: true,
     shadowMapType: THREE.PCFShadowMap,
     shadowMapSize: 2048,
+    csmEnabled: true,
+    csmCascades: 4,
+    csmMaxFar: 480,
+    csmShadowMapSize: 2048,
     cloudMarchSteps: 14,
     cloudSunSteps: 2,
     iblCloudMarchSteps: 8,
@@ -84,6 +92,10 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     shadowsEnabled: true,
     shadowMapType: THREE.PCFShadowMap,
     shadowMapSize: 1024,
+    csmEnabled: true,
+    csmCascades: 3,
+    csmMaxFar: 400,
+    csmShadowMapSize: 1024,
     cloudMarchSteps: 8,
     cloudSunSteps: 1,
     iblCloudMarchSteps: 5,
@@ -110,6 +122,10 @@ export const GRAPHICS_QUALITY_PRESETS: Record<GraphicsQuality, GraphicsQualityPr
     shadowsEnabled: false,
     shadowMapType: THREE.BasicShadowMap,
     shadowMapSize: 512,
+    csmEnabled: false,
+    csmCascades: 0,
+    csmMaxFar: 0,
+    csmShadowMapSize: 512,
     cloudMarchSteps: 4,
     cloudSunSteps: 0,
     iblCloudMarchSteps: 3,

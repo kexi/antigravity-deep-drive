@@ -32,7 +32,24 @@ describe("GraphicsQuality - 三段階グラフィック品質プリセットと�
     expect(medium.shadowsEnabled).toBe(true);
     expect(low.shadowsEnabled).toBe(false);
     expect(high.shadowMapType).toBe(THREE.PCFShadowMap);
+    expect(medium.shadowMapType).toBe(THREE.PCFShadowMap);
     expect(low.shadowMapType).toBe(THREE.BasicShadowMap);
+
+    // CSM（Cascaded Shadow Maps）カスケード数・maxFar・解像度の段階化
+    expect(high.csmEnabled).toBe(true);
+    expect(medium.csmEnabled).toBe(true);
+    expect(low.csmEnabled).toBe(false);
+    expect(high.csmCascades).toBe(4);
+    expect(medium.csmCascades).toBe(3);
+    expect(low.csmCascades).toBe(0);
+    expect(high.csmMaxFar).toBeGreaterThanOrEqual(400);
+    expect(high.csmMaxFar).toBeLessThanOrEqual(600);
+    expect(high.csmMaxFar).toBeGreaterThan(medium.csmMaxFar);
+    expect(medium.csmMaxFar).toBeGreaterThanOrEqual(400);
+    expect(low.csmMaxFar).toBe(0);
+    expect(high.csmShadowMapSize).toBe(2048);
+    expect(medium.csmShadowMapSize).toBe(1024);
+    expect(low.csmShadowMapSize).toBe(512);
 
     expect(high.cloudMarchSteps).toBeGreaterThan(medium.cloudMarchSteps);
     expect(medium.cloudMarchSteps).toBeGreaterThan(low.cloudMarchSteps);
