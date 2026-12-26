@@ -6,6 +6,7 @@ import {
   type WorldChunkId,
 } from "./openWorldStreaming";
 import { shibuyaTextureManager } from "../textures/shibuyaTextureManager";
+import { JAPANESE_FACADE_GLSL_HELPERS } from "../shaders/japaneseFacadeShader";
 import { GREATER_TOKYO_LANDMARK_COORDS } from "../openData/geoCoords";
 import {
   JAPANESE_ROAD_LAW_SPEC,
@@ -1290,9 +1291,19 @@ export function buildGreaterTokyoExpansion(params: {
   sampleTerrainY: (x: number, z: number) => number;
   isNightActive: boolean;
   registerObstacleCollider: (collider: RAPIER.Collider) => void;
+  sharedWindowLightUniform?: { value: number };
+  sharedFacadeQualityUniform?: { value: number };
 }): GreaterTokyoExpansionBundle {
-  const { world, rapier, staticBody, sampleTerrainY, isNightActive, registerObstacleCollider } =
-    params;
+  const {
+    world,
+    rapier,
+    staticBody,
+    sampleTerrainY,
+    isNightActive,
+    registerObstacleCollider,
+    sharedWindowLightUniform = { value: isNightActive ? 1.0 : 0.0 },
+    sharedFacadeQualityUniform = { value: 2.0 },
+  } = params;
 
   const rootGroup = new THREE.Group();
   rootGroup.name = "GreaterTokyoTenfoldExpansionRoot";
@@ -1913,6 +1924,121 @@ export function buildGreaterTokyoExpansion(params: {
     roughness: 0.82,
     metalness: 0.08,
   });
+  const applyOuterInstancedFacadeVariation = (
+    mat: THREE.MeshStandardMaterial,
+    surfaceMode: number,
+  ): void => {
+    mat.userData.hasGreaterTokyoFacadeVariation = true;
+    mat.customProgramCacheKey = () => "greater-tokyo-facade-j3-v1";
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uGtWindowLightFactor = sharedWindowLightUniform;
+      shader.uniforms.uGtFacadeQuality = sharedFacadeQualityUniform;
+      shader.uniforms.uGtSurfaceMode = { value: surfaceMode };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+varying vec3 vGtWorldPos;
+varying vec3 vGtWorldNormal;
+varying float vGtRelHeightM;`,
+        )
+        .replace(
+          "#include <beginnormal_vertex>",
+          `#include <beginnormal_vertex>
+#ifdef USE_INSTANCING
+  vGtWorldNormal = normalize(mat3(modelMatrix) * (mat3(instanceMatrix) * objectNormal));
+#else
+  vGtWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+#endif`,
+        )
+        .replace(
+          "#include <project_vertex>",
+          `#include <project_vertex>
+vec4 gtLocalPos = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  float gtInstHeight = max(1.0, length(vec3(instanceMatrix[1].xyz)));
+  vGtRelHeightM = clamp((transformed.y + 0.5) * gtInstHeight, 0.0, 400.0);
+  gtLocalPos = instanceMatrix * gtLocalPos;
+#else
+  vGtRelHeightM = max(0.0, (modelMatrix * gtLocalPos).y);
+#endif
+vGtWorldPos = (modelMatrix * gtLocalPos).xyz;`,
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+uniform float uGtWindowLightFactor;
+uniform float uGtFacadeQuality;
+uniform int uGtSurfaceMode;
+varying vec3 vGtWorldPos;
+varying vec3 vGtWorldNormal;
+varying float vGtRelHeightM;
+${JAPANESE_FACADE_GLSL_HELPERS}`,
+        )
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+bool gtIsWall = abs(vGtWorldNormal.y) < 0.68;
+vec4 gtSeeds = j3ComputeBuildingSeeds(vGtWorldPos, vGtWorldNormal);
+vec2 gtDistrict = j3ResolveDistrictWeights(vGtWorldPos.xz);
+vec4 gtGrid = j3ComputeBuildingWindowGrid(uGtSurfaceMode, gtSeeds, gtDistrict);
+float gtWallU = (abs(vGtWorldNormal.x) > abs(vGtWorldNormal.z)) ? vGtWorldPos.z : vGtWorldPos.x;
+if (gtIsWall) {
+  diffuseColor.rgb *= j3ComputeBuildingBaseTint(gtSeeds, gtDistrict);
+  diffuseColor.rgb = j3ApplyFacadeWeatheringGradient(
+    diffuseColor.rgb,
+    vGtRelHeightM,
+    gtWallU,
+    gtSeeds,
+    gtDistrict,
+    uGtFacadeQuality
+  );
+  float gtFloorIdx = floor(vGtRelHeightM / gtGrid.x);
+  float gtFloorSeed = j3Hash21(vec2(gtFloorIdx + gtSeeds.x * 29.0, gtSeeds.y * 47.0));
+  float gtLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+  float gtGlassLike = 1.0 - smoothstep(0.24, 0.58, gtLuma);
+  diffuseColor.rgb = mix(
+    diffuseColor.rgb,
+    diffuseColor.rgb * j3ComputeBuildingGlassTint(gtSeeds, gtFloorSeed),
+    gtGlassLike * 0.45
+  );
+}`,
+        )
+        .replace(
+          "#include <emissivemap_fragment>",
+          `#include <emissivemap_fragment>
+if (gtIsWall) {
+  if (uGtWindowLightFactor <= 0.02) {
+    totalEmissiveRadiance = vec3(0.0);
+  } else {
+    float gtFloorId = floor(vGtRelHeightM / gtGrid.x);
+    float gtBayId = floor(gtWallU / gtGrid.y);
+    float gtWinNormV = fract(vGtRelHeightM / gtGrid.x);
+    vec3 gtRoomLight = j3ComputeWindowLightEmissive(
+      gtSeeds,
+      gtFloorId,
+      gtBayId,
+      gtWinNormV,
+      uGtWindowLightFactor,
+      uGtSurfaceMode,
+      gtDistrict
+    );
+    float gtMaskLuma = dot(totalEmissiveRadiance, vec3(0.299, 0.587, 0.114));
+    totalEmissiveRadiance = gtRoomLight * clamp(gtMaskLuma * 1.35, 0.0, 1.35);
+  }
+}`,
+        );
+    };
+    mat.needsUpdate = true;
+  };
+
+  applyOuterInstancedFacadeVariation(sharedGlassMat, 4);
+  applyOuterInstancedFacadeVariation(sharedCommMat, 9);
+  applyOuterInstancedFacadeVariation(sharedAlleyMat, 7);
+
   emissiveEntries.push(
     { material: sharedGlassMat, dayIntensity: 0.02, nightIntensity: 1.15 },
     { material: sharedCommMat, dayIntensity: 0.02, nightIntensity: 1.14 },
