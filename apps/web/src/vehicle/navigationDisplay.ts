@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyTextureAnisotropy } from "../textures/textureAnisotropy";
 import type { GraphicsQuality, VehicleState } from "../types";
 import {
   findNearestGsiRoad,
@@ -91,7 +92,7 @@ export class NavigationDisplay {
     tex.generateMipmaps = false;
     tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = 16;
+    applyTextureAnisotropy(tex, "signage");
     this.texture = tex;
     this.render(this.lastVehicleState);
     return new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });

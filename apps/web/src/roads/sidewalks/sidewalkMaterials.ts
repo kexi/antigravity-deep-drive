@@ -2,9 +2,27 @@ import * as THREE from "three";
 import { PuddleMaterial } from "../../shaders/puddleShader";
 import { configureSharpTexture, createHiResCanvas2D } from "../../textures/canvasTextureUtils";
 import { Procedural3DTextureGenerator } from "../../textures/procedural3DTexture";
+import type { GraphicsQuality } from "../../types";
 import { applyRoadProp3DTexture } from "../roadProps";
 import type { SidewalkPavingStyle } from "../types";
 import type { SidewalkGuardrailStyle } from "./sidewalkSchema";
+
+const sharedCurbDetailLevel = { value: 2.0 };
+
+/**
+ * グラフィック品質プリセットに応じて、縁石・L 型側溝の 2 スケール UV ブレンド密度を一括更新する。
+ */
+export function setCurbDetailGraphicsQuality(quality: GraphicsQuality): void {
+  if (quality === "low") {
+    sharedCurbDetailLevel.value = 0.0;
+    return;
+  }
+  if (quality === "medium") {
+    sharedCurbDetailLevel.value = 1.0;
+    return;
+  }
+  sharedCurbDetailLevel.value = 2.0;
+}
 
 /**
  * 縁石・L型側溝・中央分離帯コンクリートブロックへ 3D ボリュームテクスチャ（sampler3D）を注入する。
@@ -21,12 +39,16 @@ export function applyCurb3DTexture(material: THREE.MeshStandardMaterial): void {
   }
 
   const volumeTex = Procedural3DTextureGenerator.getSharedRoadMarkingProp3DTexture(32);
+  const variationTex2D = Procedural3DTextureGenerator.getSharedPavingVariation2DTexture();
   material.userData.hasCurb3DTexture = true;
   material.userData.uRoadPropVolumeTex = volumeTex;
+  material.userData.uCurbVariation2D = variationTex2D;
   material.customProgramCacheKey = () => "japanese-road-curb-3d-v3";
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRoadPropVolumeTex = { value: volumeTex };
+    shader.uniforms.uCurbVariation2D = { value: variationTex2D };
+    shader.uniforms.uCurbDetailLevel = sharedCurbDetailLevel;
 
     shader.vertexShader = shader.vertexShader.replace(
       "#include <common>",
@@ -49,6 +71,8 @@ vCurbUv = uv;`,
       `#include <common>
 precision highp sampler3D;
 uniform sampler3D uRoadPropVolumeTex;
+uniform sampler2D uCurbVariation2D;
+uniform float uCurbDetailLevel;
 varying vec3 vCurbWorldPos;
 varying vec3 vCurbLocalPos;
 varying vec2 vCurbUv;`,
@@ -62,6 +86,26 @@ float curbAggregate = 0.5;
 float jointGroove = 0.0;
 float bottomGrime = 0.0;
 vec4 curbVoxFine = vec4(0.5);
+// 側溝・縁石の 2 スケール UV ブレンド（長周期 ~26m マクロ + 近距離 ~2.6m ディテール）
+vec2 curbMacroUv = vec2(
+  vCurbUv.x * 0.14 + vCurbWorldPos.x * 0.018,
+  vCurbUv.y * 0.038 + vCurbWorldPos.z * 0.018
+);
+vec4 curbMacroSample = texture2D(uCurbVariation2D, curbMacroUv);
+float curbUvAlbedoMult = mix(0.88, 1.12, curbMacroSample.r);
+float curbUvRoughDelta = (curbMacroSample.a - 0.5) * 0.22;
+if (uCurbDetailLevel >= 0.5 && curbCamDist < 55.0) {
+  float curbDetailFade = (1.0 - smoothstep(26.0, 55.0, curbCamDist)) * clamp(uCurbDetailLevel * 0.5, 0.0, 1.0);
+  vec2 curbDetailUv = vec2(
+    vCurbUv.x * 0.92 - vCurbUv.y * 0.32,
+    vCurbUv.x * 0.32 + vCurbUv.y * 0.38
+  );
+  vec4 curbDetailSample = texture2D(uCurbVariation2D, curbDetailUv);
+  curbUvAlbedoMult *= mix(1.0, mix(0.93, 1.07, curbDetailSample.g), curbDetailFade);
+  curbUvAlbedoMult *= mix(1.0, 0.88, curbDetailSample.b * curbDetailFade * 0.55);
+  curbUvRoughDelta += (curbDetailSample.a - 0.5) * 0.14 * curbDetailFade;
+}
+diffuseColor.rgb *= curbUvAlbedoMult;
 if (curbCamDist < 60.0) {
   vec4 curbVoxCoarse = texture(uRoadPropVolumeTex, vCurbWorldPos * vec3(1.8, 2.4, 0.9));
   curbVoxFine = texture(uRoadPropVolumeTex, vCurbWorldPos * 8.5 + vec3(0.19, 0.47, 0.83));
@@ -82,6 +126,7 @@ if (curbCamDist < 60.0) {
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <metalnessmap_fragment>",
       `#include <metalnessmap_fragment>
+roughnessFactor = clamp(roughnessFactor + curbUvRoughDelta, 0.45, 0.98);
 if (curbCamDist < 60.0) {
   roughnessFactor = clamp(roughnessFactor + (0.5 - curbAggregate) * 0.16 + jointGroove * 0.14 + bottomGrime * 0.12, 0.45, 0.98);
   metalnessFactor = clamp(metalnessFactor * (1.0 - jointGroove * 0.5), 0.02, 0.25);
@@ -144,7 +189,7 @@ function createCatchBasinGrateTexture(): THREE.CanvasTexture | null {
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, 120, 248);
 
-  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { tier: "ground" });
 }
 
 export interface SidewalkMaterialStats {

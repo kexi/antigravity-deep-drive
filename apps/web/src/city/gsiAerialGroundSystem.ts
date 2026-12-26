@@ -26,6 +26,11 @@ import {
   sampleShibuyaTerrainY,
   SHIBUYA_TERRAIN_BOUNDS,
 } from "../openData/gsiPlateauLoader";
+import { getUrbanOpenData } from "../openData/urbanOpenData";
+import type { LaneGraph } from "../roads/lanes/laneSchema";
+import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
+import { applyTextureAnisotropy, resolveTextureAnisotropy } from "../textures/textureAnisotropy";
+import type { GraphicsQuality } from "../types";
 
 /**
  * 東京駅丸の内（回転座標系）専用空中写真オーバーレイの有効境界 (m)。
@@ -372,12 +377,382 @@ export function buildLiveAerialTileGeometry(bounds: {
 
   return { geometry, overlapsShibuya, overlapsEnoshima, cx, cz };
 }
-import { getUrbanOpenData } from "../openData/urbanOpenData";
-import type { GraphicsQuality } from "../types";
+
+export interface AerialRoadSeamBounds {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface RoadSeamProximityMaskResult {
+  readonly texture: THREE.DataTexture;
+  readonly bounds: AerialRoadSeamBounds;
+  readonly resolution: number;
+  readonly rasterizedSegmentCount: number;
+  readonly rasterizedJunctionCount: number;
+  readonly broadBandWidthM: number;
+  readonly innerCollarWidthM: number;
+}
+
+export const DEFAULT_AERIAL_ROAD_SEAM_BOUNDS: AerialRoadSeamBounds = {
+  minX: -2200,
+  maxX: 1200,
+  minZ: -1100,
+  maxZ: 1600,
+};
+
+export const AERIAL_SEAM_BROAD_BAND_WIDTH_M = 14.0;
+export const AERIAL_SEAM_INNER_COLLAR_WIDTH_M = 5.5;
+const AERIAL_MARUNOUCHI_EDGE_FEATHER_M = 18.0;
+const AERIAL_LIVE_TILE_EDGE_FEATHER_M = 14.0;
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const denom = edge1 - edge0;
+  if (Math.abs(denom) < 1e-6) {
+    return x < edge0 ? 0 : 1;
+  }
+  const t = Math.max(0, Math.min(1, (x - edge0) / denom));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * プロシージャル道路ネットワーク（LaneGraph）から、航空写真地表面との境界に色調調和グラデーション帯を
+ * 描画するためのワールド空間距離場マスクテクスチャ（RGBAFormat / NoColorSpace）を生成する。
+ *
+ * - R チャンネル: 広域グラデーション帯（道路外縁から 0〜14m で 1.0 → 0.0 に滑らか減衰）
+ * - G チャンネル: 路肩直近カラー調和帯（道路外縁から 0〜5.5m で 1.0 → 0.0 に滑らか減衰）
+ *
+ * Why ジオメトリのスカートリボンではなく地表シェーダー内距離場マスクを使うか:
+ * 渋谷盆地の 8m DEM 起伏斜面や zoom=16 ライブ空中写真タイル上で別リボンを重ねると
+ * 勾配差で Z-fighting や宙浮きが発生するため、すべての航空写真地表シェーダー自体が
+ * 道路境界近接度を参照して色調・粗さ・ディテールを連続補間する方式を採る。
+ */
+export function buildRoadSeamProximityTexture(
+  laneGraph: LaneGraph,
+  options: {
+    readonly bounds?: AerialRoadSeamBounds;
+    readonly resolution?: number;
+    readonly broadBandWidthM?: number;
+    readonly innerCollarWidthM?: number;
+  } = {},
+): RoadSeamProximityMaskResult {
+  const bounds = options.bounds ?? DEFAULT_AERIAL_ROAD_SEAM_BOUNDS;
+  const resolution = Math.max(64, Math.min(1024, Math.floor(options.resolution ?? 512)));
+  const broadBandWidthM = Math.max(2.0, options.broadBandWidthM ?? AERIAL_SEAM_BROAD_BAND_WIDTH_M);
+  const innerCollarWidthM = Math.max(
+    1.0,
+    options.innerCollarWidthM ?? AERIAL_SEAM_INNER_COLLAR_WIDTH_M,
+  );
+
+  const spanX = Math.max(1.0, bounds.maxX - bounds.minX);
+  const spanZ = Math.max(1.0, bounds.maxZ - bounds.minZ);
+  const data = new Uint8Array(resolution * resolution * 4);
+  for (let i = 0; i < resolution * resolution; i += 1) {
+    data[i * 4 + 2] = 128;
+    data[i * 4 + 3] = 255;
+  }
+
+  const worldToTexelX = (wx: number): number => ((wx - bounds.minX) / spanX) * (resolution - 1);
+  const worldToTexelZ = (wz: number): number => ((wz - bounds.minZ) / spanZ) * (resolution - 1);
+  const texelToWorldX = (ix: number): number => bounds.minX + (ix / (resolution - 1)) * spanX;
+  const texelToWorldZ = (iz: number): number => bounds.minZ + (iz / (resolution - 1)) * spanZ;
+
+  const stampDistance = (ix: number, iz: number, distM: number, coreHalfW: number): void => {
+    const outerMax = coreHalfW + broadBandWidthM;
+    if (distM >= outerMax) {
+      return;
+    }
+    const broadWeight = distM <= coreHalfW ? 1.0 : 1.0 - smoothstep01(coreHalfW, outerMax, distM);
+    const collarMax = coreHalfW + innerCollarWidthM;
+    const collarWeight =
+      distM <= coreHalfW
+        ? 1.0
+        : distM >= collarMax
+          ? 0.0
+          : 1.0 - smoothstep01(coreHalfW, collarMax, distM);
+    const broadByte = Math.round(broadWeight * 255);
+    const collarByte = Math.round(collarWeight * 255);
+    const idx = (iz * resolution + ix) * 4;
+    if (broadByte > data[idx]!) {
+      data[idx] = broadByte;
+    }
+    if (collarByte > data[idx + 1]!) {
+      data[idx + 1] = collarByte;
+    }
+  };
+
+  let rasterizedSegmentCount = 0;
+  for (let e = 0; e < laneGraph.edges.length; e += 1) {
+    const edge = laneGraph.edges[e]!;
+    const samples = edge.samples;
+    for (let s = 0; s < samples.length - 1; s += 1) {
+      const a = samples[s]!;
+      const b = samples[s + 1]!;
+      // 車線幅の半分 + 隣接路肩・歩道帯（約 4.5m）をコア外縁としてグラデーション帯を外側へ広げる
+      const coreHalfW = Math.max(2.0, (a.width + b.width) * 0.25) + 4.5;
+      const padM = coreHalfW + broadBandWidthM;
+      const segMinX = Math.min(a.x, b.x) - padM;
+      const segMaxX = Math.max(a.x, b.x) + padM;
+      const segMinZ = Math.min(a.z, b.z) - padM;
+      const segMaxZ = Math.max(a.z, b.z) + padM;
+
+      const isOutsideBounds =
+        segMaxX < bounds.minX ||
+        segMinX > bounds.maxX ||
+        segMaxZ < bounds.minZ ||
+        segMinZ > bounds.maxZ;
+      if (isOutsideBounds) {
+        continue;
+      }
+
+      const ix0 = Math.max(0, Math.floor(worldToTexelX(segMinX)));
+      const ix1 = Math.min(resolution - 1, Math.ceil(worldToTexelX(segMaxX)));
+      const iz0 = Math.max(0, Math.floor(worldToTexelZ(segMinZ)));
+      const iz1 = Math.min(resolution - 1, Math.ceil(worldToTexelZ(segMaxZ)));
+      rasterizedSegmentCount += 1;
+
+      for (let iz = iz0; iz <= iz1; iz += 1) {
+        const wz = texelToWorldZ(iz);
+        for (let ix = ix0; ix <= ix1; ix += 1) {
+          const wx = texelToWorldX(ix);
+          const distM = distanceToSegment2D(wx, wz, a.x, a.z, b.x, b.z);
+          stampDistance(ix, iz, distM, coreHalfW);
+        }
+      }
+    }
+  }
+
+  let rasterizedJunctionCount = 0;
+  for (let j = 0; j < laneGraph.junctions.length; j += 1) {
+    const junc = laneGraph.junctions[j]!;
+    const halfX = Math.max(4.0, junc.widthX * 0.5) + 3.0;
+    const halfZ = Math.max(4.0, junc.depthZ * 0.5) + 3.0;
+    const padX = halfX + broadBandWidthM;
+    const padZ = halfZ + broadBandWidthM;
+    const isOutside =
+      junc.x + padX < bounds.minX ||
+      junc.x - padX > bounds.maxX ||
+      junc.z + padZ < bounds.minZ ||
+      junc.z - padZ > bounds.maxZ;
+    if (isOutside) {
+      continue;
+    }
+
+    const ix0 = Math.max(0, Math.floor(worldToTexelX(junc.x - padX)));
+    const ix1 = Math.min(resolution - 1, Math.ceil(worldToTexelX(junc.x + padX)));
+    const iz0 = Math.max(0, Math.floor(worldToTexelZ(junc.z - padZ)));
+    const iz1 = Math.min(resolution - 1, Math.ceil(worldToTexelZ(junc.z + padZ)));
+    rasterizedJunctionCount += 1;
+
+    for (let iz = iz0; iz <= iz1; iz += 1) {
+      const wz = texelToWorldZ(iz);
+      const dzOut = Math.max(0, Math.abs(wz - junc.z) - halfZ);
+      for (let ix = ix0; ix <= ix1; ix += 1) {
+        const wx = texelToWorldX(ix);
+        const dxOut = Math.max(0, Math.abs(wx - junc.x) - halfX);
+        const boxDistM = Math.hypot(dxOut, dzOut);
+        stampDistance(ix, iz, boxDistM, 0.0);
+      }
+    }
+  }
+
+  const texture = new THREE.DataTexture(data, resolution, resolution, THREE.RGBAFormat);
+  texture.name = "GsiAerialRoadSeamProximityMask";
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+
+  return {
+    texture,
+    bounds,
+    resolution,
+    rasterizedSegmentCount,
+    rasterizedJunctionCount,
+    broadBandWidthM,
+    innerCollarWidthM,
+  };
+}
+
+function createNeutralRoadSeamMaskTexture(): THREE.DataTexture {
+  const tex = new THREE.DataTexture(new Uint8Array([0, 0, 128, 255]), 1, 1, THREE.RGBAFormat);
+  tex.name = "GsiAerialRoadSeamMaskFallback";
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export interface AerialGroundSeamShaderConfig {
+  readonly roadSeamMapUniform: { value: THREE.Texture };
+  readonly roadSeamBoundsUniform: { value: THREE.Vector4 };
+  readonly detailTexUniform: { value: THREE.Texture };
+  readonly detailLevelUniform: { value: number };
+  readonly macroStrengthUniform: { value: number };
+  readonly uvRange?: readonly [number, number, number, number];
+  readonly edgeFeatherUv?: readonly [number, number];
+}
+
+/**
+ * 航空写真地表面マテリアルへ「プロシージャル路面境界の色調調和グラデーション帯 +
+ * ワールド空間 Macro Variation + 近〜中距離高異方性地表ディテール + タイル外周フェザー」を注入する。
+ */
+export function applyAerialGroundSeamShader(
+  material: THREE.MeshStandardMaterial,
+  config: AerialGroundSeamShaderConfig,
+): void {
+  const uvRange = config.uvRange ?? [0.0, 0.0, 1.0, 1.0];
+  const edgeFeatherUv = config.edgeFeatherUv ?? [0.0, 0.0];
+  const hasEdgeFeather = edgeFeatherUv[0] > 0 || edgeFeatherUv[1] > 0;
+  material.userData.hasAerialGroundSeamShader = true;
+  material.userData.aerialEdgeFeatherUv = edgeFeatherUv;
+  material.customProgramCacheKey = () =>
+    hasEdgeFeather ? "gsi-aerial-ground-seam-feathered-v1" : "gsi-aerial-ground-seam-opaque-v1";
+
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uAerialRoadSeamMap = config.roadSeamMapUniform;
+    shader.uniforms.uAerialSeamBounds = config.roadSeamBoundsUniform;
+    shader.uniforms.uAerialDetail2D = config.detailTexUniform;
+    shader.uniforms.uAerialDetailLevel = config.detailLevelUniform;
+    shader.uniforms.uAerialMacroStrength = config.macroStrengthUniform;
+    shader.uniforms.uAerialUvRange = {
+      value: new THREE.Vector4(uvRange[0], uvRange[1], uvRange[2], uvRange[3]),
+    };
+    shader.uniforms.uAerialEdgeFeatherUv = {
+      value: new THREE.Vector2(edgeFeatherUv[0], edgeFeatherUv[1]),
+    };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+varying vec3 vAerialWorldPos;
+varying vec2 vAerialTileUv;`,
+      )
+      .replace(
+        "#include <worldpos_vertex>",
+        `#include <worldpos_vertex>
+vAerialWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vAerialTileUv = uv;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+uniform sampler2D uAerialRoadSeamMap;
+uniform vec4 uAerialSeamBounds;
+uniform sampler2D uAerialDetail2D;
+uniform float uAerialDetailLevel;
+uniform float uAerialMacroStrength;
+uniform vec4 uAerialUvRange;
+uniform vec2 uAerialEdgeFeatherUv;
+varying vec3 vAerialWorldPos;
+varying vec2 vAerialTileUv;
+
+vec2 aerialHash2D(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float aerialNoise2D(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float n00 = dot(aerialHash2D(i) - 0.5, f);
+  float n10 = dot(aerialHash2D(i + vec2(1.0, 0.0)) - 0.5, f - vec2(1.0, 0.0));
+  float n01 = dot(aerialHash2D(i + vec2(0.0, 1.0)) - 0.5, f - vec2(0.0, 1.0));
+  float n11 = dot(aerialHash2D(i + vec2(1.0, 1.0)) - 0.5, f - vec2(1.0, 1.0));
+  return 0.5 + 0.5 * mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y);
+}`,
+      )
+      .replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+float aerialCamDist = length(cameraPosition - vAerialWorldPos);
+
+// 1. プロシージャル道路ネットワークとの境界距離場からグラデーション帯強度を取得
+vec2 aerialSeamUv = (vAerialWorldPos.xz - uAerialSeamBounds.xy) * uAerialSeamBounds.zw;
+float aerialInBoundsX = smoothstep(0.0, 0.02, aerialSeamUv.x) * (1.0 - smoothstep(0.98, 1.0, aerialSeamUv.x));
+float aerialInBoundsZ = smoothstep(0.0, 0.02, aerialSeamUv.y) * (1.0 - smoothstep(0.98, 1.0, aerialSeamUv.y));
+float aerialInBounds = aerialInBoundsX * aerialInBoundsZ;
+vec2 aerialSeamRG = texture2D(uAerialRoadSeamMap, clamp(aerialSeamUv, 0.0, 1.0)).rg * aerialInBounds;
+float aerialSeamBroad = aerialSeamRG.r;
+float aerialSeamCollar = aerialSeamRG.g;
+
+// 2. 公園・街路樹の緑を保護しつつ、白飛びしやすい航空写真の舗装色調をプロシージャル路面・歩道へ連続調和
+float aerialLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+float aerialMaxC = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+float aerialMinC = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+float aerialChroma = aerialMaxC - aerialMinC;
+float aerialParkGreen = smoothstep(0.015, 0.075, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
+float aerialPavingMask = smoothstep(0.18, 0.04, aerialChroma) * (1.0 - aerialParkGreen * 0.85);
+vec3 aerialHarmonizedTone = vec3(0.088, 0.095, 0.108) * mix(0.62, 1.48, clamp(aerialLuma * 2.1, 0.0, 1.0));
+float aerialGlobalToneMix = aerialPavingMask * 0.22;
+float aerialBoundaryBandMix = clamp(aerialSeamBroad * 0.42 + aerialSeamCollar * 0.34, 0.0, 0.78) * (1.0 - aerialParkGreen * 0.78);
+diffuseColor.rgb = mix(diffuseColor.rgb, aerialHarmonizedTone, max(aerialGlobalToneMix, aerialBoundaryBandMix));
+
+// 3. ワールド空間 Macro Variation（54m / 22m 周期: 衛星オルソの平坦領域へ自然な明暗・粗さムラを付与）
+vec2 aerialRotLong = vec2(
+  vAerialWorldPos.x * 0.9063 - vAerialWorldPos.z * 0.4226,
+  vAerialWorldPos.x * 0.4226 + vAerialWorldPos.z * 0.9063
+);
+float aerialMacroLong = aerialNoise2D(aerialRotLong * 0.0185 + vec2(3.7, -4.1));
+float aerialMacroMid = aerialNoise2D(vAerialWorldPos.xz * 0.045 + vec2(-7.2, 5.4));
+float aerialMacroSigned = (clamp(aerialMacroLong * 0.6 + aerialMacroMid * 0.4, 0.0, 1.0) - 0.5) * 2.0;
+diffuseColor.rgb *= 1.0 + aerialMacroSigned * 0.12 * uAerialMacroStrength;
+
+// 4. 近〜中距離の高異方性地表ディテール層（境界グラデーション帯では粒立ちを強めて解像度差を緩和）
+float aerialDetailRoughDelta = -aerialMacroSigned * 0.10 * uAerialMacroStrength;
+if (uAerialDetailLevel >= 0.5 && aerialCamDist < 95.0) {
+  float aerialDetailScale = clamp(uAerialDetailLevel * 0.5, 0.0, 1.0);
+  float aerialDetailFade = (1.0 - smoothstep(28.0, 95.0, aerialCamDist)) * aerialDetailScale;
+  vec2 aerialDetailMidUv = vAerialWorldPos.xz * 0.056 + vec2(0.17, 0.43);
+  vec2 aerialDetailFineUv = vec2(
+    vAerialWorldPos.x * 0.42 - vAerialWorldPos.z * 0.19,
+    vAerialWorldPos.x * 0.19 + vAerialWorldPos.z * 0.42
+  );
+  vec4 aerialMidTex = texture2D(uAerialDetail2D, aerialDetailMidUv);
+  vec4 aerialFineTex = texture2D(uAerialDetail2D, aerialDetailFineUv);
+  float aerialDetailBoost = 1.0 + aerialSeamCollar * 0.65;
+  float aerialGrainSigned = ((aerialFineTex.g * 0.65 + aerialMidTex.r * 0.35) - 0.5) * 2.0;
+  diffuseColor.rgb *= 1.0 + aerialGrainSigned * 0.085 * aerialDetailFade * aerialDetailBoost;
+  aerialDetailRoughDelta += (aerialFineTex.a - 0.5) * 0.14 * aerialDetailFade;
+}
+
+// 5. 航空写真オーバーレイ／ライブタイル外周のフェザーグラデーション（矩形境界シーム消去）
+if (uAerialEdgeFeatherUv.x > 0.0 || uAerialEdgeFeatherUv.y > 0.0) {
+  vec2 normTileUv = (vAerialTileUv - uAerialUvRange.xy) / max(uAerialUvRange.zw, vec2(0.0001));
+  float edgeDistX = min(normTileUv.x, 1.0 - normTileUv.x);
+  float edgeDistY = min(normTileUv.y, 1.0 - normTileUv.y);
+  float featherX = (uAerialEdgeFeatherUv.x > 0.0) ? smoothstep(0.0, uAerialEdgeFeatherUv.x, edgeDistX) : 1.0;
+  float featherY = (uAerialEdgeFeatherUv.y > 0.0) ? smoothstep(0.0, uAerialEdgeFeatherUv.y, edgeDistY) : 1.0;
+  diffuseColor.a *= featherX * featherY;
+}`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.86, aerialSeamCollar * 0.6);
+roughnessFactor = clamp(roughnessFactor + aerialDetailRoughDelta, 0.62, 0.99);`,
+      );
+  };
+  material.needsUpdate = true;
+}
 
 export interface GsiAerialGroundOptions {
   readonly quality?: GraphicsQuality;
   readonly enableLiveTiles?: boolean;
+  readonly maxAnisotropy?: number;
 }
 
 export interface GsiAerialUpdateOptions {
@@ -530,6 +905,7 @@ export class GsiAerialGroundSystem {
   public readonly group = new THREE.Group();
 
   private quality: GraphicsQuality;
+  private maxAnisotropyOverride?: number;
   private readonly enableLiveTiles: boolean;
   private readonly baseTextures: THREE.Texture[] = [];
   private readonly baseMaterials: THREE.MeshStandardMaterial[] = [];
@@ -539,6 +915,16 @@ export class GsiAerialGroundSystem {
   private readonly failedKeys = new Set<string>();
   private readonly maxConcurrentLiveDownloads = 4;
   private readonly textureLoader = new THREE.TextureLoader();
+  private readonly roadSeamMapUniform: { value: THREE.Texture };
+  private readonly roadSeamBoundsUniform: { value: THREE.Vector4 };
+  private readonly detailTexUniform: { value: THREE.Texture };
+  private readonly detailLevelUniform: { value: number };
+  private readonly macroStrengthUniform: { value: number };
+  private ownedRoadSeamTexture: THREE.DataTexture;
+  private lastRoadSeamStats: {
+    rasterizedSegmentCount: number;
+    rasterizedJunctionCount: number;
+  } = { rasterizedSegmentCount: 0, rasterizedJunctionCount: 0 };
   private lastScanMs = 0;
   private lastPlayerTileKey: string | null = null;
   private disposed = false;
@@ -546,13 +932,49 @@ export class GsiAerialGroundSystem {
   constructor(options: GsiAerialGroundOptions = {}) {
     this.group.name = "GsiAerialGroundSystem";
     this.quality = options.quality ?? "high";
+    this.maxAnisotropyOverride = options.maxAnisotropy;
     const isBrowser =
       typeof window !== "undefined" &&
       typeof Image !== "undefined" &&
       !(typeof navigator !== "undefined" && navigator.onLine === false);
     this.enableLiveTiles = options.enableLiveTiles ?? isBrowser;
     this.textureLoader.setCrossOrigin("anonymous");
+
+    this.ownedRoadSeamTexture = createNeutralRoadSeamMaskTexture();
+    const defBounds = DEFAULT_AERIAL_ROAD_SEAM_BOUNDS;
+    this.roadSeamMapUniform = { value: this.ownedRoadSeamTexture };
+    this.roadSeamBoundsUniform = {
+      value: new THREE.Vector4(
+        defBounds.minX,
+        defBounds.minZ,
+        1.0 / (defBounds.maxX - defBounds.minX),
+        1.0 / (defBounds.maxZ - defBounds.minZ),
+      ),
+    };
+    this.detailTexUniform = {
+      value: Procedural3DTextureGenerator.getSharedPavingVariation2DTexture(),
+    };
+    this.detailLevelUniform = {
+      value: this.quality === "low" ? 0.0 : this.quality === "medium" ? 1.0 : 2.0,
+    };
+    this.macroStrengthUniform = {
+      value: this.quality === "low" ? 0.65 : this.quality === "medium" ? 0.85 : 1.0,
+    };
+
     this.buildBaseOverlays();
+  }
+
+  private configureAerialTexture(texture: THREE.Texture): void {
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const targetAniso = resolveTextureAnisotropy(
+      "ground",
+      this.quality,
+      this.maxAnisotropyOverride,
+    );
+    applyTextureAnisotropy(texture, "ground", {
+      requestedAnisotropy: targetAniso,
+      ensureTrilinearMipmaps: true,
+    });
   }
 
   private buildBaseOverlays(): void {
@@ -596,10 +1018,16 @@ export class GsiAerialGroundSystem {
       polygonOffsetFactor: 4,
       polygonOffsetUnits: 4,
     });
+    applyAerialGroundSeamShader(globalMat, {
+      roadSeamMapUniform: this.roadSeamMapUniform,
+      roadSeamBoundsUniform: this.roadSeamBoundsUniform,
+      detailTexUniform: this.detailTexUniform,
+      detailLevelUniform: this.detailLevelUniform,
+      macroStrengthUniform: this.macroStrengthUniform,
+    });
     if (isBrowser) {
       const tex = this.textureLoader.load(assetManager.resolveAssetUrl(mosaics.global.texturePath));
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 16;
+      this.configureAerialTexture(tex);
       globalMat.map = tex;
       this.baseTextures.push(tex);
     }
@@ -630,16 +1058,29 @@ export class GsiAerialGroundSystem {
       roughness: 0.98,
       metalness: 0.0,
       envMapIntensity: 0.3,
+      transparent: true,
+      depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: 4,
       polygonOffsetUnits: 4,
+    });
+    applyAerialGroundSeamShader(maruMat, {
+      roadSeamMapUniform: this.roadSeamMapUniform,
+      roadSeamBoundsUniform: this.roadSeamBoundsUniform,
+      detailTexUniform: this.detailTexUniform,
+      detailLevelUniform: this.detailLevelUniform,
+      macroStrengthUniform: this.macroStrengthUniform,
+      uvRange: [uMin, 0.0, Math.max(1e-4, 1.0 - uMin), 1.0],
+      edgeFeatherUv: [
+        Math.min(0.12, AERIAL_MARUNOUCHI_EDGE_FEATHER_M / mWidth),
+        Math.min(0.12, AERIAL_MARUNOUCHI_EDGE_FEATHER_M / mDepth),
+      ],
     });
     if (isBrowser) {
       const mTex = this.textureLoader.load(
         assetManager.resolveAssetUrl(mosaics.marunouchi.texturePath),
       );
-      mTex.colorSpace = THREE.SRGBColorSpace;
-      mTex.anisotropy = 16;
+      this.configureAerialTexture(mTex);
       maruMat.map = mTex;
       this.baseTextures.push(mTex);
     }
@@ -647,6 +1088,7 @@ export class GsiAerialGroundSystem {
     maruMesh.name = "GsiAerialMarunouchiBase";
     maruMesh.position.set((effMinX + mb.maxX) * 0.5, -0.006, (mb.minZ + mb.maxZ) * 0.5);
     maruMesh.receiveShadow = true;
+    maruMesh.renderOrder = -2;
     maruMesh.userData.isRoadInfrastructure = true;
     this.group.add(maruMesh);
     this.baseGeometries.push(maruGeo);
@@ -654,7 +1096,43 @@ export class GsiAerialGroundSystem {
   }
 
   /**
-   * 既存の `ShibuyaTerrainMesh` に大東京モザイク空中写真の厳密な UV を割り当ててテクスチャ適用する。
+   * 都市のプロシージャル道路ネットワーク（LaneGraph）を航空写真地表面の境界グラデーション帯へ接続する。
+   */
+  public attachRoadCorridors(
+    laneGraph: LaneGraph,
+    options?: {
+      readonly bounds?: AerialRoadSeamBounds;
+      readonly resolution?: number;
+      readonly broadBandWidthM?: number;
+      readonly innerCollarWidthM?: number;
+    },
+  ): RoadSeamProximityMaskResult {
+    const result = buildRoadSeamProximityTexture(laneGraph, options);
+    this.ownedRoadSeamTexture.dispose();
+    this.ownedRoadSeamTexture = result.texture;
+    this.roadSeamMapUniform.value = result.texture;
+    this.roadSeamBoundsUniform.value.set(
+      result.bounds.minX,
+      result.bounds.minZ,
+      1.0 / Math.max(1.0, result.bounds.maxX - result.bounds.minX),
+      1.0 / Math.max(1.0, result.bounds.maxZ - result.bounds.minZ),
+    );
+    this.lastRoadSeamStats = {
+      rasterizedSegmentCount: result.rasterizedSegmentCount,
+      rasterizedJunctionCount: result.rasterizedJunctionCount,
+    };
+    return result;
+  }
+
+  public getRoadSeamStats(): {
+    rasterizedSegmentCount: number;
+    rasterizedJunctionCount: number;
+  } {
+    return { ...this.lastRoadSeamStats };
+  }
+
+  /**
+   * 既存の `ShibuyaTerrainMesh` に大東京モザイク空中写真の厳密な UV と境界色調調和シェーダーを適用する。
    * Why not 別メッシュを重ねないか: 渋谷盆地は 8m 解像度 DEM5A 起伏斜面のため、既存地形メッシュ自体へ
    * UV 投影する方が斜面密着度が 100% 一致し、Z-fighting も完全に防止できるため。
    */
@@ -678,16 +1156,39 @@ export class GsiAerialGroundSystem {
     geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
 
     const mat = shibuyaTerrainMesh.material as THREE.MeshStandardMaterial;
+    if (!mat) {
+      return;
+    }
     const hasBaseTex = this.baseTextures.length > 0;
-    if (mat && hasBaseTex) {
+    if (hasBaseTex) {
       mat.map = this.baseTextures[0];
       mat.color = new THREE.Color(0xc2c5c8);
-      mat.needsUpdate = true;
     }
+    applyAerialGroundSeamShader(mat, {
+      roadSeamMapUniform: this.roadSeamMapUniform,
+      roadSeamBoundsUniform: this.roadSeamBoundsUniform,
+      detailTexUniform: this.detailTexUniform,
+      detailLevelUniform: this.detailLevelUniform,
+      macroStrengthUniform: this.macroStrengthUniform,
+    });
   }
 
-  public setGraphicsQuality(quality: GraphicsQuality): void {
+  public setGraphicsQuality(quality: GraphicsQuality, maxAnisotropy?: number): void {
     this.quality = quality;
+    const hasMaxAniso =
+      maxAnisotropy !== undefined && Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1;
+    if (hasMaxAniso) {
+      this.maxAnisotropyOverride = Math.max(1, Math.floor(maxAnisotropy!));
+    }
+    this.detailLevelUniform.value = quality === "low" ? 0.0 : quality === "medium" ? 1.0 : 2.0;
+    this.macroStrengthUniform.value = quality === "low" ? 0.65 : quality === "medium" ? 0.85 : 1.0;
+
+    for (let i = 0; i < this.baseTextures.length; i += 1) {
+      this.configureAerialTexture(this.baseTextures[i]!);
+    }
+    for (const entry of this.liveTiles.values()) {
+      this.configureAerialTexture(entry.texture);
+    }
     this.enforceTileBudget();
   }
 
@@ -790,8 +1291,7 @@ export class GsiAerialGroundSystem {
           texture.dispose();
           return;
         }
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = 16;
+        this.configureAerialTexture(texture);
         texture.wrapS = THREE.ClampToEdgeWrapping;
         texture.wrapT = THREE.ClampToEdgeWrapping;
 
@@ -803,20 +1303,36 @@ export class GsiAerialGroundSystem {
           cz,
         } = buildLiveAerialTileGeometry(tileBounds);
 
+        const tileWidthM = Math.max(10, tileBounds.maxX - tileBounds.minX);
+        const tileDepthM = Math.max(10, tileBounds.maxZ - tileBounds.minZ);
         const mat = new THREE.MeshStandardMaterial({
           map: texture,
           color: 0xc2c7ce,
           roughness: 0.98,
           metalness: 0.0,
           envMapIntensity: 0.3,
+          transparent: true,
+          depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: 2.5,
           polygonOffsetUnits: 2.5,
+        });
+        applyAerialGroundSeamShader(mat, {
+          roadSeamMapUniform: this.roadSeamMapUniform,
+          roadSeamBoundsUniform: this.roadSeamBoundsUniform,
+          detailTexUniform: this.detailTexUniform,
+          detailLevelUniform: this.detailLevelUniform,
+          macroStrengthUniform: this.macroStrengthUniform,
+          edgeFeatherUv: [
+            Math.min(0.12, AERIAL_LIVE_TILE_EDGE_FEATHER_M / tileWidthM),
+            Math.min(0.12, AERIAL_LIVE_TILE_EDGE_FEATHER_M / tileDepthM),
+          ],
         });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.name = `GsiAerialLiveTile_${zoom}_${tx}_${ty}`;
         mesh.position.set(cx, overlapsShibuya || overlapsEnoshima ? 0 : -0.005, cz);
         mesh.receiveShadow = true;
+        mesh.renderOrder = -1;
         mesh.userData.isRoadInfrastructure = true;
         this.group.add(mesh);
 
@@ -884,6 +1400,7 @@ export class GsiAerialGroundSystem {
     for (let i = 0; i < this.baseTextures.length; i++) {
       this.baseTextures[i].dispose();
     }
+    this.ownedRoadSeamTexture.dispose();
     this.baseGeometries.length = 0;
     this.baseMaterials.length = 0;
     this.baseTextures.length = 0;

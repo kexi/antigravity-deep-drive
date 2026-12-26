@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyTextureAnisotropy, type TextureAnisotropyTier } from "./textureAnisotropy";
 
 /**
  * 日本の道路標識・都市看板向けの視認性最優先ゴシック体フォントスタック。
@@ -49,13 +50,14 @@ export function createHiResCanvas2D(
 
 export interface SharpTextureOptions {
   readonly anisotropy?: number;
+  readonly tier?: TextureAnisotropyTier;
   readonly srgb?: boolean;
   readonly wrapRepeat?: boolean;
   readonly flipY?: boolean;
 }
 
 /**
- * 看板・標識・路面標示・施設テクスチャへ共通の鮮明化フィルタリング（異方性 16x＋トライリニアミップ）を適用する。
+ * 看板・標識・路面標示・施設テクスチャへ共通の鮮明化フィルタリング（ハードウェア上限クランプ済み異方性＋トライリニアミップ）を適用する。
  */
 export function configureSharpTexture<T extends THREE.Texture>(
   texture: T,
@@ -73,10 +75,10 @@ export function configureSharpTexture<T extends THREE.Texture>(
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
   }
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.anisotropy = options.anisotropy ?? 16;
-  texture.needsUpdate = true;
+  const tier = options.tier ?? "ground";
+  applyTextureAnisotropy(texture, tier, {
+    requestedAnisotropy: options.anisotropy,
+    ensureTrilinearMipmaps: true,
+  });
   return texture;
 }

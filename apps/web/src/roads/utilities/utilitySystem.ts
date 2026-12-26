@@ -19,29 +19,62 @@ function createTokyoSakuraManholeTexture(): THREE.CanvasTexture | null {
     return null;
   }
   const { canvas, ctx } = hiRes;
-  ctx.fillStyle = "#3a4048";
+
+  // 外周: マンホール据付部の舗装復旧カラー差（周囲アスファルトよりやや暗い補修合材＋タール目地）
+  ctx.fillStyle = "#2b3038";
   ctx.fillRect(0, 0, 256, 256);
 
-  ctx.strokeStyle = "#626a75";
-  ctx.lineWidth = 8;
+  const collarGrad = ctx.createRadialGradient(128, 128, 92, 128, 128, 128);
+  collarGrad.addColorStop(0.0, "#4e545c");
+  collarGrad.addColorStop(0.28, "#30353d");
+  collarGrad.addColorStop(0.56, "#1f2329");
+  collarGrad.addColorStop(0.84, "#383d46");
+  collarGrad.addColorStop(1.0, "#2d323a");
+  ctx.fillStyle = collarGrad;
   ctx.beginPath();
-  ctx.arc(128, 128, 118, 0, Math.PI * 2);
+  ctx.arc(128, 128, 128, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 鋳鉄受枠まわりの黒いタールシーリングリング＋微細なモルタル白華
+  ctx.strokeStyle = "rgba(18, 20, 24, 0.88)";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(128, 128, 108, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 鋳鉄製マンホール蓋本体
+  ctx.fillStyle = "#3a4048";
+  ctx.beginPath();
+  ctx.arc(128, 128, 102, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#626a75";
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.arc(128, 128, 96, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 受枠内縁の酸化鉄・砂塵ウェザリングリング
+  ctx.strokeStyle = "rgba(112, 86, 66, 0.36)";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(128, 128, 89, 0, Math.PI * 2);
   ctx.stroke();
 
   // 東京都章＋桜の花弁モチーフ（簡略レリーフ）
   ctx.strokeStyle = "#7a838f";
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 3.6;
   for (let i = 0; i < 6; i++) {
     const a = (i * Math.PI) / 3;
     ctx.beginPath();
-    ctx.arc(128 + Math.cos(a) * 58, 128 + Math.sin(a) * 58, 22, 0, Math.PI * 2);
+    ctx.arc(128 + Math.cos(a) * 48, 128 + Math.sin(a) * 48, 18, 0, Math.PI * 2);
     ctx.stroke();
   }
   ctx.beginPath();
-  ctx.arc(128, 128, 26, 0, Math.PI * 2);
+  ctx.arc(128, 128, 22, 0, Math.PI * 2);
   ctx.stroke();
 
-  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { tier: "ground" });
 }
 
 function createTelecomHandholeTexture(): THREE.CanvasTexture | null {
@@ -50,26 +83,33 @@ function createTelecomHandholeTexture(): THREE.CanvasTexture | null {
     return null;
   }
   const { canvas, ctx } = hiRes;
-  ctx.fillStyle = "#474e57";
+  // 外縁: 歩道・路肩とのコンクリート補修モルタル＆タール目地帯
+  ctx.fillStyle = "#2d323a";
   ctx.fillRect(0, 0, 256, 160);
+  ctx.strokeStyle = "rgba(18, 20, 24, 0.85)";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 248, 152);
+
+  ctx.fillStyle = "#474e57";
+  ctx.fillRect(10, 10, 236, 140);
   ctx.strokeStyle = "#6d7682";
-  ctx.lineWidth = 10;
-  ctx.strokeRect(8, 8, 240, 144);
+  ctx.lineWidth = 8;
+  ctx.strokeRect(14, 14, 228, 132);
   ctx.strokeStyle = "#323840";
   ctx.lineWidth = 3;
-  for (let x = 24; x < 236; x += 20) {
+  for (let x = 28; x < 232; x += 20) {
     ctx.beginPath();
-    ctx.moveTo(x, 18);
-    ctx.lineTo(x, 142);
+    ctx.moveTo(x, 22);
+    ctx.lineTo(x, 138);
     ctx.stroke();
   }
   ctx.fillStyle = "#8a94a0";
-  ctx.font = `800 24px ${SHARP_JP_FONT_FAMILY}`;
+  ctx.font = `800 22px ${SHARP_JP_FONT_FAMILY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("電 力 ・ 通 信", 128, 80);
 
-  return configureSharpTexture(new THREE.CanvasTexture(canvas), { anisotropy: 16 });
+  return configureSharpTexture(new THREE.CanvasTexture(canvas), { tier: "ground" });
 }
 
 function createPadTransformerFrontTexture(): THREE.CanvasTexture | null {
@@ -278,8 +318,9 @@ export class RoadUtilityMaterialLibrary {
     treePitGrateGeo.rotateX(-Math.PI / 2);
 
     this.geometries = {
-      manholeGeo: new THREE.CylinderGeometry(0.34, 0.35, 0.022, 20),
-      handholeGeo: new THREE.BoxGeometry(0.86, 0.022, 0.56),
+      // 外周のアスファルト補修カラー帯を含めて直径 0.80m（中心 0.64m が JIS 600mm 鋳鉄蓋）
+      manholeGeo: new THREE.CylinderGeometry(0.4, 0.41, 0.022, 24),
+      handholeGeo: new THREE.BoxGeometry(0.92, 0.022, 0.62),
       transformerBaseGeo: new THREE.BoxGeometry(1.12, 0.14, 0.72),
       transformerBodyGeo: new THREE.BoxGeometry(1.04, 1.32, 0.64),
       transformerCapGeo: new THREE.BoxGeometry(1.08, 0.06, 0.68),

@@ -63,12 +63,16 @@ import {
 } from "./core/streetReader";
 import { RoadSignCreatorUI } from "./roads/roadSignCreatorUI";
 import { RoadProps } from "./roads/roadProps";
+import { JapaneseRoadMaterial } from "./roads/japaneseRoadMaterial";
 import { buildLaneDebugOverlayGroup } from "./roads/lanes";
+import { setCurbDetailGraphicsQuality } from "./roads/sidewalks/sidewalkMaterials";
+import { PuddleMaterial } from "./shaders/puddleShader";
 import { RenderPipeline } from "./shaders/renderPipeline";
 import { assetManager } from "./assets/assetManager";
 import type { AssetManagerUI } from "./assets/assetManagerUI";
 import { shibuyaTextureManager } from "./textures/shibuyaTextureManager";
 import { Procedural3DTextureGenerator } from "./textures/procedural3DTexture";
+import { configureTextureAnisotropyContext } from "./textures/textureAnisotropy";
 import {
   detectDriveArea,
   DRIVE_AREA_DEFINITIONS,
@@ -599,6 +603,15 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = getExposureForEnvironment("day", "clear", false);
 
+  // 都市・道路・航空写真テクスチャの生成より前に GPU ハードウェア最大異方性と初期品質を確定する
+  const rendererMaxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+  configureTextureAnisotropyContext(rendererMaxAnisotropy, initialQuality);
+  shibuyaTextureManager.setGraphicsQuality(initialQuality, rendererMaxAnisotropy);
+  Procedural3DTextureGenerator.setGraphicsQuality(initialQuality);
+  JapaneseRoadMaterial.setGraphicsQuality(initialQuality);
+  PuddleMaterial.setGraphicsQuality(initialQuality);
+  setCurbDetailGraphicsQuality(initialQuality);
+
   const scene = new THREE.Scene();
   const cameraController = new CameraController(window.innerWidth / window.innerHeight);
   // Why initialEffectivePixelRatio を乗算するか:
@@ -669,7 +682,11 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   scene.add(npcTraffic.group);
 
   // 実測オープンデータ駆動の街並み強化4系統（GSI空中写真グラウンド・日本の街並みプロップ・実路線電車・PLATEAU 3D Tiles）
-  const gsiAerialGround = new GsiAerialGroundSystem({ quality: initialQuality });
+  const gsiAerialGround = new GsiAerialGroundSystem({
+    quality: initialQuality,
+    maxAnisotropy: rendererMaxAnisotropy,
+  });
+  gsiAerialGround.attachRoadCorridors(laneGraph);
   const shibuyaTerrainMesh = cityMap.getShibuyaTerrainMesh();
   if (shibuyaTerrainMesh) {
     gsiAerialGround.applyAerialTextureToShibuyaTerrain(shibuyaTerrainMesh);
@@ -2219,10 +2236,15 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
           Math.round(window.innerHeight * nextPixelRatio),
           preset.quality,
         );
+        const maxAniso = renderer.capabilities.getMaxAnisotropy();
+        configureTextureAnisotropyContext(maxAniso, preset.quality);
+        JapaneseRoadMaterial.setGraphicsQuality(preset.quality);
+        PuddleMaterial.setGraphicsQuality(preset.quality);
+        setCurbDetailGraphicsQuality(preset.quality);
         weatherSystem.setGraphicsQuality(preset.quality);
         carModel.setGraphicsQuality(preset.quality);
         streamingSystem.setQualityProfile(preset.quality);
-        gsiAerialGround.setGraphicsQuality(preset.quality);
+        gsiAerialGround.setGraphicsQuality(preset.quality, maxAniso);
         urbanStreetscape.setGraphicsQuality(preset.quality);
         urbanTransit.setGraphicsQuality(preset.quality);
         plateauRoadNetwork.setGraphicsQuality(preset.quality);

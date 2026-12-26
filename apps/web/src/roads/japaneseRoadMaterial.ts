@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
 import type { PuddleEnvironmentSyncParams } from "../shaders/puddleShader";
+import type { GraphicsQuality } from "../types";
 
 /**
  * 日本の道路用カスタムPBRマテリアル
@@ -27,11 +28,16 @@ export interface JapaneseRoadMaterialOptions {
 
 export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
   private static shared3DTexture: THREE.Data3DTexture | null = null;
+  private static sharedMacroVariationStrength = { value: 1.0 };
+  private static sharedRoadDetailLevel = { value: 2.0 };
 
   public uRainWetness: { value: number };
   public uTime: { value: number };
   public uRippleIntensity: { value: number };
   public uRoadNoise3D: { value: THREE.Data3DTexture };
+  public uRoadDetail2D: { value: THREE.Texture };
+  public uMacroVariationStrength: { value: number };
+  public uRoadDetailLevel: { value: number };
   public uSunDirection: { value: THREE.Vector3 };
   public uSunColor: { value: THREE.Color };
   public uSkyHorizonColor: { value: THREE.Color };
@@ -42,6 +48,40 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
   public uRoadWidth: { value: number };
   public readonly isIntersection: boolean;
   public readonly isIntersectionPad: boolean;
+
+  /**
+   * グラフィック品質プリセットに応じて、全車道マテリアルの macro variation 強度と
+   * 2D ディテール・タール補修層サンプリング段数を O(1) で一括更新する。
+   * - high: macro 1.0 / detail 2.0（長周期 macro + 補修パッチ/タール + 近距離粒立ち）
+   * - medium: macro 0.85 / detail 1.0（長周期 macro + 補修パッチ/タール + 軽め近距離粒立ち）
+   * - low: macro 0.65 / detail 0.0（ALU macro のみ。追加 2D テクスチャフェッチを完全省略）
+   */
+  public static setGraphicsQuality(quality: GraphicsQuality): void {
+    const isLow = quality === "low";
+    if (isLow) {
+      this.sharedMacroVariationStrength.value = 0.65;
+      this.sharedRoadDetailLevel.value = 0.0;
+      return;
+    }
+    const isMedium = quality === "medium";
+    if (isMedium) {
+      this.sharedMacroVariationStrength.value = 0.85;
+      this.sharedRoadDetailLevel.value = 1.0;
+      return;
+    }
+    this.sharedMacroVariationStrength.value = 1.0;
+    this.sharedRoadDetailLevel.value = 2.0;
+  }
+
+  public static getDetailQualityUniformValues(): {
+    macroVariationStrength: number;
+    roadDetailLevel: number;
+  } {
+    return {
+      macroVariationStrength: this.sharedMacroVariationStrength.value,
+      roadDetailLevel: this.sharedRoadDetailLevel.value,
+    };
+  }
 
   constructor(options: JapaneseRoadMaterialOptions = {}) {
     const isIntersectionPad = Boolean(options.isIntersectionPad ?? options.isIntersection);
@@ -72,6 +112,9 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
     this.uTime = { value: 0.0 };
     this.uRippleIntensity = { value: 1.0 };
     this.uRoadNoise3D = { value: tex3D };
+    this.uRoadDetail2D = { value: Procedural3DTextureGenerator.getSharedRoadDetail2DTexture() };
+    this.uMacroVariationStrength = JapaneseRoadMaterial.sharedMacroVariationStrength;
+    this.uRoadDetailLevel = JapaneseRoadMaterial.sharedRoadDetailLevel;
     this.uSunDirection = { value: new THREE.Vector3(0.68, 0.25, 0.68).normalize() };
     this.uSunColor = { value: new THREE.Color(0xfffbeb) };
     this.uSkyHorizonColor = { value: new THREE.Color(0xbae6fd) };
@@ -87,6 +130,9 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.uTime = this.uTime;
       shader.uniforms.uRippleIntensity = this.uRippleIntensity;
       shader.uniforms.uRoadNoise3D = this.uRoadNoise3D;
+      shader.uniforms.uRoadDetail2D = this.uRoadDetail2D;
+      shader.uniforms.uMacroVariationStrength = this.uMacroVariationStrength;
+      shader.uniforms.uRoadDetailLevel = this.uRoadDetailLevel;
       shader.uniforms.uSunDirection = this.uSunDirection;
       shader.uniforms.uSunColor = this.uSunColor;
       shader.uniforms.uSkyHorizonColor = this.uSkyHorizonColor;
@@ -125,6 +171,9 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         uniform float uTime;
         uniform float uRippleIntensity;
         uniform sampler3D uRoadNoise3D;
+        uniform sampler2D uRoadDetail2D;
+        uniform float uMacroVariationStrength;
+        uniform float uRoadDetailLevel;
         uniform vec3 uSunDirection;
         uniform vec3 uSunColor;
         uniform vec3 uSkyHorizonColor;
@@ -177,6 +226,23 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
           p = rot * p * 2.03 + vec2(3.1, 7.4);
           v += 0.3 * roadPerlin2D(p);
           return v;
+        }
+
+        // ワールド座標低周波ノイズによる道路 Macro Variation（長周期 52m + 中周期 21m の非共役回転合成）
+        // x: 合成マクロ場 (0..1), y: 中周期成分 (色温度・ドメインワープ用)
+        vec2 sampleRoadMacroVariation(vec2 worldXZ) {
+          vec2 rotLong = vec2(
+            worldXZ.x * 0.9205 - worldXZ.y * 0.3907,
+            worldXZ.x * 0.3907 + worldXZ.y * 0.9205
+          );
+          vec2 rotMid = vec2(
+            worldXZ.x * 0.7986 + worldXZ.y * 0.6018,
+            -worldXZ.x * 0.6018 + worldXZ.y * 0.7986
+          );
+          float macroLong = roadPerlin2D(rotLong * 0.01923 + vec2(4.1, -2.7));
+          float macroMid = roadPerlin2D(rotMid * 0.04762 + vec2(-8.3, 6.9));
+          float combined = clamp(macroLong * 0.62 + macroMid * 0.38, 0.0, 1.0);
+          return vec2(combined, macroMid);
         }
 
         // 車道水たまりの盆地深度（低周波FBM + 車線の轍 Wheel Ruts + 路肩側溝 + 3D微細凹部）
@@ -419,7 +485,12 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
           float crackVal = voxelFine.g * voxelMacro.a;
           float bumpDistFade = 1.0 - smoothstep(10.0, 18.0, roadCamDist);
           vec3 worldBumpNormal = normalize(vec3(dX + crackVal * 0.08, 1.0, dZ + crackVal * 0.08));
-          calcNormal = normalize(mix(normal, normalize(mat3(viewMatrix) * worldBumpNormal), bumpDistFade));
+          vec3 detailMicroNormal = normalize(vec3(
+            worldBumpNormal.x + roadDetailBumpGrad.x,
+            worldBumpNormal.y,
+            worldBumpNormal.z + roadDetailBumpGrad.y
+          ));
+          calcNormal = normalize(mix(normal, normalize(mat3(viewMatrix) * detailMicroNormal), bumpDistFade));
         }
 
         // Why not: 水たまり法線平坦化を roadCamDist < 12.0 の内部に閉じ込めると、チェイスカメラ（自車後方6.5m）から見て
@@ -545,6 +616,53 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         }
         baseAsphaltAlbedo *= mix(0.88, 1.12, binderTone);
 
+        // ワールド座標 Macro Variation 層（52m / 21m 周期: 全距離で繰り返し周期性を破壊し albedo ±16% / roughness ±15% 変調）
+        vec2 roadMacroField = sampleRoadMacroVariation(vWorldPos.xz);
+        float roadMacroSigned = (roadMacroField.x - 0.5) * 2.0;
+        float roadMacroAlbedoMult = 1.0 + roadMacroSigned * 0.16 * uMacroVariationStrength;
+        vec3 roadMacroTint = mix(
+          vec3(0.975, 0.988, 1.018),
+          vec3(1.028, 1.008, 0.978),
+          roadMacroField.y
+        );
+        baseAsphaltAlbedo *= roadMacroAlbedoMult * mix(vec3(1.0), roadMacroTint, uMacroVariationStrength);
+
+        // 2D 異方性ディテール＋タール補修ライン＋掘削パッチ層（品質プリセット連動: Low ではフェッチ完全スキップ）
+        float roadPatchRoughDelta = 0.0;
+        float roadTarSeamMask = 0.0;
+        float roadCloseDetailRoughDelta = 0.0;
+        vec2 roadDetailBumpGrad = vec2(0.0);
+        if (uRoadDetailLevel >= 0.5) {
+          if (roadCamDist < 145.0) {
+            float patchDistFade = 1.0 - smoothstep(95.0, 145.0, roadCamDist);
+            vec2 patchUv = vec2(
+              vWorldPos.x * 0.036 + vWorldPos.z * 0.014,
+              -vWorldPos.x * 0.014 + vWorldPos.z * 0.036
+            ) + vec2(roadMacroField.y * 0.09, roadMacroField.x * 0.09);
+            vec4 patchDetailSample = texture2D(uRoadDetail2D, patchUv);
+            float patchSigned = (patchDetailSample.b - 0.5) * 2.0;
+            baseAsphaltAlbedo *= 1.0 + patchSigned * 0.11 * patchDistFade;
+            roadPatchRoughDelta = -patchSigned * 0.08 * patchDistFade;
+            roadTarSeamMask = smoothstep(0.32, 0.76, patchDetailSample.g) * patchDistFade;
+          }
+          if (roadCamDist < 34.0) {
+            float detailStrength = clamp(uRoadDetailLevel * 0.5, 0.0, 1.0);
+            float detailDistFade = (1.0 - smoothstep(14.0, 34.0, roadCamDist)) * detailStrength;
+            vec2 closeDetailUv = vec2(
+              vWorldPos.x * 0.70 - vWorldPos.z * 0.24,
+              vWorldPos.x * 0.24 + vWorldPos.z * 0.70
+            );
+            vec4 closeDetailSample = texture2D(uRoadDetail2D, closeDetailUv);
+            float detailGrainSigned = (closeDetailSample.r - 0.5) * 2.0;
+            baseAsphaltAlbedo *= 1.0 + detailGrainSigned * 0.095 * detailDistFade;
+            roadCloseDetailRoughDelta = (closeDetailSample.a - 0.5) * 0.14 * detailDistFade;
+            roadDetailBumpGrad = vec2(
+              detailGrainSigned * 0.09,
+              (closeDetailSample.a - 0.5) * 0.09
+            ) * detailDistFade;
+          }
+        }
+
         // Gチャンネル: 微細クラック（経年変化）とアスファルトフィニッシャー車線境界の縦断施工目地（|x| = 0m, 3.5m, 7.0m）
         float crackDarkness = voxelFine.g * smoothstep(0.32, 0.74, voxelMacro.a);
         float laneJoint = 0.0;
@@ -552,7 +670,11 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
           float jointDistX = abs(fract(absRoadX / 3.5 + 0.5) - 0.5) * 3.5;
           laneJoint = exp(-roadSq(jointDistX * 14.0)) * 0.28;
         }
-        diffuseColor.rgb = mix(baseAsphaltAlbedo, vec3(0.022, 0.025, 0.032), clamp(crackDarkness * 0.46 + laneJoint, 0.0, 0.65));
+        diffuseColor.rgb = mix(
+          baseAsphaltAlbedo,
+          vec3(0.022, 0.025, 0.032),
+          clamp(crackDarkness * 0.46 + laneJoint + roadTarSeamMask * 0.58, 0.0, 0.72)
+        );
 
         // 交差点パッド外縁部で周囲道路と完全にシームレスにブレンド
         if (uIsIntersectionPad > 0.5) {
@@ -562,11 +684,14 @@ export class JapaneseRoadMaterial extends THREE.MeshStandardMaterial {
         }
 
         // 砕石頂部はローラー転圧＆タイヤ研磨でやや滑らか、骨材間の空隙ボイドは粗いマイクロラフネス分布
+        // Macro Variation (±15%) + 補修パッチ・近距離粒立ち + タールラインの低粗さ光沢を統合
+        float roadMacroRoughMult = 1.0 - roadMacroSigned * 0.15 * uMacroVariationStrength;
         roughnessFactor = clamp(
-          roughnessFactor + (0.50 - aggregateGrain) * 0.18 + poreCrevice * 0.12 - silicaChip * 0.12 - tireTrackWear * 0.15,
+          (roughnessFactor + (0.50 - aggregateGrain) * 0.18 + poreCrevice * 0.12 - silicaChip * 0.12 - tireTrackWear * 0.15 + roadPatchRoughDelta + roadCloseDetailRoughDelta) * roadMacroRoughMult,
           0.12,
           0.95
         );
+        roughnessFactor = mix(roughnessFactor, 0.34, roadTarSeamMask * 0.65);
         metalnessFactor = clamp(metalnessFactor + silicaChip * 0.12 + mineralGrain * 0.05, 0.05, 0.85);
 
         // 3D骨材マイクロファセットによる大気空・太陽光の微細スペキュラ反射

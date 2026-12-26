@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyTextureAnisotropy } from "../textures/textureAnisotropy";
 import type { TurnSignalState, VehicleState, WiperMode } from "../types";
 
 export interface InstrumentClusterRenderContext {
@@ -53,7 +54,7 @@ export class InstrumentClusterDisplay {
     tex.generateMipmaps = false;
     tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = 16;
+    applyTextureAnisotropy(tex, "signage");
     this.texture = tex;
     return new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
   }

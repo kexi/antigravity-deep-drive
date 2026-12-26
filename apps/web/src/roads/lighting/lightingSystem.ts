@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyTextureAnisotropy } from "../../textures/textureAnisotropy";
 import { applyRoadProp3DTexture } from "../roadProps";
 import {
   RoadLampPlacementSchema,
@@ -29,7 +30,7 @@ function createLampGlowHaloTexture(rgbHex: string): THREE.CanvasTexture | null {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  applyTextureAnisotropy(tex, "building", { ensureTrilinearMipmaps: true });
   return tex;
 }
 
