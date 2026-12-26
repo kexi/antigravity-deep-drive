@@ -18,6 +18,7 @@ import type {
 } from "../types";
 import { assetManager } from "../assets/assetManager";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
+import { applyTextureAnisotropy } from "../textures/textureAnisotropy";
 import type { SupportedLocale } from "../core/i18n";
 import { InstrumentClusterDisplay } from "./instrumentCluster";
 import { MirrorRenderer } from "./mirrorRenderer";
@@ -3238,7 +3239,7 @@ export class CarModel {
 
         const canvasTex = new THREE.CanvasTexture(canvas);
         canvasTex.colorSpace = THREE.SRGBColorSpace;
-        canvasTex.needsUpdate = true;
+        applyTextureAnisotropy(canvasTex, "ground", { ensureTrilinearMipmaps: true });
         shadowTexture = canvasTex;
       }
     }

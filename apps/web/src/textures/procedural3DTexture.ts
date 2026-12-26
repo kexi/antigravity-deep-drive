@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GraphicsQuality } from "../types";
+import { applyTextureAnisotropy } from "./textureAnisotropy";
 
 /**
  * 3Dプロシージャル・ボリュームテクスチャ生成システム
@@ -34,7 +35,25 @@ export class Procedural3DTextureGenerator {
   private static sharedRoadMarkingProp3D: THREE.Data3DTexture | null = null;
   private static sharedVehicleExterior3D: THREE.Data3DTexture | null = null;
   private static sharedWaterCaustics3D: THREE.Data3DTexture | null = null;
+  private static sharedRoadDetail2D: THREE.Texture | null = null;
+  private static sharedPavingVariation2D: THREE.Texture | null = null;
   private static activeQuality: GraphicsQuality = "high";
+
+  /**
+   * グラフィック品質プリセットに応じた推奨 2D 路面・舗装ディテールテクスチャ解像度を返す。
+   */
+  public static getRecommendedDetail2DResolution(
+    quality: GraphicsQuality = this.activeQuality,
+    isRoadDetail = true,
+  ): number {
+    if (quality === "low") {
+      return isRoadDetail ? 128 : 128;
+    }
+    if (quality === "medium") {
+      return isRoadDetail ? 256 : 256;
+    }
+    return isRoadDetail ? 512 : 256;
+  }
 
   /**
    * グラフィック品質プリセットに応じた推奨 3D テクスチャ解像度を返す。
@@ -83,6 +102,263 @@ export class Procedural3DTextureGenerator {
     this.sharedVehicleExterior3D = null;
     this.sharedWaterCaustics3D?.dispose();
     this.sharedWaterCaustics3D = null;
+    this.sharedRoadDetail2D?.dispose();
+    this.sharedRoadDetail2D = null;
+    this.sharedPavingVariation2D?.dispose();
+    this.sharedPavingVariation2D = null;
+  }
+
+  /**
+   * 共有 2D アスファルト詳細・タール補修ライン・掘削パッチテクスチャを取得する（シングルトンキャッシュ）。
+   * 4チャンネル (NoColorSpace / Linear):
+   * - R: 近距離高周波砕石マイクログレイン（粒立ち）
+   * - G: タールシーリングライン・補修縁取りマスク
+   * - B: 掘削復旧・矩形補修パッチ濃淡（0.5 基準）
+   * - A: マイクロラフネス変調（0.5 基準、タール部は低粗さ）
+   */
+  public static getSharedRoadDetail2DTexture(
+    size = this.getRecommendedDetail2DResolution(this.activeQuality, true),
+  ): THREE.Texture {
+    const imgWidth = (this.sharedRoadDetail2D?.image as { width?: number } | undefined)?.width;
+    const hasCached = this.sharedRoadDetail2D !== null && imgWidth === size;
+    if (hasCached && this.sharedRoadDetail2D !== null) {
+      return this.sharedRoadDetail2D;
+    }
+    this.sharedRoadDetail2D?.dispose();
+    this.sharedRoadDetail2D = this.generateRoadDetail2DTexture(size);
+    return this.sharedRoadDetail2D;
+  }
+
+  /**
+   * 共有 2D 歩道・縁石・側溝・航空写真地表ディテール用 2スケール UV バリエーションテクスチャを取得する。
+   * 4チャンネル (NoColorSpace / Linear):
+   * - R: マクロ濃淡・風化ムラ（0.5 基準）
+   * - G: 近距離骨材・石材マイクロ粒立ち（0.5 基準）
+   * - B: 都市の微小な汚れ・水垢斑点マスク
+   * - A: 粗さ変調（0.5 基準）
+   */
+  public static getSharedPavingVariation2DTexture(
+    size = this.getRecommendedDetail2DResolution(this.activeQuality, false),
+  ): THREE.Texture {
+    const imgWidth = (this.sharedPavingVariation2D?.image as { width?: number } | undefined)?.width;
+    const hasCached = this.sharedPavingVariation2D !== null && imgWidth === size;
+    if (hasCached && this.sharedPavingVariation2D !== null) {
+      return this.sharedPavingVariation2D;
+    }
+    this.sharedPavingVariation2D?.dispose();
+    this.sharedPavingVariation2D = this.generatePavingVariation2DTexture(size);
+    return this.sharedPavingVariation2D;
+  }
+
+  /**
+   * シームレス 2D 路面ディテール＋タールライン＋補修パッチテクスチャを生成する。
+   * ブラウザ環境では Canvas2D にトーラス折り返しで補修跡・タール筋を描き込み、
+   * Node/テスト環境では同一チャネル規約の決定論的 DataTexture を返す。
+   */
+  public static generateRoadDetail2DTexture(size = 512): THREE.Texture {
+    const safeSize = Math.max(64, Math.floor(size));
+    const perm = this.createPermutationTable(31415);
+    const data = new Uint8Array(safeSize * safeSize * 4);
+    const invSize = 1.0 / safeSize;
+
+    // 1. ベース: 周期的高周波砕石マイクログレイン (R) + 基礎粗さ (A) + 広域バインダー揺らぎ (B)
+    for (let y = 0; y < safeSize; y += 1) {
+      const fy = y * invSize;
+      for (let x = 0; x < safeSize; x += 1) {
+        const fx = x * invSize;
+        const fineGrain =
+          this.perlin3DAnisotropicPeriodic(fx * 24, fy * 24, 0.25, 24, 24, 4, perm) * 0.5 + 0.5;
+        const microGrit =
+          this.perlin3DAnisotropicPeriodic(fx * 64, fy * 64, 0.75, 64, 64, 4, perm) * 0.5 + 0.5;
+        const speckleHash =
+          (((x * 374761393 + y * 668265263) ^ ((x * 1274126177) >>> 13)) >>> 0) / 4294967296;
+        const grainVal = Math.min(
+          1.0,
+          Math.max(0.0, fineGrain * 0.44 + microGrit * 0.36 + speckleHash * 0.2),
+        );
+
+        const macroTone =
+          this.fbm3DAnisotropicPeriodic(fx + 0.13, fy + 0.41, 0.3, 4, 4, 2, perm, 3) * 0.5 + 0.5;
+        const roughBase = Math.min(
+          1.0,
+          Math.max(0.0, 0.5 + (0.5 - grainVal) * 0.34 + (macroTone - 0.5) * 0.24),
+        );
+
+        const idx = (y * safeSize + x) * 4;
+        data[idx] = this.toByte(grainVal);
+        data[idx + 1] = 0;
+        data[idx + 2] = this.toByte(0.5 + (macroTone - 0.5) * 0.32);
+        data[idx + 3] = this.toByte(roughBase);
+      }
+    }
+
+    // 2. トーラス折り返しの掘削復旧矩形パッチ（B: 明暗差、G: 外周タール縁、A: 粗さ差）
+    const patches: ReadonlyArray<{
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      tone: number;
+      roughShift: number;
+    }> = [
+      { x: 0.12, y: 0.18, w: 0.2, h: 0.14, tone: 0.24, roughShift: -0.14 },
+      { x: 0.58, y: 0.46, w: 0.26, h: 0.12, tone: 0.76, roughShift: 0.16 },
+      { x: 0.34, y: 0.74, w: 0.15, h: 0.19, tone: 0.3, roughShift: -0.1 },
+      { x: 0.78, y: 0.08, w: 0.17, h: 0.22, tone: 0.68, roughShift: 0.12 },
+    ];
+    const borderPx = Math.max(2, Math.round(safeSize * 0.008));
+    for (let p = 0; p < patches.length; p += 1) {
+      const patch = patches[p]!;
+      const x0 = Math.floor(patch.x * safeSize);
+      const y0 = Math.floor(patch.y * safeSize);
+      const pw = Math.max(8, Math.floor(patch.w * safeSize));
+      const ph = Math.max(8, Math.floor(patch.h * safeSize));
+      for (let dy = 0; dy < ph; dy += 1) {
+        const py = (y0 + dy) % safeSize;
+        const edgeY = Math.min(dy, ph - 1 - dy);
+        for (let dx = 0; dx < pw; dx += 1) {
+          const px = (x0 + dx) % safeSize;
+          const edgeX = Math.min(dx, pw - 1 - dx);
+          const minEdge = Math.min(edgeX, edgeY);
+          const idx = (py * safeSize + px) * 4;
+          const isTarBorder = minEdge < borderPx;
+          if (isTarBorder) {
+            const borderStrength = 1.0 - minEdge / borderPx;
+            const tarByte = this.toByte(0.55 + borderStrength * 0.45);
+            if (tarByte > data[idx + 1]!) {
+              data[idx + 1] = tarByte;
+            }
+            data[idx + 3] = this.toByte(Math.min(data[idx + 3]! / 255, 0.22));
+          } else {
+            const innerBlend = Math.min(1.0, (minEdge - borderPx) / Math.max(3, borderPx * 2));
+            const currentB = data[idx + 2]! / 255;
+            const nextB = currentB + (patch.tone - currentB) * innerBlend * 0.78;
+            data[idx + 2] = this.toByte(nextB);
+            const currentA = data[idx + 3]! / 255;
+            data[idx + 3] = this.toByte(currentA + patch.roughShift * innerBlend);
+          }
+        }
+      }
+    }
+
+    // 3. 蛇行タールシーリングクラックライン（G: タール強度、A: 低粗さ光沢）
+    let seed = 987654321;
+    const nextRand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const tarHalfWidthPx = Math.max(1, Math.round(safeSize * 0.0045));
+    const lineCount = 6;
+    for (let l = 0; l < lineCount; l += 1) {
+      let cx = nextRand() * safeSize;
+      let cy = nextRand() * safeSize;
+      let angle = nextRand() * Math.PI * 2;
+      const steps = Math.round(safeSize * 0.45);
+      for (let s = 0; s < steps; s += 1) {
+        angle += (nextRand() - 0.5) * 0.34;
+        cx = (cx + Math.cos(angle) * 1.6 + safeSize) % safeSize;
+        cy = (cy + Math.sin(angle) * 1.6 + safeSize) % safeSize;
+        const ix = Math.floor(cx);
+        const iy = Math.floor(cy);
+        for (let oy = -tarHalfWidthPx; oy <= tarHalfWidthPx; oy += 1) {
+          const py = (iy + oy + safeSize) % safeSize;
+          for (let ox = -tarHalfWidthPx; ox <= tarHalfWidthPx; ox += 1) {
+            const px = (ix + ox + safeSize) % safeSize;
+            const d = Math.hypot(ox, oy);
+            if (d > tarHalfWidthPx + 0.4) {
+              continue;
+            }
+            const falloff = 1.0 - d / (tarHalfWidthPx + 0.6);
+            const idx = (py * safeSize + px) * 4;
+            const tarByte = this.toByte(0.42 + falloff * 0.58);
+            if (tarByte > data[idx + 1]!) {
+              data[idx + 1] = tarByte;
+            }
+            data[idx + 3] = this.toByte(Math.min(data[idx + 3]! / 255, 0.24 - falloff * 0.08));
+          }
+        }
+      }
+    }
+
+    return this.finalizeGroundData2DTexture(data, safeSize, "ProceduralRoadDetail2D");
+  }
+
+  /**
+   * 歩道・縁石・側溝・航空写真地表向けのシームレス 2D バリエーションテクスチャを生成する。
+   */
+  public static generatePavingVariation2DTexture(size = 256): THREE.Texture {
+    const safeSize = Math.max(64, Math.floor(size));
+    const perm = this.createPermutationTable(62831);
+    const data = new Uint8Array(safeSize * safeSize * 4);
+    const invSize = 1.0 / safeSize;
+
+    for (let y = 0; y < safeSize; y += 1) {
+      const fy = y * invSize;
+      for (let x = 0; x < safeSize; x += 1) {
+        const fx = x * invSize;
+
+        // R: 広域の風化・歩行帯・雨水ムラ
+        const macroWeather =
+          this.fbm3DAnisotropicPeriodic(fx, fy, 0.2, 4, 4, 2, perm, 3) * 0.5 + 0.5;
+        // G: 近距離のコンクリート・花崗岩マイクロ粒立ち
+        const stoneFine =
+          this.perlin3DAnisotropicPeriodic(fx * 28, fy * 28, 0.4, 28, 28, 4, perm) * 0.5 + 0.5;
+        const hashFine =
+          (((x * 1597334677 + y * 3812015801) ^ ((y * 2891336453) >>> 11)) >>> 0) / 4294967296;
+        const detailGrain = Math.min(1.0, Math.max(0.0, stoneFine * 0.65 + hashFine * 0.35));
+
+        // B: 控えめな汚れ・水垢スポット
+        const grimeCell = 1.0 - this.worleyCellF1Periodic(fx + 0.17, fy + 0.43, 0.25, 8);
+        const grimeSpot = grimeCell > 0.62 ? (grimeCell - 0.62) / 0.38 : 0.0;
+
+        // A: 粗さ変調
+        const roughMod = Math.min(
+          1.0,
+          Math.max(0.0, 0.5 + (0.5 - macroWeather) * 0.36 + (detailGrain - 0.5) * 0.28),
+        );
+
+        const idx = (y * safeSize + x) * 4;
+        data[idx] = this.toByte(macroWeather);
+        data[idx + 1] = this.toByte(detailGrain);
+        data[idx + 2] = this.toByte(grimeSpot);
+        data[idx + 3] = this.toByte(roughMod);
+      }
+    }
+
+    return this.finalizeGroundData2DTexture(data, safeSize, "ProceduralPavingVariation2D");
+  }
+
+  private static finalizeGroundData2DTexture(
+    data: Uint8Array,
+    size: number,
+    name: string,
+  ): THREE.Texture {
+    let texture: THREE.Texture;
+    const canUseCanvas =
+      typeof document !== "undefined" && typeof document.createElement === "function";
+    if (canUseCanvas) {
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const imgData = ctx.createImageData(size, size);
+        imgData.data.set(data);
+        ctx.putImageData(imgData, 0, 0);
+        texture = new THREE.CanvasTexture(canvas);
+      } else {
+        texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+      }
+    } else {
+      texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    }
+
+    texture.name = name;
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    applyTextureAnisotropy(texture, "ground", { ensureTrilinearMipmaps: true });
+    return texture;
   }
 
   /**

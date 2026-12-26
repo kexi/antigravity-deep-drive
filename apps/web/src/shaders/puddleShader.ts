@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
 import type { SidewalkPavingStyle } from "../roads/types";
+import type { GraphicsQuality } from "../types";
 
 export interface PuddleShaderOptions {
   baseColor?: number;
@@ -43,6 +44,8 @@ export interface PuddleEnvironmentSyncParams {
  *    マルチオクターブ Perlin FBM と轍（わだち）・石畳凹部マスクにより境界のない自然な水たまり形状を生成。
  */
 export class PuddleMaterial extends THREE.MeshStandardMaterial {
+  private static sharedPavingDetailLevel = { value: 2.0 };
+
   public uRainWetness: { value: number };
   public uTime: { value: number };
   public uPuddleThreshold: { value: number };
@@ -54,7 +57,27 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
   public uSkyZenithColor: { value: THREE.Color };
   public uNightFactor: { value: number };
   public uRoadVolumeTex: { value: THREE.Data3DTexture };
+  public uPavingVariation2D: { value: THREE.Texture };
+  public uPavingDetailLevel: { value: number };
   public uSidewalkPavingMode: { value: number };
+
+  /**
+   * グラフィック品質プリセットに応じて歩道・広場の 2 スケール UV ブレンド密度を一括更新する。
+   * - high: 2.0（長周期マクロ + 近距離ディテール 2 枚ブレンド）
+   * - medium: 1.0（長周期マクロ + 軽めディテール 2 枚ブレンド）
+   * - low: 0.0（長周期マクロ 1 枚のみ）
+   */
+  public static setGraphicsQuality(quality: GraphicsQuality): void {
+    if (quality === "low") {
+      this.sharedPavingDetailLevel.value = 0.0;
+      return;
+    }
+    if (quality === "medium") {
+      this.sharedPavingDetailLevel.value = 1.0;
+      return;
+    }
+    this.sharedPavingDetailLevel.value = 2.0;
+  }
 
   constructor(options: PuddleShaderOptions = {}) {
     super({
@@ -88,6 +111,10 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
     this.uRoadVolumeTex = {
       value: Procedural3DTextureGenerator.getSharedAsphalt3DTexture(),
     };
+    this.uPavingVariation2D = {
+      value: Procedural3DTextureGenerator.getSharedPavingVariation2DTexture(),
+    };
+    this.uPavingDetailLevel = PuddleMaterial.sharedPavingDetailLevel;
     this.uSidewalkPavingMode = { value: pavingModeMap[pavingStyle] };
     this.customProgramCacheKey = () => "puddle-planar-mirror-unified-v6";
 
@@ -103,6 +130,8 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.uSkyZenithColor = this.uSkyZenithColor;
       shader.uniforms.uNightFactor = this.uNightFactor;
       shader.uniforms.uRoadVolumeTex = this.uRoadVolumeTex;
+      shader.uniforms.uPavingVariation2D = this.uPavingVariation2D;
+      shader.uniforms.uPavingDetailLevel = this.uPavingDetailLevel;
       shader.uniforms.uSidewalkPavingMode = this.uSidewalkPavingMode;
 
       // 頂点シェーダー: ワールド座標・舗装メートルUVの伝達
@@ -140,6 +169,8 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
         uniform vec3 uSkyZenithColor;
         uniform float uNightFactor;
         uniform sampler3D uRoadVolumeTex;
+        uniform sampler2D uPavingVariation2D;
+        uniform float uPavingDetailLevel;
         uniform int uSidewalkPavingMode;
         varying vec3 vWorldPosition;
         varying vec2 vPavingUv;
@@ -396,7 +427,7 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
         `,
       );
 
-      // 3D ボリュームテクスチャによる石畳・アスファルト微細粒子変調（距離 LOD: 28m 以内のみ 1 回評価） + 歩道舗装目地
+      // 歩道・広場の 2 スケール UV ブレンド（マクロ ~24-31m + 近距離ディテール ~2.4m）＋3D 微細粒子＋歩道舗装目地
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -411,6 +442,27 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
             diffuseColor.rgb *= mix(vec3(1.0), brickTint, 1.0 - smoothstep(30.0, 50.0, pavingCamDist));
           }
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.52, sidewalkPaving.y);
+        }
+        // UV スケールの異なる 2 枚ブレンド（Triplanar を使わず軽量にタイル繰り返し感を破壊）
+        vec2 pavingMacroUv = (uSidewalkPavingMode > 0)
+          ? (vPavingUv * vec2(0.042, 0.038) + vWorldPosition.xz * 0.011)
+          : (vWorldPosition.xz * 0.032);
+        vec4 pavingMacroSample = texture2D(uPavingVariation2D, pavingMacroUv);
+        float pavingMacroAlbedoMult = mix(0.86, 1.14, pavingMacroSample.r);
+        float pavingRoughBlendDelta = (pavingMacroSample.a - 0.5) * 0.24;
+        diffuseColor.rgb *= pavingMacroAlbedoMult;
+        if (uPavingDetailLevel >= 0.5 && pavingCamDist < 65.0) {
+          float pavingDetailFade = (1.0 - smoothstep(28.0, 65.0, pavingCamDist)) * clamp(uPavingDetailLevel * 0.5, 0.0, 1.0);
+          vec2 pavingDetailBaseUv = (uSidewalkPavingMode > 0) ? vPavingUv : vWorldPosition.xz;
+          vec2 pavingDetailUv = vec2(
+            pavingDetailBaseUv.x * 0.38 - pavingDetailBaseUv.y * 0.21,
+            pavingDetailBaseUv.x * 0.21 + pavingDetailBaseUv.y * 0.38
+          );
+          vec4 pavingDetailSample = texture2D(uPavingVariation2D, pavingDetailUv);
+          float detailAlbedoMult = mix(1.0, mix(0.92, 1.08, pavingDetailSample.g), pavingDetailFade);
+          float grimeSpotDarken = mix(1.0, 0.86, pavingDetailSample.b * pavingDetailFade * 0.65);
+          diffuseColor.rgb *= detailAlbedoMult * grimeSpotDarken;
+          pavingRoughBlendDelta += (pavingDetailSample.a - 0.5) * 0.16 * pavingDetailFade;
         }
         if (pavingCamDist < 28.0) {
           vec3 stoneCoordFine = vWorldPosition * 0.36;
@@ -427,6 +479,7 @@ export class PuddleMaterial extends THREE.MeshStandardMaterial {
         "#include <metalnessmap_fragment>",
         /* glsl */ `
         #include <metalnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + pavingRoughBlendDelta, 0.18, 0.96);
         float cachedPuddleCore = 0.0;
         vec3 cachedPuddleRippleN = vec3(0.0, 0.0, 1.0);
         if (uSidewalkPavingMode > 0 && uRainWetness > 0.01 && pavingCamDist < 58.0) {

@@ -4,6 +4,7 @@ import {
   createHiResCanvas2D,
   SHARP_JP_FONT_FAMILY,
 } from "../../textures/canvasTextureUtils";
+import { applyTextureAnisotropy } from "../../textures/textureAnisotropy";
 
 export type VehicleLampColor = "green" | "yellow" | "red";
 export type PedestrianLampKind = "red-standing" | "green-walking";
@@ -412,6 +413,7 @@ export class TrafficSignalMaterialLibrary {
       }
       glowTex = new THREE.CanvasTexture(canvas);
       glowTex.colorSpace = THREE.SRGBColorSpace;
+      applyTextureAnisotropy(glowTex, "signage", { ensureTrilinearMipmaps: true });
     }
 
     const mat = new THREE.MeshBasicMaterial({

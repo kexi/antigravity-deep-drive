@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { configureSharpTexture, SHARP_JP_FONT_FAMILY } from "./canvasTextureUtils";
+import { applyTextureAnisotropy } from "./textureAnisotropy";
 
 /**
  * 鎌倉高校前1号踏切・日坂・国道134号・七里ヶ浜向けの
@@ -201,7 +202,7 @@ function finalizeTexture(
   configureSharpTexture(tex, {
     srgb,
     wrapRepeat: repeat,
-    anisotropy: 16,
+    tier: "ground",
   });
   if (!repeat) {
     tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -418,13 +419,61 @@ function buildCoastalAsphalt(owned: THREE.Texture[]): EnoshimaPbrMaterialSpec {
   }
   albedoPair.ctx.putImageData(image, 0, 0);
 
-  // タール補修パッチとひび割れ
+  // タール補修パッチ（暗め新設パッチ＋やや明るめ経年パッチ）・縦断タールシーリングライン・ひび割れ
+  const repairPatches: ReadonlyArray<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    fill: string;
+    roughVal: number;
+  }> = [
+    { x: 140, y: 310, w: 190, h: 260, fill: "rgba(38, 40, 44, 0.28)", roughVal: 0.72 },
+    { x: 640, y: 580, w: 220, h: 170, fill: "rgba(116, 118, 122, 0.16)", roughVal: 0.9 },
+    { x: 420, y: 90, w: 140, h: 195, fill: "rgba(32, 34, 38, 0.22)", roughVal: 0.68 },
+  ];
   albedoPair.ctx.save();
-  albedoPair.ctx.fillStyle = "rgba(38, 40, 44, 0.28)";
-  albedoPair.ctx.fillRect(140, 310, 190, 260);
-  albedoPair.ctx.strokeStyle = "rgba(26, 28, 30, 0.52)";
-  albedoPair.ctx.lineWidth = 3;
-  albedoPair.ctx.strokeRect(140, 310, 190, 260);
+  for (let p = 0; p < repairPatches.length; p += 1) {
+    const patch = repairPatches[p]!;
+    albedoPair.ctx.fillStyle = patch.fill;
+    albedoPair.ctx.fillRect(patch.x, patch.y, patch.w, patch.h);
+    albedoPair.ctx.strokeStyle = "rgba(22, 24, 28, 0.56)";
+    albedoPair.ctx.lineWidth = 3.5;
+    albedoPair.ctx.strokeRect(patch.x, patch.y, patch.w, patch.h);
+
+    // 補修パッチとタール外周のラフネス差を roughness マップにも同期（タール縁は低粗さで光る）
+    for (let py = patch.y; py < Math.min(size, patch.y + patch.h); py += 1) {
+      const edgeY = Math.min(py - patch.y, patch.y + patch.h - 1 - py);
+      for (let pxPos = patch.x; pxPos < Math.min(size, patch.x + patch.w); pxPos += 1) {
+        const edgeX = Math.min(pxPos - patch.x, patch.x + patch.w - 1 - pxPos);
+        const minEdge = Math.min(edgeX, edgeY);
+        const rIdx = py * size + pxPos;
+        if (minEdge < 4) {
+          roughness[rIdx] = Math.min(roughness[rIdx]!, 0.36);
+        } else {
+          roughness[rIdx] = roughness[rIdx]! * 0.65 + patch.roughVal * 0.35;
+        }
+      }
+    }
+  }
+  // 舗装打ち継ぎ・クラック補修の黒光りタールライン（縦断＋斜め蛇行）
+  albedoPair.ctx.strokeStyle = "rgba(20, 22, 26, 0.62)";
+  albedoPair.ctx.lineWidth = 3.2;
+  albedoPair.ctx.beginPath();
+  for (let y = 0; y <= size; y += 16) {
+    const xLine = Math.round(512 + Math.sin((y / size) * Math.PI * 4) * 18);
+    if (y === 0) {
+      albedoPair.ctx.moveTo(xLine, y);
+    } else {
+      albedoPair.ctx.lineTo(xLine, y);
+    }
+    const clampedY = Math.min(size - 1, y);
+    for (let ox = -2; ox <= 2; ox += 1) {
+      const rx = (xLine + ox + size) % size;
+      roughness[clampedY * size + rx] = Math.min(roughness[clampedY * size + rx]!, 0.34);
+    }
+  }
+  albedoPair.ctx.stroke();
   albedoPair.ctx.restore();
 
   drawSpiderCracks(albedoPair.ctx, size, 1021, 9, "rgba(24, 25, 28, 0.42)", 1.3);
@@ -2133,7 +2182,7 @@ export function createEnoshimaStandardMaterial(
     // Why not 共有元 repeat を直接書き換えないか: 他マテリアルで別タイル密度を使うため。
     const cloned = tex.clone();
     cloned.repeat.set(rx, ry);
-    cloned.needsUpdate = true;
+    applyTextureAnisotropy(cloned, "ground", { ensureTrilinearMipmaps: true });
     return cloned;
   };
 

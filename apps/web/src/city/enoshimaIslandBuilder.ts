@@ -2,6 +2,7 @@ import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { assetManager } from "../assets/assetManager";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
+import { configureSharpTexture } from "../textures/canvasTextureUtils";
 import { logger } from "../core/logger";
 import {
   ENOSHIMA_BEACH_RAMP_POINTS,
@@ -770,12 +771,12 @@ export class EnoshimaIslandBuilder {
       }
     }
     ctx.putImageData(img, 0, 0);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
+    const tex = configureSharpTexture(new THREE.CanvasTexture(canvas), {
+      srgb: true,
+      wrapRepeat: true,
+      tier: "ground",
+    });
     tex.repeat.set(40, 40);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
     this.demDetailTexture = tex;
     this.ownedClonedTextures.push(tex);
     return tex;

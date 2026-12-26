@@ -1,6 +1,7 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
+import { applyTextureAnisotropy } from "../textures/textureAnisotropy";
 import { logger } from "../core/logger";
 import type { GraphicsQuality } from "../types";
 import { localToWgs84, wgs84ToLocal } from "./geoCoords";
@@ -2653,16 +2654,20 @@ export class Plateau3DTilesStreamer {
           if (!isStandardMat) {
             continue;
           }
+          const isGroundLayer =
+            tile.layer === "tran_lod3" ||
+            tile.layer === "veg_cover_lod3" ||
+            tile.layer === "hazard_flood";
+          const layerTextureTier = isGroundLayer ? "ground" : "building";
           if (mat.map) {
             mat.map.colorSpace = THREE.SRGBColorSpace;
-            mat.map.anisotropy = 16;
-            mat.map.generateMipmaps = true;
-            mat.map.minFilter = THREE.LinearMipmapLinearFilter;
-            mat.map.magFilter = THREE.LinearFilter;
-            mat.map.needsUpdate = true;
+            applyTextureAnisotropy(mat.map, layerTextureTier, { ensureTrilinearMipmaps: true });
           }
           if (mat.emissiveMap) {
             mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+            applyTextureAnisotropy(mat.emissiveMap, layerTextureTier, {
+              ensureTrilinearMipmaps: true,
+            });
           }
           for (const dataTex of [
             mat.normalMap,
@@ -2674,6 +2679,7 @@ export class Plateau3DTilesStreamer {
           ]) {
             if (dataTex) {
               dataTex.colorSpace = THREE.NoColorSpace;
+              applyTextureAnisotropy(dataTex, layerTextureTier, { ensureTrilinearMipmaps: true });
             }
           }
 

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { logger } from "../core/logger";
+import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
 import type { GraphicsQuality } from "../types";
 import {
   ENOSHIMA_HERO_EXCLUSION_BOX,
@@ -160,7 +161,103 @@ function asString(value: MvtPropertyValue | undefined): string | null {
   return trimmed;
 }
 
-function createSharedRoadMaterials(): PlateauRoadTileMaterials {
+function applyPlateauRoadSurfaceVariationShader(
+  mat: THREE.MeshStandardMaterial,
+  detailTex: THREE.Texture,
+  detailLevelUniform: { value: number },
+  isAsphalt: boolean,
+): void {
+  mat.userData.hasPlateauRoadSurfaceVariation = true;
+  mat.userData.plateauRoadDetailTex = detailTex;
+  mat.customProgramCacheKey = () =>
+    isAsphalt ? "plateau-mvt-road-asphalt-var-v1" : "plateau-mvt-road-paving-var-v1";
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPlateauRoadDetail2D = { value: detailTex };
+    shader.uniforms.uPlateauRoadDetailLevel = detailLevelUniform;
+    shader.uniforms.uPlateauRoadIsAsphalt = { value: isAsphalt ? 1.0 : 0.0 };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+varying vec3 vPlateauRoadWorldPos;`,
+      )
+      .replace(
+        "#include <worldpos_vertex>",
+        `#include <worldpos_vertex>
+vPlateauRoadWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+uniform sampler2D uPlateauRoadDetail2D;
+uniform float uPlateauRoadDetailLevel;
+uniform float uPlateauRoadIsAsphalt;
+varying vec3 vPlateauRoadWorldPos;
+
+vec2 mvtRoadHash2D(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float mvtRoadNoise2D(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float n00 = dot(mvtRoadHash2D(i) - 0.5, f);
+  float n10 = dot(mvtRoadHash2D(i + vec2(1.0, 0.0)) - 0.5, f - vec2(1.0, 0.0));
+  float n01 = dot(mvtRoadHash2D(i + vec2(0.0, 1.0)) - 0.5, f - vec2(0.0, 1.0));
+  float n11 = dot(mvtRoadHash2D(i + vec2(1.0, 1.0)) - 0.5, f - vec2(1.0, 1.0));
+  return 0.5 + 0.5 * mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y);
+}`,
+      )
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+float mvtCamDist = length(cameraPosition - vPlateauRoadWorldPos);
+vec2 mvtRotLong = vec2(
+  vPlateauRoadWorldPos.x * 0.9205 - vPlateauRoadWorldPos.z * 0.3907,
+  vPlateauRoadWorldPos.x * 0.3907 + vPlateauRoadWorldPos.z * 0.9205
+);
+float mvtMacroLong = mvtRoadNoise2D(mvtRotLong * 0.0195 + vec2(2.7, -5.1));
+float mvtMacroMid = mvtRoadNoise2D(vPlateauRoadWorldPos.xz * 0.048 + vec2(-6.3, 4.9));
+float mvtMacroSigned = (clamp(mvtMacroLong * 0.62 + mvtMacroMid * 0.38, 0.0, 1.0) - 0.5) * 2.0;
+diffuseColor.rgb *= 1.0 + mvtMacroSigned * 0.15;
+float mvtRoughDelta = -mvtMacroSigned * 0.12;
+if (uPlateauRoadDetailLevel >= 0.5 && mvtCamDist < 90.0) {
+  float mvtDetailFade = (1.0 - smoothstep(32.0, 90.0, mvtCamDist)) * clamp(uPlateauRoadDetailLevel * 0.5, 0.0, 1.0);
+  vec2 mvtDetailUv = (uPlateauRoadIsAsphalt > 0.5)
+    ? vec2(vPlateauRoadWorldPos.x * 0.42 - vPlateauRoadWorldPos.z * 0.16, vPlateauRoadWorldPos.x * 0.16 + vPlateauRoadWorldPos.z * 0.42)
+    : vec2(vPlateauRoadWorldPos.x * 0.28 + vPlateauRoadWorldPos.z * 0.14, -vPlateauRoadWorldPos.x * 0.14 + vPlateauRoadWorldPos.z * 0.28);
+  vec4 mvtDetailTex = texture2D(uPlateauRoadDetail2D, mvtDetailUv);
+  float mvtGrain = (uPlateauRoadIsAsphalt > 0.5) ? mvtDetailTex.r : mvtDetailTex.g;
+  diffuseColor.rgb *= mix(1.0, mix(0.90, 1.10, mvtGrain), mvtDetailFade);
+  if (uPlateauRoadIsAsphalt > 0.5) {
+    float mvtTar = smoothstep(0.36, 0.78, mvtDetailTex.g) * mvtDetailFade;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.024, 0.027, 0.034), mvtTar * 0.48);
+    mvtRoughDelta -= mvtTar * 0.22;
+  }
+  mvtRoughDelta += (mvtDetailTex.a - 0.5) * 0.14 * mvtDetailFade;
+}`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+roughnessFactor = clamp(roughnessFactor + mvtRoughDelta, 0.18, 0.96);`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+function createSharedRoadMaterials(
+  detailLevelUniform: { value: number } = { value: 2.0 },
+): PlateauRoadTileMaterials {
+  const asphaltDetailTex = Procedural3DTextureGenerator.getSharedRoadDetail2DTexture();
+  const pavingDetailTex = Procedural3DTextureGenerator.getSharedPavingVariation2DTexture();
+
   const roadLod1Mat = new THREE.MeshStandardMaterial({
     name: "PlateauRoadLod1Asphalt",
     color: 0x2d323a,
@@ -170,6 +267,7 @@ function createSharedRoadMaterials(): PlateauRoadTileMaterials {
     polygonOffsetFactor: 1.6,
     polygonOffsetUnits: 1.6,
   });
+  applyPlateauRoadSurfaceVariationShader(roadLod1Mat, asphaltDetailTex, detailLevelUniform, true);
   const carriagewayMat = new THREE.MeshStandardMaterial({
     name: "PlateauRoadLod2Carriageway",
     color: 0x262a31,
@@ -179,6 +277,12 @@ function createSharedRoadMaterials(): PlateauRoadTileMaterials {
     polygonOffsetFactor: 1.3,
     polygonOffsetUnits: 1.3,
   });
+  applyPlateauRoadSurfaceVariationShader(
+    carriagewayMat,
+    asphaltDetailTex,
+    detailLevelUniform,
+    true,
+  );
   const intersectionMat = new THREE.MeshStandardMaterial({
     name: "PlateauRoadLod2Intersection",
     color: 0x2a2f37,
@@ -188,6 +292,12 @@ function createSharedRoadMaterials(): PlateauRoadTileMaterials {
     polygonOffsetFactor: 1.3,
     polygonOffsetUnits: 1.3,
   });
+  applyPlateauRoadSurfaceVariationShader(
+    intersectionMat,
+    asphaltDetailTex,
+    detailLevelUniform,
+    true,
+  );
   const sidewalkMat = new THREE.MeshStandardMaterial({
     name: "PlateauRoadLod2Sidewalk",
     color: 0x9aa2ab,
@@ -197,6 +307,7 @@ function createSharedRoadMaterials(): PlateauRoadTileMaterials {
     polygonOffsetFactor: 1.0,
     polygonOffsetUnits: 1.0,
   });
+  applyPlateauRoadSurfaceVariationShader(sidewalkMat, pavingDetailTex, detailLevelUniform, false);
   const islandMat = new THREE.MeshStandardMaterial({
     name: "PlateauRoadLod2Island",
     color: 0xb6bec6,
@@ -206,6 +317,7 @@ function createSharedRoadMaterials(): PlateauRoadTileMaterials {
     polygonOffsetFactor: 0.9,
     polygonOffsetUnits: 0.9,
   });
+  applyPlateauRoadSurfaceVariationShader(islandMat, pavingDetailTex, detailLevelUniform, false);
   const edgeLineMat = new THREE.LineBasicMaterial({
     color: 0xd0d7e2,
     transparent: true,
@@ -795,6 +907,7 @@ export class PlateauRoadNetworkStreamer {
     lon: number,
     maxCount: number,
   ) => PlateauWardTilesetEntry[];
+  private readonly detailLevelUniform = { value: 2.0 };
   private readonly materials: PlateauRoadTileMaterials;
 
   private readonly loadedTiles = new Map<string, LoadedRoadTileEntry>();
@@ -819,7 +932,9 @@ export class PlateauRoadNetworkStreamer {
       typeof fetch === "function" &&
       !(typeof navigator !== "undefined" && navigator.onLine === false);
     this.networkEnabled = options.networkEnabled ?? isBrowserOnline;
-    this.materials = createSharedRoadMaterials();
+    this.detailLevelUniform.value =
+      this.quality === "low" ? 0.0 : this.quality === "medium" ? 1.0 : 2.0;
+    this.materials = createSharedRoadMaterials(this.detailLevelUniform);
   }
 
   public isEnabled(): boolean {
@@ -840,6 +955,7 @@ export class PlateauRoadNetworkStreamer {
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
     this.quality = quality;
+    this.detailLevelUniform.value = quality === "low" ? 0.0 : quality === "medium" ? 1.0 : 2.0;
     this.enforceLruBudget();
     this.lastScanMs = 0;
   }

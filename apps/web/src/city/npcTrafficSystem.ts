@@ -3,6 +3,7 @@ import type RAPIER from "@dimforge/rapier3d-compat";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { assetManager } from "../assets/assetManager";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
+import { applyTextureAnisotropy } from "../textures/textureAnisotropy";
 import { logger } from "../core/logger";
 import { resolveTrafficCensusProfile } from "../openData/urbanOpenData";
 import type { LaneCenterlineSample, LaneGraph, LaneGraphEdge } from "../roads/lanes/laneSchema";
@@ -602,7 +603,7 @@ function createSoftShadowTexture(): THREE.Texture | null {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  applyTextureAnisotropy(tex, "ground", { ensureTrilinearMipmaps: true });
   return tex;
 }
 
