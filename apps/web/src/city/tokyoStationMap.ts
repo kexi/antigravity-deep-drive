@@ -66,6 +66,20 @@ import {
   type GroundFloorBuildingTarget,
 } from "./japaneseGroundFloorSystem";
 import {
+  JapaneseRooftopPropsSystem,
+  type JapaneseRooftopPropsSummary,
+  type RooftopBuildingTarget,
+} from "./japaneseRooftopPropsSystem";
+import {
+  JapaneseStreetPropsSystem,
+  type JapaneseStreetPropsSummary,
+} from "../roads/japaneseStreetPropsSystem";
+import {
+  applyStreetTreeVariationToObject,
+  resolveStreetTreeVariation,
+  type StreetTreeVariation,
+} from "./streetTreeVariation";
+import {
   GinkgoFoliageMaterial,
   TreeBarkMaterial,
   createGinkgoBilobaCanopyGeometry,
@@ -386,6 +400,8 @@ export class TokyoStationMap {
   public readonly utilityPoleSystem: UtilityPoleNetworkSystem;
   public readonly roadSurfaceSystem: JapaneseRoadSurfaceSystem;
   public readonly groundFloorSystem: JapaneseGroundFloorSystem;
+  public readonly streetPropsSystem: JapaneseStreetPropsSystem;
+  public readonly rooftopPropsSystem: JapaneseRooftopPropsSystem;
   public readonly furnitureSystem: StreetFurnitureSystem;
   public readonly roadInfrastructure: JapaneseRoadInfrastructure;
   private readonly utilityPoleAreaOverrides?: UtilityPoleAreaPolicyOverrides;
@@ -428,6 +444,7 @@ export class TokyoStationMap {
     fallbackGroup: THREE.Group;
     scale: number;
     rotationY: number;
+    variation: StreetTreeVariation;
     chunkId: WorldChunkId;
     glbInstance: THREE.Object3D | null;
   }[] = [];
@@ -684,6 +701,8 @@ export class TokyoStationMap {
     this.utilityPoleSystem = new UtilityPoleNetworkSystem();
     this.roadSurfaceSystem = new JapaneseRoadSurfaceSystem();
     this.groundFloorSystem = new JapaneseGroundFloorSystem();
+    this.streetPropsSystem = new JapaneseStreetPropsSystem();
+    this.rooftopPropsSystem = new JapaneseRooftopPropsSystem();
     this.utilityPoleAreaOverrides = options?.utilityPoleAreaOverrides;
     this.currentGraphicsQuality = options?.graphicsQuality ?? "high";
     this.sharedArchUniforms.uFacadeDetailQuality.value = resolveFacadeDetailQualityLevel(
@@ -889,6 +908,8 @@ export class TokyoStationMap {
       case "street_signs":
         // 6. 日本の道路標識（大型案内青看板、規制標識、警戒標識、指示標識、通称名標識）
         this.buildTokyoStreetSigns(this.physicsWorld, this.rapier);
+        // 6b. 日本の街並み J4: 沿道プロップ（自販機・ガードパイプ・道路標識・バス停）統合 InstancedMesh
+        this.buildJapaneseStreetProps();
         return;
       case "imperial_moat":
         // 7. 皇居のお堀（和田倉濠・日比谷濠）と水面シェーダー・石垣
@@ -3241,6 +3262,7 @@ export class TokyoStationMap {
       return;
     }
     this.greaterTokyoExpansion.setPlateauCoverageSuppression(`stream_${tileId}`, bounds);
+    this.rooftopPropsSystem.setDistrictSuppression(`stream_${tileId}`, bounds);
   }
 
   /**
@@ -4951,6 +4973,7 @@ export class TokyoStationMap {
     const isPermanentlyHidden = !showProcedural;
 
     this.groundFloorSystem.setDistrictSuppression("tokyo", showProcedural ? null : bounds);
+    this.rooftopPropsSystem.setDistrictSuppression("tokyo", showProcedural ? null : bounds);
 
     for (let i = 0; i < this.plateauBuildingGroups.length; i += 1) {
       const bGroup = this.plateauBuildingGroups[i];
@@ -5184,6 +5207,7 @@ export class TokyoStationMap {
             glbModel.userData.maxLodDrawDistance = 800;
 
             const tileMeshes = this.parsePlateauGlbTileMeshes(glbModel);
+            this.rooftopPropsSystem.attachPlateauGlbRooftopProps(districtId, glbModel);
             runtime.group = glbModel;
             runtime.tileMeshes = tileMeshes;
 
@@ -5203,6 +5227,10 @@ export class TokyoStationMap {
             }
             if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
               this.greaterTokyoExpansion.setPlateauCoverageSuppression(
+                districtId,
+                isDistrictActiveInitially ? spec.coverageBounds : null,
+              );
+              this.rooftopPropsSystem.setDistrictSuppression(
                 districtId,
                 isDistrictActiveInitially ? spec.coverageBounds : null,
               );
@@ -5233,6 +5261,10 @@ export class TokyoStationMap {
             }
             if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
               this.greaterTokyoExpansion.setPlateauCoverageSuppression(
+                districtId,
+                isDistrictActive ? spec.coverageBounds : null,
+              );
+              this.rooftopPropsSystem.setDistrictSuppression(
                 districtId,
                 isDistrictActive ? spec.coverageBounds : null,
               );
@@ -5313,7 +5345,9 @@ export class TokyoStationMap {
     }
     if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
       this.greaterTokyoExpansion.setPlateauCoverageSuppression(spec.districtId, null);
+      this.rooftopPropsSystem.setDistrictSuppression(spec.districtId, null);
     }
+    this.rooftopPropsSystem.removePlateauGlbRooftopProps(spec.districtId);
     this.notifyObstacleCollidersChanged();
   }
 
@@ -7572,6 +7606,9 @@ export class TokyoStationMap {
     // 日本の街並み J3: 1階の作り分け（庇・シャッター・ガラス面・看板スペース・丸の内石調ピラスター）統合 InstancedMesh
     this.buildJapaneseGroundFloorDetails();
 
+    // 日本の街並み J4: 屋上プロップ（空調室外機・給水タンク・冷却塔・通信アンテナ・塔屋）統合 InstancedMesh
+    this.buildJapaneseRooftopProps();
+
     // コアエリア 4系統インフラ（街灯・防護安全・路面/地下ユーティリティ・沿道ファニチャー）を InstancedMesh へバッチ結合
     this.group.add(this.lightingSystem.bakeInstancedBatches());
     this.group.add(this.barrierSystem.bakeInstancedBatches());
@@ -7588,6 +7625,8 @@ export class TokyoStationMap {
     this.utilityPoleSystem.setGraphicsQuality(quality);
     this.roadSurfaceSystem.setGraphicsQuality(quality);
     this.groundFloorSystem.setGraphicsQuality(quality);
+    this.streetPropsSystem.setGraphicsQuality(quality);
+    this.rooftopPropsSystem.setGraphicsQuality(quality);
     const hasValidFocus = !Number.isNaN(this.lastCulledFocusPos.x);
     if (hasValidFocus) {
       const prevFocus = this.lastCulledFocusPos.clone();
@@ -7605,6 +7644,306 @@ export class TokyoStationMap {
 
   public getGroundFloorSummary(): GroundFloorFeatureSummary {
     return this.groundFloorSystem.getSummary();
+  }
+
+  public getStreetPropsSummary(): JapaneseStreetPropsSummary {
+    return this.streetPropsSystem.getSummary();
+  }
+
+  public getRooftopPropsSummary(): JapaneseRooftopPropsSummary {
+    return this.rooftopPropsSystem.getSummary();
+  }
+
+  public getStreetTreeVariations(): ReadonlyArray<StreetTreeVariation> {
+    return this.treeSlots.map((slot) => slot.variation);
+  }
+
+  /**
+   * 日本の街並み J4: 既存道路・歩道・エリア情報に沿って日本固有プロップ（自販機・歩行者ガードパイプ・道路標識・バス停）を構築する。
+   */
+  private buildJapaneseStreetProps(): void {
+    const swSys = this.roadBuilder.getSidewalkSystem();
+    const swNetwork = swSys.getSidewalkNetwork();
+
+    const occupiedPoints: Array<{ x: number; z: number }> = [];
+    const existingSignPoints: Array<{ x: number; z: number }> = [];
+    const existingBusStopPoints: Array<{ x: number; z: number }> = [];
+
+    for (const sig of this.roadBuilder.getSignalController().getAllSignalHandles()) {
+      occupiedPoints.push({ x: sig.group.position.x, z: sig.group.position.z });
+    }
+    for (const lamp of this.lightingSystem.getAllPlacements()) {
+      occupiedPoints.push({ x: lamp.x, z: lamp.z });
+    }
+    for (const bar of this.barrierSystem.getAllPlacements()) {
+      occupiedPoints.push({ x: bar.x, z: bar.z });
+    }
+    for (const util of this.utilitySystem.getAllPlacements()) {
+      occupiedPoints.push({ x: util.x, z: util.z });
+    }
+    for (const pole of this.utilityPoleSystem.getAllPlacements()) {
+      occupiedPoints.push({ x: pole.x, z: pole.z });
+    }
+    for (const furn of this.furnitureSystem.getAllPlacements()) {
+      occupiedPoints.push({ x: furn.x, z: furn.z });
+      const isBusStop = furn.type === "bus_stop_toei" || furn.type === "bus_stop_tokyu";
+      if (isBusStop) {
+        existingBusStopPoints.push({ x: furn.x, z: furn.z });
+      }
+    }
+    for (const tree of this.treeSlots) {
+      occupiedPoints.push({ x: tree.slotGroup.position.x, z: tree.slotGroup.position.z });
+    }
+    for (const sign of this.builtSignInstances) {
+      existingSignPoints.push({ x: sign.group.position.x, z: sign.group.position.z });
+    }
+
+    const isInsideBuilding = (px: number, pz: number, marginM: number): boolean => {
+      if (px < -395) {
+        for (let i = 0; i < SHIBUYA_PLATEAU_BUILDINGS.length; i += 1) {
+          const b = SHIBUYA_PLATEAU_BUILDINGS[i]!;
+          const dx = Math.max(0, Math.abs(px - b.localX) - b.width * 0.5);
+          const dz = Math.max(0, Math.abs(pz - b.localZ) - b.depth * 0.5);
+          if (Math.hypot(dx, dz) < marginM) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const summary = this.streetPropsSystem.build({
+      sidewalkSegments: swNetwork.segments,
+      laneGraph: this.laneGraph,
+      sampleGroundY: (x, z) => (x < -395 ? sampleShibuyaTerrainY(x, z) : 0),
+      isPointOnSidewalk: (x, z) => swSys.isPointOnSidewalk(x, z),
+      isBlockedByRoad: (x, z, clearance) => this.isPointOnDrivableRoad(x, z, clearance),
+      occupiedPoints,
+      existingSignPoints,
+      existingBusStopPoints,
+      isInsideBuilding,
+      quality: this.currentGraphicsQuality,
+      initialWindowLightFactor: this.sharedArchUniforms.uWindowLightFactor.value,
+    });
+    this.group.add(this.streetPropsSystem.group);
+
+    logger.info(
+      "roads",
+      "japanese_street_props.built",
+      "日本の街並み 沿道プロップ統合バッチを構築",
+      {
+        seed: summary.seed,
+        quality: summary.quality,
+        vendingMachineCount: summary.vendingMachineCount,
+        vendingRecycleBinCount: summary.vendingRecycleBinCount,
+        guardrailModuleCount: summary.guardrailModuleCount,
+        roadSignCount: summary.roadSignCount,
+        busShelterCount: summary.busShelterCount,
+        busStopPoleCount: summary.busStopPoleCount,
+        totalProps: summary.totalProps,
+        totalDrawCalls: summary.totalDrawCalls,
+        visibleDrawCalls: summary.visibleDrawCalls,
+      },
+    );
+  }
+
+  /**
+   * 日本の街並み J4: 全都市のプロシージャル建物（丸の内・広域拡張・渋谷商業・大東京外周28チャンク）から
+   * フラット屋上形状と厳密な屋上標高を抽出し、屋上プロップ（空調室外機・給水タンク・冷却塔・アンテナ・塔屋）を配置する。
+   */
+  private buildJapaneseRooftopProps(): void {
+    const targets: RooftopBuildingTarget[] = [];
+    const seenIds = new Set<string>();
+
+    // 1. 丸の内・渋谷・広域拡張のプロシージャル高層・中層ビル群
+    for (let i = 0; i < this.plateauBuildingGroups.length; i += 1) {
+      const bGroup = this.plateauBuildingGroups[i]!;
+      if (bGroup.userData?.permanentlyHiddenByGlb === true) {
+        continue;
+      }
+      const buildingId = (bGroup.userData?.buildingId as string | undefined) ?? bGroup.name ?? "";
+      if (!buildingId || seenIds.has(buildingId)) {
+        continue;
+      }
+
+      let highestBoxTopY = -Infinity;
+      let topBoxW = 0;
+      let topBoxD = 0;
+      let maxBaseArea = 0;
+      let hasCornerBeacons = false;
+      let hasCenterBeacon = false;
+
+      for (let c = 0; c < bGroup.children.length; c += 1) {
+        const mesh = bGroup.children[c] as THREE.Mesh;
+        if (!mesh.isMesh) {
+          continue;
+        }
+        const isSphereBeacon = mesh.geometry instanceof THREE.SphereGeometry;
+        if (isSphereBeacon) {
+          if (Math.hypot(mesh.position.x, mesh.position.z) > 1.5) {
+            hasCornerBeacons = true;
+          } else {
+            hasCenterBeacon = true;
+          }
+          continue;
+        }
+        const params = (mesh.geometry as THREE.BoxGeometry)?.parameters;
+        if (
+          !params ||
+          typeof params.width !== "number" ||
+          typeof params.height !== "number" ||
+          typeof params.depth !== "number"
+        ) {
+          continue;
+        }
+        const area = params.width * params.depth;
+        if (area > maxBaseArea) {
+          maxBaseArea = area;
+        }
+        const topY = bGroup.position.y + mesh.position.y + params.height * 0.5;
+        if (topY > highestBoxTopY) {
+          highestBoxTopY = topY;
+          topBoxW = params.width;
+          topBoxD = params.depth;
+        }
+      }
+
+      const measuredH =
+        typeof bGroup.userData?.measuredHeight === "number" ? bGroup.userData.measuredHeight : 36;
+      if (!Number.isFinite(highestBoxTopY) || topBoxW < 6.5 || topBoxD < 6.5) {
+        continue;
+      }
+
+      const hasExistingCrown = maxBaseArea > 0 && topBoxW * topBoxD < maxBaseArea * 0.85;
+      seenIds.add(buildingId);
+      targets.push({
+        buildingId,
+        source: "core_procedural",
+        x: bGroup.position.x,
+        z: bGroup.position.z,
+        roofTopY: highestBoxTopY,
+        roofWidth: topBoxW,
+        roofDepth: topBoxD,
+        buildingHeight: measuredH,
+        rotY: bGroup.rotation.y,
+        roofShape: "flat",
+        hasExistingCrown,
+        hasCornerBeacons,
+        hasCenterBeacon,
+        usage: typeof bGroup.userData?.usage === "string" ? bGroup.userData.usage : undefined,
+      });
+    }
+
+    // 2. 渋谷沿道商業ビル群（センター街・公園通り・道玄坂・宮益坂）
+    const streetscapeGroupNames = [
+      "ShibuyaCenterGaiInfrastructure",
+      "ShibuyaKoenDoriStreetscapeGroup",
+      "ShibuyaDogenzakaStreetscapeGroup",
+      "ShibuyaMiyamasuzakaStreetscapeGroup",
+    ];
+    for (let gIdx = 0; gIdx < streetscapeGroupNames.length; gIdx += 1) {
+      const distGroup = this.group.getObjectByName(streetscapeGroupNames[gIdx]!);
+      if (!distGroup) {
+        continue;
+      }
+      const anchorX = distGroup.position.x;
+      const anchorY = distGroup.position.y;
+      const anchorZ = distGroup.position.z;
+      for (let c = 0; c < distGroup.children.length; c += 1) {
+        const child = distGroup.children[c] as THREE.Mesh;
+        if (!child.isMesh) {
+          continue;
+        }
+        const name = child.name || "";
+        const isCommercialBldg =
+          name.startsWith("CenterGaiCommercialBuilding_") ||
+          name.startsWith("Koen") ||
+          name.startsWith("Dogenzaka") ||
+          name.startsWith("Miyamasuzaka");
+        if (!isCommercialBldg || seenIds.has(name)) {
+          continue;
+        }
+        const params = (child.geometry as THREE.BoxGeometry)?.parameters;
+        if (
+          !params ||
+          typeof params.width !== "number" ||
+          typeof params.height !== "number" ||
+          typeof params.depth !== "number"
+        ) {
+          continue;
+        }
+        const wx = anchorX + child.position.x;
+        const wz = anchorZ + child.position.z;
+        const roofTopY = anchorY + child.position.y + params.height * 0.5;
+        seenIds.add(name);
+        targets.push({
+          buildingId: name,
+          source: "shibuya_streetscape",
+          x: wx,
+          z: wz,
+          roofTopY,
+          roofWidth: params.width,
+          roofDepth: params.depth,
+          buildingHeight: Math.max(8, params.height - 3.0),
+          rotY: child.rotation.y,
+          roofShape: "flat",
+          hasExistingCrown: false,
+          hasCornerBeacons: false,
+          hasCenterBeacon: false,
+          usage: "商業施設",
+        });
+      }
+    }
+
+    // 3. 大東京 10 倍拡張の外周 28 チャンクビル群（約 2,200 棟の遠景・高所フラット屋上）
+    const outerRoofs = this.greaterTokyoExpansion?.outerBuildingRooftops ?? [];
+    for (let i = 0; i < outerRoofs.length; i += 1) {
+      const r = outerRoofs[i]!;
+      if (seenIds.has(r.buildingId)) {
+        continue;
+      }
+      seenIds.add(r.buildingId);
+      targets.push({
+        buildingId: r.buildingId,
+        source: "greater_tokyo_outer",
+        x: r.x,
+        z: r.z,
+        roofTopY: r.roofTopY,
+        roofWidth: r.w,
+        roofDepth: r.d,
+        buildingHeight: r.h,
+        rotY: r.yaw,
+        roofShape: "flat",
+        hasExistingCrown: false,
+        hasCornerBeacons: false,
+        hasCenterBeacon: false,
+      });
+    }
+
+    const summary = this.rooftopPropsSystem.build({
+      buildings: targets,
+      quality: this.currentGraphicsQuality,
+    });
+    this.group.add(this.rooftopPropsSystem.group);
+
+    logger.info(
+      "city",
+      "japanese_rooftop_props.built",
+      "日本の街並み 屋上プロップ統合バッチを構築",
+      {
+        seed: summary.seed,
+        quality: summary.quality,
+        eligibleBuildingCount: summary.eligibleBuildingCount,
+        hvacUnitCount: summary.hvacUnitCount,
+        waterTankCount: summary.waterTankCount,
+        coolingTowerCount: summary.coolingTowerCount,
+        antennaCount: summary.antennaCount,
+        penthouseCount: summary.penthouseCount,
+        totalProps: summary.totalProps,
+        totalDrawCalls: summary.totalDrawCalls,
+        visibleDrawCalls: summary.visibleDrawCalls,
+      },
+    );
   }
 
   /**
@@ -8367,20 +8706,24 @@ export class TokyoStationMap {
     slotGroup.userData.isStreetTreeSlot = true;
     slotGroup.userData.maxLodDrawDistance = 260;
 
-    // 実寸 1:1 スケール基準（0.96 .. 1.04 の自然な個体差のみ付与）
-    const scale = 0.96 + ((index * 37) % 9) * 0.01;
-    const rotationY = ((index * 73) % 360) * (Math.PI / 180);
+    // シード付き乱数で街路樹 1 本ごとの樹冠サイズ（高さ・横幅 X/Z の自然な楕円比）・回転・微細傾きを算出
+    const variation = resolveStreetTreeVariation({ x, z, index, species: "ginkgo" });
+    const scale = variation.heightScale;
+    const rotationY = variation.rotationY;
 
-    // 街路樹の幹の物理コライダー（根元半径 0.34m * scale, 高さ 3.6m）
-    const trunkColliderDesc = this.createCylinderDesc(rapier, 1.8, 0.34 * scale)
+    // 街路樹の幹の物理コライダー（根元半径 0.34m 基準を維持し、車両物理挙動を不変に保つ）
+    const safeColliderScale = Math.max(
+      0.95,
+      Math.min(1.05, (variation.crownScaleX + variation.crownScaleZ) * 0.5),
+    );
+    const trunkColliderDesc = this.createCylinderDesc(rapier, 1.8, 0.34 * safeColliderScale)
       .setTranslation(x, groundY + 1.8, z)
       .setFriction(0.55)
       .setRestitution(0.1);
     this.registerCollider(world.createCollider(trunkColliderDesc, streetPropsBody), true);
 
     const fallbackGroup = new THREE.Group();
-    fallbackGroup.scale.setScalar(scale);
-    fallbackGroup.rotation.y = rotationY;
+    applyStreetTreeVariationToObject(fallbackGroup, variation);
 
     // 1. 幹（木シェーダー TreeBarkMaterial 適用）
     const trunkGeo = new THREE.CylinderGeometry(0.14, 0.38, 6.2, 10, 6);
@@ -8435,6 +8778,7 @@ export class TokyoStationMap {
       fallbackGroup,
       scale,
       rotationY,
+      variation,
       chunkId,
       glbInstance: null,
     });
@@ -8497,8 +8841,7 @@ export class TokyoStationMap {
               continue;
             }
             const instance = template.clone(true);
-            instance.scale.setScalar(slot.scale);
-            instance.rotation.y = slot.rotationY;
+            applyStreetTreeVariationToObject(instance, slot.variation);
             slot.fallbackGroup.visible = false;
             slot.fallbackGroup.userData.permanentlyHiddenByGlb = true;
             slot.slotGroup.add(instance);
@@ -8865,6 +9208,7 @@ export class TokyoStationMap {
       this.lightingSystem.setNightFactor(clampedNightFactor);
       this.sharedArchUniforms.uWindowLightFactor.value = clampedNightFactor;
       this.groundFloorSystem.setWindowLightFactor(clampedNightFactor);
+      this.streetPropsSystem.setWindowLightFactor(clampedNightFactor);
 
       // 建築窓の emissiveIntensity を時間帯（day/morning=0.0, sunset=0.35, night=1.0）へ滑らかに連動させる。
       // Why not 昼間の雨天に窓を全灯しないか: `shouldEnableHeadlights()` は雨天でも true を返すため、
@@ -8903,6 +9247,7 @@ export class TokyoStationMap {
     this.sharedArchUniforms.uNightModeFactor.value = isNight ? 1.0 : 0.0;
     this.sharedArchUniforms.uWindowLightFactor.value = isNight ? 1.0 : 0.0;
     this.groundFloorSystem.setWindowLightFactor(isNight ? 1.0 : 0.0);
+    this.streetPropsSystem.setWindowLightFactor(isNight ? 1.0 : 0.0);
     this.lightingSystem.setNightFactor(isNight ? 1.0 : 0.0);
     for (let i = 0; i < this.streetLights.length; i++) {
       this.streetLights[i].intensity = isNight ? 22.0 : 0.0;
@@ -9082,8 +9427,7 @@ export class TokyoStationMap {
           continue;
         }
         const instance = this.glbTreeTemplate.clone(true);
-        instance.scale.setScalar(slot.scale);
-        instance.rotation.y = slot.rotationY;
+        applyStreetTreeVariationToObject(instance, slot.variation);
         slot.fallbackGroup.visible = false;
         slot.fallbackGroup.userData.permanentlyHiddenByGlb = true;
         slot.slotGroup.add(instance);
@@ -9459,6 +9803,8 @@ export class TokyoStationMap {
     this.utilityPoleSystem.dispose();
     this.roadSurfaceSystem.dispose();
     this.groundFloorSystem.dispose();
+    this.streetPropsSystem.dispose();
+    this.rooftopPropsSystem.dispose();
     this.furnitureSystem.dispose();
 
     this.sharedFoliageMaterial.dispose();
@@ -9584,6 +9930,10 @@ export class TokyoStationMap {
       }
       if (spec.isOuterDistrict && this.greaterTokyoExpansion) {
         this.greaterTokyoExpansion.setPlateauCoverageSuppression(
+          spec.districtId,
+          isDistrictActive ? spec.coverageBounds : null,
+        );
+        this.rooftopPropsSystem.setDistrictSuppression(
           spec.districtId,
           isDistrictActive ? spec.coverageBounds : null,
         );
@@ -9773,7 +10123,10 @@ export class TokyoStationMap {
 
     for (let i = 0; i < roadGroup.children.length; i++) {
       const propChild = roadGroup.children[i];
-      if (propChild.userData.permanentlyHiddenByGlb === true) {
+      if (
+        propChild.userData.permanentlyHiddenByGlb === true ||
+        propChild.userData.hiddenByGraphicsQuality === true
+      ) {
         propChild.visible = false;
         continue;
       }
@@ -10035,7 +10388,10 @@ export class TokyoStationMap {
       ) {
         continue;
       }
-      if (child.userData?.permanentlyHiddenByGlb === true) {
+      if (
+        child.userData?.permanentlyHiddenByGlb === true ||
+        child.userData?.hiddenByGraphicsQuality === true
+      ) {
         child.visible = false;
         continue;
       }

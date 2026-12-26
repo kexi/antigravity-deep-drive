@@ -15,9 +15,10 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 80本）
+## 現行アーキテクチャ SSOT（Active: 81本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
+- [102-streetscape-j4-street-props-rooftops.md](./102-streetscape-j4-street-props-rooftops.md): 日本の街並み J4 街路プロップ密度と屋上（自販機・ガードパイプ・道路標識・バス停・街路樹個体差・屋上設備）
 - [101-streetscape-j3-facade-ground-floor.md](./101-streetscape-j3-facade-ground-floor.md): 日本の街並み J3 ファサードと1階（窓グリッド個体差・時間帯連動ランダム窓明かり・色差/汚れグラデーション・1階エリア別作り分け）
 - [095-privacy-opt-in-location-share-url.md](./095-privacy-opt-in-location-share-url.md): 緯度経度プライバシー保護 — 走行中 URL 自動同期廃止と明示的共有 URL 生成・ログからの精密座標除去
 - [094-enoshima-all-viewpoints-drivable-network.md](./094-enoshima-all-viewpoints-drivable-network.md): 江ノ島・鎌倉 全11歩行視点＆片瀬江ノ島駅・全島参道 ドライブ完全対応（SSOT 8連絡路・浜降り/駅連絡スロープ・女坂/山頂南弧/西尾根〜稚児ヶ淵〜岩屋・17地点実Rapier走行＆登坂検証）
