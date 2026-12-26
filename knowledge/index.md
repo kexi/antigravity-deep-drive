@@ -15,7 +15,7 @@ trust_signals:
 
 ---
 
-## 現行アーキテクチャ SSOT（Active: 75本）
+## 現行アーキテクチャ SSOT（Active: 76本）
 
 ### 全体刷新・都市・オープンワールド・PLATEAU / 渋谷
 - [095-privacy-opt-in-location-share-url.md](./095-privacy-opt-in-location-share-url.md): 緯度経度プライバシー保護 — 走行中 URL 自動同期廃止と明示的共有 URL 生成・ログからの精密座標除去
@@ -78,6 +78,7 @@ trust_signals:
 - [032-cockpit-mirrors-backface-culling-and-frame-cadence.md](./032-cockpit-mirrors-backface-culling-and-frame-cadence.md): 車内ルームミラー・左右ドアミラーの描画バジェット階層化と BMesh 法線カリング防止設計
 
 ### シェーダー・描画・天候・ライティング
+- [097-photoreal-pr2-ibl-pmrem.md](./097-photoreal-pr2-ibl-pmrem.md): フォトリアル化 PR2 IBL（スカイ→PMREM ベイク・時間帯×天候 intensity・主要 PBR マテリアル調整）
 - [096-photoreal-pr1-renderer-foundation.md](./096-photoreal-pr1-renderer-foundation.md): フォトリアル化 PR1 レンダラー土台（ACES露出テーブル・colorSpace監査・EffectComposer HalfFloat+MSAA+OutputPass）
 - [086-shader-and-render-pipeline-optimization.md](./086-shader-and-render-pipeline-optimization.md): シェーダー＆描画パイプライン包括最適化（動的パスバイパス・Luma-in-Alpha FXAA・雲2D FBM 95%削減・3D帯域半減・ALUハッシュ・プログラム統合）
 - [004-puddle-shader.md](./004-puddle-shader.md): 物理ベース水たまりシェーダーと動的雨滴リップル法線表現

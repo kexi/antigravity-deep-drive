@@ -1040,6 +1040,7 @@ export class TokyoStationMap {
       color: 0x383d45,
       roughness: 0.94,
       metalness: 0.02,
+      envMapIntensity: 0.35,
     });
     this.applyArchitecture3DTexture(groundMat, "white_granite");
     const groundMesh = new THREE.Mesh(groundGeo, groundMat);
@@ -1108,6 +1109,7 @@ export class TokyoStationMap {
       color: 0x52524e,
       roughness: 0.93,
       metalness: 0.02,
+      envMapIntensity: 0.35,
       polygonOffset: true,
       polygonOffsetFactor: 3,
       polygonOffsetUnits: 3,
@@ -1612,6 +1614,7 @@ export class TokyoStationMap {
       color: 0x2d4c2b,
       roughness: 0.92,
       metalness: 0.04,
+      envMapIntensity: 0.35,
     });
     for (const lawnX of [-135, 135, -380, 382]) {
       const lawnGeo = new THREE.PlaneGeometry(180, 26);
@@ -3328,24 +3331,41 @@ export class TokyoStationMap {
     const isRetailStorefront = mode === "retail_storefront";
 
     let modeCode = 6; // "cast_iron"
+    let defaultEnvMapIntensity = 0.85;
     if (isRedBrick) {
       modeCode = 0;
+      defaultEnvMapIntensity = 0.5;
     } else if (isWhiteGranite) {
       modeCode = 1;
+      defaultEnvMapIntensity = 0.55;
     } else if (isMoatWall) {
       modeCode = 2;
+      defaultEnvMapIntensity = 0.5;
     } else if (isCopperPatina) {
       modeCode = 3;
+      defaultEnvMapIntensity = 0.9;
     } else if (isCurtainGlass) {
       modeCode = 4;
+      defaultEnvMapIntensity = 1.55;
     } else if (isAnodizedMetal) {
       modeCode = 5;
+      defaultEnvMapIntensity = 1.15;
     } else if (isStonePunched) {
       modeCode = 7;
+      defaultEnvMapIntensity = 0.85;
     } else if (isRibbonWindow) {
       modeCode = 8;
+      defaultEnvMapIntensity = 1.35;
     } else if (isRetailStorefront) {
       modeCode = 9;
+      defaultEnvMapIntensity = 1.3;
+    }
+
+    // 既に明示的な envMapIntensity が設定されているマテリアル（地表面など）を尊重しつつ、
+    // 既定値 (1.0) のままの建築ファサードには素材別（ガラス高反射 / 石材・レンガ低反射）の IBL 強度を適用する
+    const usesDefaultEnvIntensity = Math.abs(mat.envMapIntensity - 1.0) < 1e-4;
+    if (usesDefaultEnvIntensity) {
+      mat.envMapIntensity = defaultEnvMapIntensity;
     }
 
     // Why 単一のシェーダープログラムと uniform int uArchSurfaceMode 分岐を使うか:
@@ -5684,6 +5704,7 @@ export class TokyoStationMap {
         emissiveMap: lod2StorefrontTex,
         emissiveIntensity: 0.38,
         roughness: 0.2,
+        envMapIntensity: 1.3,
       });
       this.applyArchitecture3DTexture(lobbyGlassMat, "retail_storefront");
       const storefrontMesh = new THREE.Mesh(storefrontGeo, lobbyGlassMat);
@@ -5735,6 +5756,7 @@ export class TokyoStationMap {
         roughness: 0.18,
         reflectivity: 0.9,
         clearcoat: 0.75,
+        envMapIntensity: 1.55,
       });
       this.shibuyaStreamEmissiveEntries.push({
         material: glassTowerMat,

@@ -340,6 +340,51 @@ const COASTAL_BOUNCE_PROFILES: Record<
 };
 
 /**
+ * 都市部（東京駅・丸の内・渋谷）向けの PMREM IBL 強度テーブル (`scene.environmentIntensity`)。
+ * - 昼晴天を PBR 基準値 1.00 とし、曇天・雨天では実空シェーダー自体の減光に加えて緩やかに抑える。
+ * - 夜間は 0.15〜0.22 へ大幅に落とし、街灯・窓明かり・ヘッドライトが主役になる暗さを保ちつつ
+ *   車体塗装や金属パーツの完全黒潰れを防ぐ。
+ */
+export const TIME_WEATHER_ENVIRONMENT_INTENSITY_TABLE: Record<
+  TimeOfDay,
+  Record<WeatherCondition, number>
+> = {
+  morning: { clear: 0.85, cloudy: 0.72, rain: 0.62 },
+  day: { clear: 1.0, cloudy: 0.85, rain: 0.72 },
+  sunset: { clear: 0.78, cloudy: 0.66, rain: 0.56 },
+  night: { clear: 0.22, cloudy: 0.18, rain: 0.15 },
+};
+
+/**
+ * 湘南・江の島（沿岸プリセット）向けの PMREM IBL 強度テーブル (`scene.environmentIntensity`)。
+ * ビル遮蔽の少ない開放的な天空光と相模湾の海面照り返しを踏まえ、都市部よりわずかに高めに設定する。
+ */
+export const COASTAL_TIME_WEATHER_ENVIRONMENT_INTENSITY_TABLE: Record<
+  TimeOfDay,
+  Record<WeatherCondition, number>
+> = {
+  morning: { clear: 0.92, cloudy: 0.78, rain: 0.66 },
+  day: { clear: 1.05, cloudy: 0.88, rain: 0.74 },
+  sunset: { clear: 0.86, cloudy: 0.72, rain: 0.6 },
+  night: { clear: 0.34, cloudy: 0.28, rain: 0.24 },
+};
+
+/**
+ * 時間帯 × 天候 × 沿岸フラグから `scene.environmentIntensity` の目標値を取得する（SSOT）。
+ */
+export function getEnvironmentIntensityForEnvironment(
+  timeOfDay: TimeOfDay,
+  weather: WeatherCondition,
+  isCoastal = false,
+): number {
+  const table = isCoastal
+    ? COASTAL_TIME_WEATHER_ENVIRONMENT_INTENSITY_TABLE
+    : TIME_WEATHER_ENVIRONMENT_INTENSITY_TABLE;
+  const timeRow = table[timeOfDay] ?? table.day;
+  return timeRow[weather] ?? timeRow.clear;
+}
+
+/**
  * 動的時間帯（Time of Day）× 天候（Weather Condition）・大気ライティング・レンズフレアシステム
  * - 時間帯 (TimeOfDay): 朝 (06:30) / 昼 (12:00) / 夕暮れ (17:30) / 夜間 (21:00)
  * - 天候 (WeatherCondition): 晴天 (clear) / 曇天 (cloudy) / 雨天 (rain)
@@ -838,6 +883,24 @@ export class WeatherSystem {
     return this.isCoastalPreset;
   }
 
+  /**
+   * 現在の時間帯 × 天候 × 沿岸プリセットに対応する `scene.environmentIntensity` を返す。
+   */
+  public getEnvironmentIntensity(): number {
+    return getEnvironmentIntensityForEnvironment(
+      this.currentTimeOfDay,
+      this.currentWeatherCondition,
+      this.isCoastalPreset,
+    );
+  }
+
+  /**
+   * 現在の地面バウンス環境光カラー（Hex）を返す（PMREM 下半球バウンス同期用）。
+   */
+  public getGroundBounceColorHex(): number {
+    return this.hemiLight.groundColor.getHex();
+  }
+
   private applyShadowFrustumForPreset(): void {
     const shadowCam = this.dirLight.shadow.camera;
     const halfSpan = this.isCoastalPreset ? 75 : 80;
@@ -1010,25 +1073,11 @@ export class WeatherSystem {
     }
 
     if (this.scene.environment) {
-      if (this.isCoastalPreset) {
-        const coastalEnvBase = isNight
-          ? 0.68
-          : timeOfDay === "sunset"
-            ? 0.88
-            : timeOfDay === "morning"
-              ? 0.92
-              : 1.02;
-        const weatherEnvMult = isRain ? 0.65 : isCloudy ? 0.78 : 1.0;
-        this.scene.environmentIntensity = coastalEnvBase * weatherEnvMult;
-      } else {
-        this.scene.environmentIntensity = isNight
-          ? 0.14
-          : timeOfDay === "sunset"
-            ? 0.48
-            : timeOfDay === "morning"
-              ? 0.62
-              : 0.78;
-      }
+      this.scene.environmentIntensity = getEnvironmentIntensityForEnvironment(
+        timeOfDay,
+        weather,
+        this.isCoastalPreset,
+      );
     }
 
     const flareAllowed = base.lensflareEnabled && !isRain && !isCloudy;
@@ -1167,7 +1216,11 @@ export class WeatherSystem {
       isNightPreset ? 0x020617 : isSunsetPreset ? 0x451a03 : 0x526071,
     );
     if (this.scene.environment) {
-      this.scene.environmentIntensity = isNightPreset ? 0.14 : isSunsetPreset ? 0.48 : 0.78;
+      this.scene.environmentIntensity = getEnvironmentIntensityForEnvironment(
+        targetTimeOfDay,
+        targetWeatherCondition,
+        this.isCoastalPreset,
+      );
     }
     this.hemiLight.intensity = isNightPreset ? 0.45 : isRainPreset ? 0.7 : 1.1;
 

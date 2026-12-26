@@ -580,6 +580,7 @@ export class ShibuyaTextureManager {
         map: tex,
         roughness: cfg.roughness ?? 0.25,
         metalness: cfg.metalness ?? 0.35,
+        envMapIntensity: 1.45,
         emissive: new THREE.Color(0xffffff),
         emissiveMap: tex,
         emissiveIntensity: isNight
@@ -604,6 +605,7 @@ export class ShibuyaTextureManager {
           map: tex,
           roughness: cfg.roughness ?? 0.32,
           metalness: cfg.metalness ?? 0.22,
+          envMapIntensity: 1.2,
           emissive: new THREE.Color(0xffffff),
           emissiveMap: tex,
           emissiveIntensity: isNight
@@ -627,6 +629,7 @@ export class ShibuyaTextureManager {
         map: tex,
         roughness: cfg.roughness ?? 0.75,
         metalness: cfg.metalness ?? 0.12,
+        envMapIntensity: 0.45,
         emissive: new THREE.Color(0xffffff),
         emissiveMap: tex,
         emissiveIntensity: isNight
@@ -649,6 +652,7 @@ export class ShibuyaTextureManager {
         map: tex,
         roughness: 0.65,
         metalness: 0.15,
+        envMapIntensity: 0.75,
         emissive: new THREE.Color(0xffe8ba),
         emissiveMap: emissiveTex,
         emissiveIntensity: isNight ? 0.45 : 0.05,
@@ -669,6 +673,7 @@ export class ShibuyaTextureManager {
         map: tex,
         roughness: cfg.roughness ?? 0.38,
         metalness: cfg.metalness ?? 0.18,
+        envMapIntensity: 1.15,
         emissive: new THREE.Color(0xffffff),
         emissiveMap: tex,
         emissiveIntensity: isNight

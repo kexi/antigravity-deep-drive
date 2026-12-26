@@ -39,6 +39,14 @@ describe("GraphicsQuality - 三段階グラフィック品質プリセットと�
     expect(high.cloudSunSteps).toBeGreaterThan(medium.cloudSunSteps);
     expect(medium.cloudSunSteps).toBeGreaterThan(low.cloudSunSteps);
 
+    // PMREM IBL ベイクコスト制御（雲レイマーチステップ・ぼかし半径）の段階化
+    expect(high.iblCloudMarchSteps).toBeGreaterThan(medium.iblCloudMarchSteps);
+    expect(medium.iblCloudMarchSteps).toBeGreaterThan(low.iblCloudMarchSteps);
+    expect(high.iblCloudSunSteps).toBeGreaterThanOrEqual(medium.iblCloudSunSteps);
+    expect(medium.iblCloudSunSteps).toBeGreaterThanOrEqual(low.iblCloudSunSteps);
+    expect(high.iblSigma).toBeLessThanOrEqual(medium.iblSigma);
+    expect(medium.iblSigma).toBeLessThanOrEqual(low.iblSigma);
+
     expect(high.rainParticleCount).toBeGreaterThan(medium.rainParticleCount);
     expect(medium.rainParticleCount).toBeGreaterThan(low.rainParticleCount);
     expect(high.rainSplashCount).toBeGreaterThan(medium.rainSplashCount);

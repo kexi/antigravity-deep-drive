@@ -2952,10 +2952,20 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     ];
     const parkedFallbackBodyMat = (hex: number): THREE.MeshStandardMaterial =>
       this.trackMat(
-        new THREE.MeshStandardMaterial({ color: hex, roughness: 0.3, metalness: 0.42 }),
+        new THREE.MeshStandardMaterial({
+          color: hex,
+          roughness: 0.3,
+          metalness: 0.42,
+          envMapIntensity: 1.25,
+        }),
       );
     const parkedGlassMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.14, metalness: 0.72 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.14,
+        metalness: 0.72,
+        envMapIntensity: 1.55,
+      }),
     );
 
     let carSeq = 0;

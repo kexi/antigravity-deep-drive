@@ -709,27 +709,28 @@ export class NpcTrafficSystem {
       color: 0xffffff,
       metalness: 0.72,
       roughness: 0.2,
-      envMapIntensity: 1.45,
+      envMapIntensity: 1.35,
     });
 
     this.glassMat = new THREE.MeshStandardMaterial({
       color: 0x0b121c,
       metalness: 0.25,
       roughness: 0.08,
-      envMapIntensity: 1.75,
+      envMapIntensity: 1.65,
     });
 
     this.trimMat = new THREE.MeshStandardMaterial({
       color: 0x16191f,
       metalness: 0.16,
       roughness: 0.78,
+      envMapIntensity: 0.45,
     });
 
     this.metalMat = new THREE.MeshStandardMaterial({
       color: 0xd8dee9,
       metalness: 0.88,
       roughness: 0.2,
-      envMapIntensity: 1.5,
+      envMapIntensity: 1.4,
     });
 
     this.headlightMat = new THREE.MeshStandardMaterial({
@@ -780,7 +781,7 @@ export class NpcTrafficSystem {
       color: 0xffffff,
       roughness: 0.32,
       metalness: 0.3,
-      envMapIntensity: 1.25,
+      envMapIntensity: 1.15,
     });
 
     this.busStripeMat = new THREE.MeshStandardMaterial({

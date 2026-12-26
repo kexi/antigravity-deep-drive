@@ -3,6 +3,8 @@ import { Procedural3DTextureGenerator } from "../textures/procedural3DTexture";
 import { CLOUD_SHADER_GLSL } from "./cloudShader";
 
 export interface SkyOptions {
+  /** スカイドーム球体半径 [m]（メインシーン既定 2400m、PMREM ベイク用専用シーン等では小型化可能） */
+  radius?: number;
   zenithColor?: number;
   horizonColor?: number;
   sunColor?: number;
@@ -293,11 +295,54 @@ export class AtmosphericSky {
       depthFunc: THREE.LessEqualDepth,
     });
 
-    // スカイドーム用球体ジオメトリ（広域都市マップ 2400m × 2400m 全体を包囲する半径 2400m）
-    const geometry = new THREE.SphereGeometry(2400, 32, 16);
+    // スカイドーム用球体ジオメトリ（広域都市マップ 2400m × 2400m 全体を包囲する既定半径 2400m）
+    const sphereRadius =
+      options.radius !== undefined && Number.isFinite(options.radius) && options.radius > 0
+        ? options.radius
+        : 2400;
+    const geometry = new THREE.SphereGeometry(sphereRadius, 32, 16);
     this.mesh = new THREE.Mesh(geometry, this.material);
     this.mesh.name = "AtmosphericSkyDome";
     this.mesh.frustumCulled = false;
+  }
+
+  /**
+   * 別インスタンス（例: メインシーンの WeatherSystem.sky）の全大気・太陽・月・3D ボリュメトリック雲ユニフォームを同期する。
+   * PMREM ベイク用専用シーンの空を画面上の空と完全一致させるために使用する。
+   */
+  public syncUniformsFrom(
+    source: AtmosphericSky,
+    overrides?: { cloudMarchSteps?: number; cloudSunSteps?: number },
+  ): void {
+    const src = source.material.uniforms;
+    const dst = this.material.uniforms;
+
+    (dst.uZenithColor.value as THREE.Color).copy(src.uZenithColor.value as THREE.Color);
+    (dst.uHorizonColor.value as THREE.Color).copy(src.uHorizonColor.value as THREE.Color);
+    (dst.uSunColor.value as THREE.Color).copy(src.uSunColor.value as THREE.Color);
+    (dst.uCloudColor.value as THREE.Color).copy(src.uCloudColor.value as THREE.Color);
+    (dst.uCloudShadowColor.value as THREE.Color).copy(src.uCloudShadowColor.value as THREE.Color);
+    (dst.uSunPosition.value as THREE.Vector3).copy(src.uSunPosition.value as THREE.Vector3);
+    (dst.uMoonPosition.value as THREE.Vector3).copy(src.uMoonPosition.value as THREE.Vector3);
+    (dst.uMoonColor.value as THREE.Color).copy(src.uMoonColor.value as THREE.Color);
+    dst.uMoonIntensity.value = src.uMoonIntensity.value;
+    dst.uCloudCoverage.value = src.uCloudCoverage.value;
+    dst.uCloudDensity.value = src.uCloudDensity.value;
+    dst.uCloudType.value = src.uCloudType.value;
+    dst.uCloudBottomAltitude.value = src.uCloudBottomAltitude.value;
+    dst.uCloudTopAltitude.value = src.uCloudTopAltitude.value;
+    dst.uCloudSpeed.value = src.uCloudSpeed.value;
+    (dst.uWindDirection.value as THREE.Vector2).copy(src.uWindDirection.value as THREE.Vector2);
+    dst.uSilverLiningIntensity.value = src.uSilverLiningIntensity.value;
+    dst.uPowderStrength.value = src.uPowderStrength.value;
+    dst.uCirrusIntensity.value = src.uCirrusIntensity.value;
+    dst.uCloudVolumeTex.value = src.uCloudVolumeTex.value;
+    dst.uStarsIntensity.value = src.uStarsIntensity.value;
+    dst.uTime.value = src.uTime.value;
+
+    const marchSteps = overrides?.cloudMarchSteps ?? (src.uCloudMarchSteps.value as number);
+    const sunSteps = overrides?.cloudSunSteps ?? (src.uCloudSunSteps.value as number);
+    this.setCloudQuality(marchSteps, sunSteps);
   }
 
   public update(time: number, cameraPos: THREE.Vector3): void {
