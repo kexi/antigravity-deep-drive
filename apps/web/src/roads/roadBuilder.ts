@@ -1,6 +1,13 @@
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { JapaneseRoadMaterial } from "./japaneseRoadMaterial";
+import {
+  createRoadWeatheringRng,
+  hashRoadCoordinateSeed,
+  packMarkingWearTuple,
+  sampleMarkingWearAt,
+  type MarkingWearCategoryKey,
+} from "./japaneseRoadWeathering";
 import { PuddleMaterial } from "../shaders/puddleShader";
 import { RoadMarkings, type RoadLaneLayout } from "./roadMarkings";
 import { RoadProps } from "./roadProps";
@@ -963,25 +970,51 @@ export class JapaneseRoadBuilder {
 
     const hasManholes = config.hasManholes;
     if (hasManholes) {
-      // 車道中央寄り・路肩寄りにマンホールを散在配置
-      for (let z = -config.length / 3; z < config.length / 2; z += 45) {
-        const mh = this.props.createManhole(config.laneWidth * 0.6, z);
+      // 車道中央寄り・路肩寄りにシード付き揺らぎを持たせてマンホールを配置
+      const roadSeedBase = hashRoadCoordinateSeed(
+        group.position.x,
+        group.position.z,
+        Math.round(config.length * 10),
+      );
+      const mhRng = createRoadWeatheringRng(roadSeedBase);
+      for (let z = -config.length / 3; z < config.length / 2 - 4; z += 42) {
+        const jitterX1 = (mhRng() - 0.5) * 0.44;
+        const jitterZ1 = (mhRng() - 0.5) * 4.5;
+        const mhZ1 = Math.max(-config.length * 0.45, Math.min(config.length * 0.45, z + jitterZ1));
+        const mhX1 = Math.min(halfRoadWidth - 0.9, config.laneWidth * 0.58 + jitterX1);
+        const mh = this.props.createManhole(mhX1, mhZ1, {
+          seed: hashRoadCoordinateSeed(group.position.x + mhX1, group.position.z + mhZ1, 101),
+        });
         mh.userData.lodDetailTier = "high";
         group.add(mh);
 
-        const mhLeft = this.props.createManhole(-config.laneWidth * 0.7, z + 20);
+        const jitterX2 = (mhRng() - 0.5) * 0.44;
+        const jitterZ2 = (mhRng() - 0.5) * 4.5;
+        const mhZ2 = Math.max(
+          -config.length * 0.45,
+          Math.min(config.length * 0.45, z + 20 + jitterZ2),
+        );
+        const mhX2 = Math.max(-halfRoadWidth + 0.9, -config.laneWidth * 0.68 + jitterX2);
+        const mhLeft = this.props.createManhole(mhX2, mhZ2, {
+          seed: hashRoadCoordinateSeed(group.position.x + mhX2, group.position.z + mhZ2, 103),
+        });
         mhLeft.userData.lodDetailTier = "high";
         group.add(mhLeft);
       }
     }
 
-    // 側溝グレーチング（路肩）
-    for (let z = -config.length / 2 + 15; z < config.length / 2; z += 30) {
-      const gratingLeft = this.props.createGrating(-halfRoadWidth + 0.35, z);
+    // 側溝グレーチング（L型側溝外縁付近に埋め込み配置）
+    const gratingOffset = Math.max(1.0, halfRoadWidth - 0.22);
+    for (let z = -config.length / 2 + 15; z < config.length / 2 - 4; z += 28) {
+      const gratingLeft = this.props.createGrating(-gratingOffset, z, {
+        seed: hashRoadCoordinateSeed(group.position.x - gratingOffset, group.position.z + z, 211),
+      });
       gratingLeft.userData.lodDetailTier = "high";
       group.add(gratingLeft);
 
-      const gratingRight = this.props.createGrating(halfRoadWidth - 0.35, z);
+      const gratingRight = this.props.createGrating(gratingOffset, z, {
+        seed: hashRoadCoordinateSeed(group.position.x + gratingOffset, group.position.z + z, 223),
+      });
       gratingRight.userData.lodDetailTier = "high";
       group.add(gratingRight);
     }
@@ -1494,6 +1527,7 @@ export class JapaneseRoadBuilder {
       arcStart = 0,
       arcEnd = totalSplineLength,
       excludeArcRanges: ReadonlyArray<readonly [number, number]> = [],
+      wearCategory: MarkingWearCategoryKey = "laneDivider",
     ): THREE.BufferGeometry => {
       const batcher = new MarkingGeometryBatcher();
       addDashedRibbon(
@@ -1509,6 +1543,7 @@ export class JapaneseRoadBuilder {
           dashLength,
           gapLength,
           excludeArcRanges,
+          wearCategory,
         },
       );
       return batcher.toBufferGeometry(Boolean(sampleY));
@@ -1529,6 +1564,7 @@ export class JapaneseRoadBuilder {
       arcEnd: number,
       _uScale = 1,
       _vRepeatPerMeter = 0.2,
+      wearCategory: MarkingWearCategoryKey = "centerLine",
     ): THREE.BufferGeometry => {
       const batcher = new MarkingGeometryBatcher();
       addSolidRibbon(
@@ -1541,6 +1577,7 @@ export class JapaneseRoadBuilder {
         yHeight,
         evalY,
         4.0,
+        wearCategory,
       );
       return batcher.toBufferGeometry(Boolean(sampleY));
     };
@@ -2153,6 +2190,7 @@ export class JapaneseRoadBuilder {
             iv.start,
             iv.end,
             centerLineCutRanges,
+            "centerLine",
           );
           if (centerDashGeom.attributes.position && centerDashGeom.attributes.position.count > 0) {
             const centerDashMesh = new THREE.Mesh(centerDashGeom, whiteLineMat);
@@ -2268,6 +2306,7 @@ export class JapaneseRoadBuilder {
             iv.end,
             1,
             0.2,
+            "laneDivider",
           );
           const edgeMesh = new THREE.Mesh(edgeGeom, whiteLineMat);
           edgeMesh.name = `CurvedMarking_Shoulder_${sideSign > 0 ? "L" : "R"}_${ivIdx}`;
@@ -2368,9 +2407,13 @@ export class JapaneseRoadBuilder {
         ) {
           const cwBatcher = new MarkingGeometryBatcher();
           const slice = stripeOffsets.slice(cStart, cStart + clusterSize);
-          for (const off of slice) {
+          for (let sIdx = 0; sIdx < slice.length; sIdx++) {
+            const off = slice[sIdx];
             const zx = fCross.pos.x + fCross.normal.x * off;
             const zz = fCross.pos.z + fCross.normal.z * off;
+            const cwWear = packMarkingWearTuple(
+              sampleMarkingWearAt("crosswalk", zx, zz, (cStart + sIdx) * 19 + app.ivIdx * 7),
+            );
             cwBatcher.addOrientedRect(
               zx,
               zz,
@@ -2381,6 +2424,7 @@ export class JapaneseRoadBuilder {
               baseY + MARKING_Y_LAYERS.transverseAndSymbols,
               evalY,
               sampleY ? 3 : 1,
+              cwWear,
             );
           }
           if (cwBatcher.vertexCount > 0) {
@@ -2566,27 +2610,44 @@ export class JapaneseRoadBuilder {
         }
       }
 
-      // マンホール＆雨水ますグレーチング
+      // マンホール＆雨水ますグレーチング（シード付き個体差・L型側溝位置整合）
       const hasManholes = Boolean(config.hasManholes);
       if (hasManholes) {
+        const gutterEdgeOffset = Math.max(
+          1.0,
+          halfDriveable - Math.min(0.24, cross.gutterWidth * 0.75),
+        );
         for (let s = iv.start + 14.0; s <= iv.end - 14.0; s += 28.0) {
           const fProp = getInterpolatedFrame(s);
+          const propSeed = hashRoadCoordinateSeed(fProp.pos.x, fProp.pos.z, Math.round(s * 10));
+          const propRng = createRoadWeatheringRng(propSeed);
           const mhStep = Math.floor(s / 28.0);
           const isEvenStep = mhStep % 2 === 0;
-          const mhOff = (isEvenStep ? 1 : -1) * (halfDriveable * 0.5);
+          const lateralJitter = (propRng() - 0.5) * 0.45;
+          const mhOff = Math.max(
+            -halfDriveable + 0.9,
+            Math.min(
+              halfDriveable - 0.9,
+              (isEvenStep ? 1 : -1) * (halfDriveable * 0.5) + lateralJitter,
+            ),
+          );
           const mhX = fProp.pos.x + fProp.normal.x * mhOff;
           const mhZ = fProp.pos.z + fProp.normal.z * mhOff;
-          const mh = this.props.createManhole(mhX, mhZ);
-          mh.position.y = evalY(mhX, mhZ, baseY + 0.005);
+          const mh = this.props.createManhole(mhX, mhZ, { seed: propSeed });
+          mh.position.y = evalY(mhX, mhZ, baseY + 0.008);
+          mh.userData.lodDetailTier = "high";
           group.add(mh);
 
           for (const side of [-1, 1]) {
-            const gutterOff = side * (halfDriveable - 0.35);
+            const gutterOff = side * gutterEdgeOffset;
             const gX = fProp.pos.x + fProp.normal.x * gutterOff;
             const gZ = fProp.pos.z + fProp.normal.z * gutterOff;
-            const grating = this.props.createGrating(gX, gZ);
-            grating.position.y = evalY(gX, gZ, baseY + 0.005);
+            const grating = this.props.createGrating(gX, gZ, {
+              seed: hashRoadCoordinateSeed(gX, gZ, side * 37),
+            });
+            grating.position.y = evalY(gX, gZ, baseY + 0.004);
             grating.rotation.y = Math.atan2(fProp.tangent.x, fProp.tangent.z);
+            grating.userData.lodDetailTier = "high";
             group.add(grating);
           }
         }

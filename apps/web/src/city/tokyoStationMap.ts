@@ -2,6 +2,10 @@ import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
 import { JapaneseRoadBuilder } from "../roads/roadBuilder";
+import {
+  JapaneseRoadSurfaceSystem,
+  type JapaneseRoadSurfaceSummary,
+} from "../roads/japaneseRoadSurfaceSystem";
 import { RoadProps } from "../roads/roadProps";
 import {
   RoadSignSystem,
@@ -370,6 +374,7 @@ export class TokyoStationMap {
   public readonly barrierSystem: BarrierSystem;
   public readonly utilitySystem: RoadUtilitySystem;
   public readonly utilityPoleSystem: UtilityPoleNetworkSystem;
+  public readonly roadSurfaceSystem: JapaneseRoadSurfaceSystem;
   public readonly furnitureSystem: StreetFurnitureSystem;
   public readonly roadInfrastructure: JapaneseRoadInfrastructure;
   private readonly utilityPoleAreaOverrides?: UtilityPoleAreaPolicyOverrides;
@@ -664,6 +669,7 @@ export class TokyoStationMap {
     this.barrierSystem = new BarrierSystem();
     this.utilitySystem = new RoadUtilitySystem();
     this.utilityPoleSystem = new UtilityPoleNetworkSystem();
+    this.roadSurfaceSystem = new JapaneseRoadSurfaceSystem();
     this.utilityPoleAreaOverrides = options?.utilityPoleAreaOverrides;
     this.currentGraphicsQuality = options?.graphicsQuality ?? "high";
     this.furnitureSystem = new StreetFurnitureSystem();
@@ -7408,6 +7414,9 @@ export class TokyoStationMap {
     // 日本の街並み J1: 通り沿い電柱（InstancedMesh）＋カテナリー架空電線ネットワーク（エリア別密度・丸の内地中化対応）
     this.buildJapaneseUtilityPoleNetwork();
 
+    // 日本の街並み J2: 矩形補修パッチ・歩道線状/点状点字ブロック・車道マンホール/側溝グレーチング統合バッチ
+    this.buildJapaneseRoadSurfaceDetails();
+
     // コアエリア 4系統インフラ（街灯・防護安全・路面/地下ユーティリティ・沿道ファニチャー）を InstancedMesh へバッチ結合
     this.group.add(this.lightingSystem.bakeInstancedBatches());
     this.group.add(this.barrierSystem.bakeInstancedBatches());
@@ -7416,11 +7425,12 @@ export class TokyoStationMap {
   }
 
   /**
-   * グラフィック品質プリセット（High / Medium / Low）を都市プロップ（電柱・架空電線ディテール等）へ反映する。
+   * グラフィック品質プリセット（High / Medium / Low）を都市プロップ（電柱・架空電線・道路サーフェス詳細等）へ反映する。
    */
   public setGraphicsQuality(quality: GraphicsQuality): void {
     this.currentGraphicsQuality = quality;
     this.utilityPoleSystem.setGraphicsQuality(quality);
+    this.roadSurfaceSystem.setGraphicsQuality(quality);
     const hasValidFocus = !Number.isNaN(this.lastCulledFocusPos.x);
     if (hasValidFocus) {
       const prevFocus = this.lastCulledFocusPos.clone();
@@ -7430,6 +7440,43 @@ export class TokyoStationMap {
 
   public getUtilityPoleSummary(): UtilityPoleNetworkSummary {
     return this.utilityPoleSystem.getSummary();
+  }
+
+  public getRoadSurfaceSummary(): JapaneseRoadSurfaceSummary {
+    return this.roadSurfaceSystem.getSummary();
+  }
+
+  /**
+   * 日本の街並み J2（道路の日本化）統合バッチレイヤーを構築する。
+   * LaneGraph と SidewalkNetwork を土台に、道路軸整列の矩形補修パッチ・歩道線状/点状点字ブロック・
+   * 全道路のマンホール＆側溝グレーチング InstancedMesh ベイクを一括実行する（物理コライダー非干渉）。
+   */
+  private buildJapaneseRoadSurfaceDetails(): void {
+    const markings = this.roadBuilder.getMarkings();
+    const summary = this.roadSurfaceSystem.build({
+      laneGraph: this.laneGraph,
+      sidewalkNetwork: this.roadBuilder.getSidewalkSystem().getSidewalkNetwork(),
+      cityRoot: this.group,
+      brailleGuidanceMaterial: markings.getBrailleGuidanceMaterial(),
+      brailleWarningMaterial: markings.getBrailleTileMaterial(),
+      elevationSampler: sampleShibuyaTerrainY,
+      elevationRegionFilter: (x) => x < -395,
+      quality: this.currentGraphicsQuality,
+    });
+    this.group.add(this.roadSurfaceSystem.group);
+
+    logger.info("roads", "japanese_road_surface.built", "日本の道路ディテール統合バッチを構築", {
+      seed: summary.seed,
+      repairPatchCount: summary.repairPatchCount,
+      tactileGuidanceSegmentCount: summary.tactileGuidanceSegmentCount,
+      tactileGuidanceTotalLengthM: summary.tactileGuidanceTotalLengthM,
+      tactileJunctionPadCount: summary.tactileJunctionPadCount,
+      batchedManholeCount: summary.batchedManholeCount,
+      batchedGratingCount: summary.batchedGratingCount,
+      originalSurfacePropDrawCalls: summary.originalSurfacePropDrawCalls,
+      surfaceSystemDrawCalls: summary.surfaceSystemDrawCalls,
+      netDrawCallDelta: summary.netDrawCallDelta,
+    });
   }
 
   /**
@@ -8479,6 +8526,7 @@ export class TokyoStationMap {
     for (let i = 0; i < this.puddleMaterials.length; i++) {
       this.puddleMaterials[i].syncEnvironment(syncPayload);
     }
+    this.roadSurfaceSystem.syncRainWetness(wetness);
     RoadProps.syncRetroreflectorEnvironment({
       nightFactor: envParams?.nightFactor ?? (this.isNightActive ? 1.0 : 0.0),
     });
@@ -9076,6 +9124,7 @@ export class TokyoStationMap {
     this.barrierSystem.dispose();
     this.utilitySystem.dispose();
     this.utilityPoleSystem.dispose();
+    this.roadSurfaceSystem.dispose();
     this.furnitureSystem.dispose();
 
     this.sharedFoliageMaterial.dispose();

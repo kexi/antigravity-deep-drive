@@ -3,9 +3,15 @@ import { PuddleMaterial } from "../../shaders/puddleShader";
 import { configureSharpTexture, createHiResCanvas2D } from "../../textures/canvasTextureUtils";
 import { Procedural3DTextureGenerator } from "../../textures/procedural3DTexture";
 import type { GraphicsQuality } from "../../types";
+import {
+  CURB_CONTRAST_AND_CONTACT_AO_GLSL_HELPERS,
+  SHARED_ROAD_WEATHERING_UNIFORMS,
+} from "../japaneseRoadWeathering";
 import { applyRoadProp3DTexture } from "../roadProps";
 import type { SidewalkPavingStyle } from "../types";
 import type { SidewalkGuardrailStyle } from "./sidewalkSchema";
+
+export type CurbSurfaceKind = "curb" | "l_gutter" | "back_curb";
 
 const sharedCurbDetailLevel = { value: 2.0 };
 
@@ -32,7 +38,10 @@ export function setCurbDetailGraphicsQuality(quality: GraphicsQuality): void {
  * 長尺リボン縁石に 2D テクスチャを貼ると上面と側面で伸縮率の違いによる UV 引き伸ばしや継ぎ目が発生するため、
  * 3D ワールド空間座標で連続サンプリングするソリッドテクスチャ方式を採用する。
  */
-export function applyCurb3DTexture(material: THREE.MeshStandardMaterial): void {
+export function applyCurb3DTexture(
+  material: THREE.MeshStandardMaterial,
+  surfaceKind: CurbSurfaceKind = "curb",
+): void {
   const isAlreadyApplied = Boolean(material.userData?.hasCurb3DTexture);
   if (isAlreadyApplied) {
     return;
@@ -40,21 +49,26 @@ export function applyCurb3DTexture(material: THREE.MeshStandardMaterial): void {
 
   const volumeTex = Procedural3DTextureGenerator.getSharedRoadMarkingProp3DTexture(32);
   const variationTex2D = Procedural3DTextureGenerator.getSharedPavingVariation2DTexture();
+  const surfaceKindCode = surfaceKind === "l_gutter" ? 1 : surfaceKind === "back_curb" ? 2 : 0;
   material.userData.hasCurb3DTexture = true;
+  material.userData.curbSurfaceKind = surfaceKind;
   material.userData.uRoadPropVolumeTex = volumeTex;
   material.userData.uCurbVariation2D = variationTex2D;
-  material.customProgramCacheKey = () => "japanese-road-curb-3d-v3";
+  material.customProgramCacheKey = () => "japanese-road-curb-3d-v4";
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRoadPropVolumeTex = { value: volumeTex };
     shader.uniforms.uCurbVariation2D = { value: variationTex2D };
     shader.uniforms.uCurbDetailLevel = sharedCurbDetailLevel;
+    shader.uniforms.uCurbSurfaceKind = { value: surfaceKindCode };
+    shader.uniforms.uCurbContrastQuality = SHARED_ROAD_WEATHERING_UNIFORMS.uCurbContrastQuality;
 
     shader.vertexShader = shader.vertexShader.replace(
       "#include <common>",
       `#include <common>
 varying vec3 vCurbWorldPos;
 varying vec3 vCurbLocalPos;
+varying vec3 vCurbWorldNormal;
 varying vec2 vCurbUv;`,
     );
 
@@ -63,6 +77,7 @@ varying vec2 vCurbUv;`,
       `#include <begin_vertex>
 vCurbLocalPos = position;
 vCurbWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+vCurbWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
 vCurbUv = uv;`,
     );
 
@@ -73,9 +88,13 @@ precision highp sampler3D;
 uniform sampler3D uRoadPropVolumeTex;
 uniform sampler2D uCurbVariation2D;
 uniform float uCurbDetailLevel;
+uniform int uCurbSurfaceKind;
+uniform float uCurbContrastQuality;
 varying vec3 vCurbWorldPos;
 varying vec3 vCurbLocalPos;
-varying vec2 vCurbUv;`,
+varying vec3 vCurbWorldNormal;
+varying vec2 vCurbUv;
+${CURB_CONTRAST_AND_CONTACT_AO_GLSL_HELPERS}`,
     );
 
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -86,7 +105,7 @@ float curbAggregate = 0.5;
 float jointGroove = 0.0;
 float bottomGrime = 0.0;
 vec4 curbVoxFine = vec4(0.5);
-// 側溝・縁石の 2 スケール UV ブレンド（長周期 ~26m マクロ + 近距離 ~2.6m ディテール）
+// 側溝・縁石の 2 スケール UV ブレンド（長周期 ~26m マクロ + 近距離 ~2.6m ディテール: PR5 土台）
 vec2 curbMacroUv = vec2(
   vCurbUv.x * 0.14 + vCurbWorldPos.x * 0.018,
   vCurbUv.y * 0.038 + vCurbWorldPos.z * 0.018
@@ -106,6 +125,19 @@ if (uCurbDetailLevel >= 0.5 && curbCamDist < 55.0) {
   curbUvRoughDelta += (curbDetailSample.a - 0.5) * 0.14 * curbDetailFade;
 }
 diffuseColor.rgb *= curbUvAlbedoMult;
+
+// J2: 60cm ブロック単位の縁石明度差・面別コントラスト・歩車道境界の接地 AO
+CurbJapanSurfaceMod curbJapanMod = evaluateCurbJapanContrastAndAo(
+  vCurbWorldPos,
+  normalize(vCurbWorldNormal),
+  vCurbUv,
+  uCurbSurfaceKind,
+  uCurbContrastQuality,
+  curbCamDist
+);
+diffuseColor.rgb *= curbJapanMod.albedoMult;
+curbUvRoughDelta += curbJapanMod.roughDelta;
+
 if (curbCamDist < 60.0) {
   vec4 curbVoxCoarse = texture(uRoadPropVolumeTex, vCurbWorldPos * vec3(1.8, 2.4, 0.9));
   curbVoxFine = texture(uRoadPropVolumeTex, vCurbWorldPos * 8.5 + vec3(0.19, 0.47, 0.83));
@@ -247,12 +279,12 @@ export class SidewalkMaterialLibrary {
       return this.curbMat;
     }
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x989690,
-      roughness: 0.8,
+      color: 0xa4a29b,
+      roughness: 0.78,
       metalness: 0.1,
     });
     mat.userData.sidewalkMaterialKind = "curb";
-    applyCurb3DTexture(mat);
+    applyCurb3DTexture(mat, "curb");
     this.curbMat = mat;
     return mat;
   }
@@ -262,12 +294,12 @@ export class SidewalkMaterialLibrary {
       return this.gutterMat;
     }
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x86857f,
+      color: 0x7e7d78,
       roughness: 0.84,
       metalness: 0.08,
     });
     mat.userData.sidewalkMaterialKind = "l_gutter";
-    applyCurb3DTexture(mat);
+    applyCurb3DTexture(mat, "l_gutter");
     this.gutterMat = mat;
     return mat;
   }
@@ -282,7 +314,7 @@ export class SidewalkMaterialLibrary {
       metalness: 0.12,
     });
     mat.userData.sidewalkMaterialKind = "back_curb";
-    applyCurb3DTexture(mat);
+    applyCurb3DTexture(mat, "back_curb");
     this.backCurbMat = mat;
     return mat;
   }

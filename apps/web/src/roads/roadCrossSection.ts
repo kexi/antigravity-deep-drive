@@ -371,9 +371,11 @@ export function buildLGutterRibbonGeometry(
     normals[vIdx + 5] = 0;
 
     const uvIdx = i * 4;
-    uvs[uvIdx] = 0;
+    // 左右どちらの側溝でも u=0.0 を車道アスファルト側境界、u=1.0 を縁石立ち上がり付け根へ統一する
+    const isPositiveSide = sideSign > 0;
+    uvs[uvIdx] = isPositiveSide ? 0 : 1;
     uvs[uvIdx + 1] = f.arcLen;
-    uvs[uvIdx + 2] = 1;
+    uvs[uvIdx + 2] = isPositiveSide ? 1 : 0;
     uvs[uvIdx + 3] = f.arcLen;
 
     const hasNext = i < n - 1;
@@ -457,13 +459,18 @@ export function buildProfiledCurbRibbonGeometry(
     const v0 = f0.arcLen;
     const v1 = f1.arcLen;
 
-    for (let edge = 0; edge < pts0.length - 1; edge++) {
+    const isPositiveSide = sideSign > 0;
+    const edgeCount = pts0.length - 1;
+    for (let edge = 0; edge < edgeCount; edge++) {
       const p0 = framePoint(f0, pts0[edge][0], pts0[edge][1], elevationSampler);
       const p1 = framePoint(f0, pts0[edge + 1][0], pts0[edge + 1][1], elevationSampler);
       const p2 = framePoint(f1, pts1[edge][0], pts1[edge][1], elevationSampler);
       const p3 = framePoint(f1, pts1[edge + 1][0], pts1[edge + 1][1], elevationSampler);
-      const u0 = edge / (pts0.length - 1);
-      const u1 = (edge + 1) / (pts0.length - 1);
+      // 左右どちらの縁石でも u∈[0.0,0.25] を車道側立ち上がり（底0.0→肩0.25）へ正規化し、接地AOの左右反転を防ぐ
+      const rawU0 = edge / edgeCount;
+      const rawU1 = (edge + 1) / edgeCount;
+      const u0 = isPositiveSide ? rawU0 : 1 - rawU0;
+      const u1 = isPositiveSide ? rawU1 : 1 - rawU1;
       appendFaceStripQuad(positions, uvs, indices, p0, p1, p2, p3, u0, u1, v0, v1);
     }
   }

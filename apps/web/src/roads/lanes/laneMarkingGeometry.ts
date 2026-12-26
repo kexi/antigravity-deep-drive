@@ -1,4 +1,9 @@
 import * as THREE from "three";
+import {
+  packMarkingWearTuple,
+  sampleMarkingWearAt,
+  type MarkingWearCategoryKey,
+} from "../japaneseRoadWeathering";
 import type { RoadFrame } from "../roadCrossSection";
 import { leftNormal2D } from "./junctionTopology";
 import type { JunctionTopology } from "./laneSchema";
@@ -25,7 +30,9 @@ export type ElevationEvalFn = (x: number, z: number, offsetY: number) => number;
 export class MarkingGeometryBatcher {
   private readonly positions: number[] = [];
   private readonly uvs: number[] = [];
+  private readonly wears: number[] = [];
   private readonly indices: number[] = [];
+  private hasCustomWear = false;
 
   public get vertexCount(): number {
     return this.positions.length / 3;
@@ -40,6 +47,7 @@ export class MarkingGeometryBatcher {
     u1 = 1,
     v0 = 0,
     v1 = 1,
+    wearMeta?: readonly [number, number, number, number],
   ): void {
     const base = this.positions.length / 3;
     this.positions.push(
@@ -57,6 +65,28 @@ export class MarkingGeometryBatcher {
       p3[2],
     );
     this.uvs.push(u0, v0, u1, v0, u0, v1, u1, v1);
+    const w = wearMeta ?? [0, 0, 0, 0];
+    if (wearMeta) {
+      this.hasCustomWear = true;
+    }
+    this.wears.push(
+      w[0],
+      w[1],
+      w[2],
+      w[3],
+      w[0],
+      w[1],
+      w[2],
+      w[3],
+      w[0],
+      w[1],
+      w[2],
+      w[3],
+      w[0],
+      w[1],
+      w[2],
+      w[3],
+    );
     // 反時計回り（+Y 上向き法線）
     this.indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
   }
@@ -71,6 +101,7 @@ export class MarkingGeometryBatcher {
     yOffset: number,
     evalY: ElevationEvalFn,
     subdivLength = 1,
+    wearMeta?: readonly [number, number, number, number],
   ): void {
     const len = Math.hypot(dirX, dirZ);
     const tx = len > 1e-6 ? dirX / len : 0;
@@ -101,6 +132,7 @@ export class MarkingGeometryBatcher {
         1,
         i / steps,
         (i + 1) / steps,
+        wearMeta,
       );
     }
   }
@@ -112,6 +144,9 @@ export class MarkingGeometryBatcher {
     }
     geom.setAttribute("position", new THREE.Float32BufferAttribute(this.positions, 3));
     geom.setAttribute("uv", new THREE.Float32BufferAttribute(this.uvs, 2));
+    if (this.hasCustomWear) {
+      geom.setAttribute("aMarkingWear", new THREE.Float32BufferAttribute(this.wears, 4));
+    }
     geom.setIndex(this.indices);
     if (computeNormals) {
       geom.computeVertexNormals();
@@ -174,6 +209,7 @@ export function addSolidRibbon(
   yOffset: number,
   evalY: ElevationEvalFn,
   stepMeters = 4.0,
+  wearCategory: MarkingWearCategoryKey = "centerLine",
 ): void {
   const span = arcEnd - arcStart;
   if (span <= 0.1 || frames.length < 2) {
@@ -181,6 +217,16 @@ export function addSolidRibbon(
   }
   const steps = Math.max(1, Math.min(260, Math.ceil(span / Math.max(0.5, stepMeters))));
   let prevFrame = interpolateRoadFrame(frames, arcStart);
+  const midOff = (offsetLeft + offsetRight) * 0.5;
+  const midFrame = interpolateRoadFrame(frames, (arcStart + arcEnd) * 0.5);
+  const ribbonWear = packMarkingWearTuple(
+    sampleMarkingWearAt(
+      wearCategory,
+      midFrame.pos.x + midFrame.normal.x * midOff,
+      midFrame.pos.z + midFrame.normal.z * midOff,
+      Math.round(arcStart * 10),
+    ),
+  );
 
   for (let i = 1; i <= steps; i++) {
     const arc = arcStart + (span * i) / steps;
@@ -204,6 +250,7 @@ export function addSolidRibbon(
       1,
       prevFrame.arcLen * 0.2,
       currFrame.arcLen * 0.2,
+      ribbonWear,
     );
     prevFrame = currFrame;
   }
@@ -279,11 +326,13 @@ export function addDashedRibbon(
     dashLength?: number;
     gapLength?: number;
     excludeArcRanges?: ReadonlyArray<readonly [number, number]>;
+    wearCategory?: MarkingWearCategoryKey;
   } = {},
 ): void {
   const dashLength = options.dashLength ?? 5.0;
   const gapLength = options.gapLength ?? 5.0;
   const excludeRanges = options.excludeArcRanges ?? [];
+  const wearCategory = options.wearCategory ?? "laneDivider";
   const cycle = dashLength + gapLength;
   const halfW = lineWidth * 0.5;
   if (arcEnd - arcStart < dashLength) {
@@ -308,6 +357,7 @@ export function addDashedRibbon(
       yOffset,
       evalY,
       1.25,
+      wearCategory,
     );
   }
 }
@@ -523,6 +573,9 @@ export function buildArbitraryAngleJunctionMarkings(
         const latOff = startLat + i * step;
         const cx = outX * arm.crosswalkDistanceFromCenter + lat.x * latOff;
         const cz = outZ * arm.crosswalkDistanceFromCenter + lat.z * latOff;
+        const stripeWear = packMarkingWearTuple(
+          sampleMarkingWearAt("crosswalk", topology.x + cx, topology.z + cz, i * 19),
+        );
         cwBatcher.addOrientedRect(
           cx,
           cz,
@@ -533,6 +586,7 @@ export function buildArbitraryAngleJunctionMarkings(
           0,
           evalLocalY,
           sampleY ? 2 : 1,
+          stripeWear,
         );
       }
       if (cwBatcher.vertexCount > 0) {

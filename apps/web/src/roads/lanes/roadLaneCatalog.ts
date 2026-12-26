@@ -79,6 +79,18 @@ const RAW_ROAD_LANE_CATALOG: ReadonlyArray<RoadLaneCatalogEntry> = [
     speedLimitOverride: 30,
   },
   {
+    idPattern: "nav-road-shibuya-shinsen-nakadori",
+    description: "円山町・神泉仲通り：細街路一時停止「止まれ」標示対応",
+    hasStopTextOnApproaches: true,
+    speedLimitOverride: 30,
+  },
+  {
+    idPattern: "nav-road-shibuya-jinnan-cross",
+    description: "神南二丁目連絡路：細街路一時停止「止まれ」標示対応",
+    hasStopTextOnApproaches: true,
+    speedLimitOverride: 30,
+  },
+  {
     idPattern: "Naka-dori",
     description: "丸の内仲通り：石畳風商業街路・一時停止「止まれ」標示対応",
     hasStopTextOnApproaches: true,
