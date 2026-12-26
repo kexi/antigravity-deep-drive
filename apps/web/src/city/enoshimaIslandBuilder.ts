@@ -2,8 +2,19 @@ import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { assetManager } from "../assets/assetManager";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
+import { getGraphicsQualityPreset } from "../core/graphicsQuality";
 import { configureSharpTexture } from "../textures/canvasTextureUtils";
+import {
+  configureFoliageCutoutMaterial,
+  DEFAULT_FOLIAGE_ALPHA_TEST,
+  syncFoliageCutoutAlphaToCoverage,
+} from "../textures/foliageAlphaMipmap";
 import { logger } from "../core/logger";
+import {
+  applyVegetationWindAndTranslucency,
+  createVegetationWindUniformBundle,
+  syncVegetationWindUniformBundle,
+} from "../shaders/treeShader";
 import {
   ENOSHIMA_BEACH_RAMP_POINTS,
   ENOSHIMA_BRIDGE_SPEC,
@@ -32,7 +43,7 @@ import {
   getEnoshimaTextures,
   type EnoshimaTextureSuite,
 } from "../textures/enoshimaTextures";
-import type { TimeOfDay, WeatherCondition } from "../types";
+import type { GraphicsQuality, TimeOfDay, WeatherCondition } from "../types";
 
 /**
  * 江の島全域（片瀬江ノ島駅・すばな通り・弁天橋/江の島大橋・青銅鳥居・仲見世・
@@ -522,6 +533,11 @@ export class EnoshimaIslandBuilder {
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private readonly ownedClonedTextures: THREE.Texture[] = [];
+  private readonly foliageWindUniforms = createVegetationWindUniformBundle({
+    windSpeed: 1.75,
+    windStrength: 0.24,
+  });
+  private quality: GraphicsQuality = "high";
 
   private readonly demTerrainGroup = new THREE.Group();
   private readonly fallbackLandmarksGroup = new THREE.Group();
@@ -3482,26 +3498,54 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       }
       const baseMat = child.material;
       let mat: THREE.Material = baseMat;
+      let syncedDepthMat: THREE.MeshDepthMaterial | null = null;
       if (baseMat instanceof THREE.MeshStandardMaterial) {
-        const lower = `${child.name} ${baseMat.name}`.toLowerCase();
-        // アルファ付き葉・松葉・ヤシ葉カードは alphaTest: 0.42 + DoubleSide で crisp なシルエットを描画
+        const lower = `${proto.name} ${child.name} ${baseMat.name}`.toLowerCase();
+        const isTrunkOrBark =
+          child.name.toLowerCase().includes("trunk") || baseMat.name.toLowerCase().includes("bark");
+        // アルファ付き葉・松葉・ヤシ葉カードは alphaTest: 0.45 + alphaToCoverage (MSAA連動) + alpha coverage 保存ミップ + DoubleSide で描画
         const needsCutout =
-          Boolean(baseMat.alphaMap) ||
-          baseMat.transparent ||
-          lower.includes("cutout") ||
-          lower.includes("leaf") ||
-          lower.includes("needle") ||
-          lower.includes("frond") ||
-          lower.includes("foliage") ||
-          lower.includes("canopy") ||
-          lower.includes("shrub");
-        if (needsCutout) {
+          !isTrunkOrBark &&
+          (Boolean(baseMat.alphaMap) ||
+            baseMat.transparent ||
+            lower.includes("cutout") ||
+            lower.includes("leaf") ||
+            lower.includes("needle") ||
+            lower.includes("frond") ||
+            lower.includes("foliage") ||
+            lower.includes("canopy") ||
+            lower.includes("shrub"));
+        const isBotanicalPart =
+          needsCutout ||
+          lower.includes("coastalpine") ||
+          lower.includes("coastalevergreen") ||
+          lower.includes("coastalshrub") ||
+          lower.includes("coastalpalm");
+        if (isBotanicalPart) {
           const cloned = baseMat.clone();
-          cloned.alphaTest = 0.42;
-          cloned.transparent = false;
-          cloned.side = THREE.DoubleSide;
-          cloned.depthWrite = true;
-          this.ownedMaterials.push(cloned);
+          if (needsCutout) {
+            const preset = getGraphicsQualityPreset(this.quality);
+            const cutoutRes = configureFoliageCutoutMaterial(cloned, {
+              alphaTest: DEFAULT_FOLIAGE_ALPHA_TEST,
+              msaaSamples: preset.msaaSamples,
+              preserveMipCoverage: true,
+            });
+            if (cutoutRes.alphaCoverageTexture) {
+              this.ownedClonedTextures.push(cutoutRes.alphaCoverageTexture);
+            }
+          }
+          const windRes = applyVegetationWindAndTranslucency(cloned, {
+            isFoliage: needsCutout,
+            sharedUniforms: this.foliageWindUniforms,
+            minWindHeightM: 0.35,
+            maxWindHeightM: 7.2,
+            leafFlutterScale: needsCutout ? 1.0 : 0.0,
+            translucencyIntensity: needsCutout ? 0.48 : 0.0,
+            translucencyColor: 0x8cc63f,
+            cacheKeyTag: needsCutout ? "enoshima_island_leaf" : "enoshima_island_trunk",
+          });
+          syncedDepthMat = windRes.depthMaterial;
+          this.ownedMaterials.push(cloned, windRes.depthMaterial);
           mat = cloned;
         }
       }
@@ -3509,6 +3553,9 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
       inst.name = `${name}_${meshIdx}`;
       inst.castShadow = castShadow;
       inst.receiveShadow = true;
+      if (syncedDepthMat) {
+        inst.customDepthMaterial = syncedDepthMat;
+      }
       localMat.multiplyMatrices(invRoot, child.matrixWorld);
       for (let i = 0; i < matrices.length; i += 1) {
         combined.multiplyMatrices(matrices[i]!, localMat);
@@ -4548,10 +4595,33 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     this.obstacleColliderHandles = [];
   }
 
-  public setEnvironment(timeOfDay: TimeOfDay, weather: WeatherCondition): void {
+  public setEnvironment(
+    timeOfDay: TimeOfDay,
+    weather: WeatherCondition,
+    sunDir?: THREE.Vector3,
+    sunColor?: THREE.Color,
+  ): void {
     this.timeOfDay = timeOfDay;
     this.weather = weather;
+    const isRain = weather === "rain";
+    const nightFactor = timeOfDay === "night" ? 1.0 : timeOfDay === "sunset" ? 0.35 : 0.0;
+    syncVegetationWindUniformBundle(this.foliageWindUniforms, {
+      time: this.foliageWindUniforms.uTime.value,
+      windSpeed: isRain ? 2.4 : 1.75,
+      windStrength: isRain ? 0.36 : 0.24,
+      sunDirection: sunDir,
+      sunColor,
+      nightFactor,
+    });
     this.applyEnvironmentVisuals();
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.quality = quality;
+    const msaaSamples = getGraphicsQualityPreset(quality).msaaSamples;
+    for (let i = 0; i < this.ownedMaterials.length; i += 1) {
+      syncFoliageCutoutAlphaToCoverage(this.ownedMaterials[i]!, msaaSamples);
+    }
   }
 
   private applyEnvironmentVisuals(): void {
@@ -4583,6 +4653,7 @@ roughnessFactor = mix(roughnessFactor, 0.24, enoWetR * 0.72);`,
     if (this.disposed) {
       return;
     }
+    this.foliageWindUniforms.uTime.value = elapsedSec;
     // R134 西延長・江の島大橋の沿岸 NPC 車両群を左側通行で周回移動
     for (const car of this.coastalTrafficSlots) {
       const pose = sampleCoastalTrafficPose(car, elapsedSec);

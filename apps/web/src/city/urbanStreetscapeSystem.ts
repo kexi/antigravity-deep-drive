@@ -9,6 +9,11 @@ import {
   type UrbanStreetTreeRecord,
 } from "../openData/urbanOpenData";
 import {
+  applyVegetationWindAndTranslucency,
+  createVegetationWindUniformBundle,
+  syncVegetationWindUniformBundle,
+} from "../shaders/treeShader";
+import {
   configureSharpTexture,
   createHiResCanvas2D,
   SHARP_JP_FONT_FAMILY,
@@ -348,6 +353,7 @@ export class UrbanStreetscapeSystem {
   private readonly ownedTextures: THREE.Texture[] = [];
   private readonly emissiveEntries: EmissiveMatEntry[] = [];
   private readonly glbSubGroups: THREE.Group[] = [];
+  private readonly treeWindUniforms = createVegetationWindUniformBundle();
 
   private polePlacementCoords: Array<{ x: number; y: number; z: number; yaw: number }> = [];
   private vendingPlacementCoords: Array<{ x: number; y: number; z: number; yaw: number }> = [];
@@ -427,6 +433,7 @@ export class UrbanStreetscapeSystem {
 
   public setNightFactor(nightFactor: number): void {
     this.nightFactor = Math.max(0, Math.min(1, nightFactor));
+    this.treeWindUniforms.uNightFactor.value = this.nightFactor;
     for (let i = 0; i < this.emissiveEntries.length; i++) {
       const entry = this.emissiveEntries[i];
       entry.material.emissiveIntensity = THREE.MathUtils.lerp(
@@ -435,6 +442,20 @@ export class UrbanStreetscapeSystem {
         this.nightFactor,
       );
     }
+  }
+
+  /**
+   * 広域街路樹（ケヤキ・サクラ・イチョウ）の 2 層風揺れ・逆光透け感ユニフォームを毎フレーム同期する。
+   */
+  public syncTreeWindEnvironment(params: {
+    readonly time: number;
+    readonly windSpeed?: number;
+    readonly windStrength?: number;
+    readonly sunDirection?: THREE.Vector3;
+    readonly sunColor?: THREE.Color | number;
+    readonly nightFactor?: number;
+  }): void {
+    syncVegetationWindUniformBundle(this.treeWindUniforms, params);
   }
 
   /**
@@ -939,9 +960,39 @@ export class UrbanStreetscapeSystem {
           const part = parts[p];
           this.ownedGeometries.push(part.geometry);
           this.ownedMaterials.push(part.material);
+          let synchronizedDepthMat: THREE.MeshDepthMaterial | null = null;
+          const shouldAttachTreeWind =
+            !part.isTreeGuard && part.material instanceof THREE.MeshStandardMaterial;
+          if (shouldAttachTreeWind) {
+            const stdMat = part.material as THREE.MeshStandardMaterial;
+            if (part.isFoliage) {
+              stdMat.side = THREE.DoubleSide;
+            }
+            const translucencyColor =
+              modelId === "street_tree_sakura"
+                ? 0xffd2e2
+                : modelId === "street_tree"
+                  ? 0xf5e042
+                  : 0x9ad138;
+            const windRes = applyVegetationWindAndTranslucency(stdMat, {
+              isFoliage: part.isFoliage,
+              sharedUniforms: this.treeWindUniforms,
+              minWindHeightM: 1.4,
+              maxWindHeightM: 8.2,
+              leafFlutterScale: part.isFoliage ? 1.0 : 0.0,
+              translucencyIntensity: part.isFoliage ? 0.52 : 0.0,
+              translucencyColor,
+              cacheKeyTag: modelId,
+            });
+            synchronizedDepthMat = windRes.depthMaterial;
+            this.ownedMaterials.push(windRes.depthMaterial);
+          }
           const inst = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
           inst.castShadow = false;
           inst.receiveShadow = true;
+          if (synchronizedDepthMat) {
+            inst.customDepthMaterial = synchronizedDepthMat;
+          }
           for (let i = 0; i < placements.length; i++) {
             const pl = placements[i];
             dummy.position.set(pl.x, pl.y, pl.z);

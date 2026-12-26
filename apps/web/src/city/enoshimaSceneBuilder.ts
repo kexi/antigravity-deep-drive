@@ -2,6 +2,7 @@ import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { assetManager } from "../assets/assetManager";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
+import { getGraphicsQualityPreset } from "../core/graphicsQuality";
 import { logger } from "../core/logger";
 import {
   ENOSHIMA_BEACH_RAMP_POINTS,
@@ -12,12 +13,22 @@ import {
 } from "../openData/enoshimaTerrain";
 import { EnoshimaOceanMaterial } from "../shaders/enoshimaOceanShader";
 import {
+  applyVegetationWindAndTranslucency,
+  createVegetationWindUniformBundle,
+  syncVegetationWindUniformBundle,
+} from "../shaders/treeShader";
+import {
   createEnoshimaDecalMaterial,
   createEnoshimaStandardMaterial,
   getEnoshimaTextures,
   type EnoshimaTextureSuite,
 } from "../textures/enoshimaTextures";
-import type { TimeOfDay, WeatherCondition } from "../types";
+import {
+  configureFoliageCutoutMaterial,
+  DEFAULT_FOLIAGE_ALPHA_TEST,
+  syncFoliageCutoutAlphaToCoverage,
+} from "../textures/foliageAlphaMipmap";
+import type { GraphicsQuality, TimeOfDay, WeatherCondition } from "../types";
 import {
   EnoshimaCrossingController,
   ENOSHIMA_CROSSING_RAIL_TOP_Y,
@@ -315,6 +326,11 @@ export class EnoshimaSceneBuilder {
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private readonly ownedClonedTextures: THREE.Texture[] = [];
+  private readonly foliageWindUniforms = createVegetationWindUniformBundle({
+    windSpeed: 1.75,
+    windStrength: 0.24,
+  });
+  private quality: GraphicsQuality = "high";
 
   private readonly warningRigs: CrossingVisualRig[] = [];
   private readonly gateArms: GateArmRig[] = [];
@@ -2314,31 +2330,53 @@ export class EnoshimaSceneBuilder {
             return;
           }
           let mat: THREE.Material = child.material;
+          let syncedDepthMat: THREE.MeshDepthMaterial | null = null;
           if (mat instanceof THREE.MeshStandardMaterial) {
             const lower = `${child.name} ${mat.name}`.toLowerCase();
+            const isTrunkOrBark = lower.includes("trunk") || lower.includes("bark");
             const isCutout =
-              Boolean(mat.alphaMap) ||
-              mat.transparent ||
-              lower.includes("cutout") ||
-              lower.includes("leaf") ||
-              lower.includes("needle") ||
-              lower.includes("frond") ||
-              lower.includes("foliage") ||
-              lower.includes("shrub");
+              !isTrunkOrBark &&
+              (Boolean(mat.alphaMap) ||
+                mat.transparent ||
+                lower.includes("cutout") ||
+                lower.includes("leaf") ||
+                lower.includes("needle") ||
+                lower.includes("frond") ||
+                lower.includes("foliage") ||
+                lower.includes("shrub"));
+            const cloned = mat.clone();
             if (isCutout) {
-              const cloned = mat.clone();
-              cloned.alphaTest = 0.42;
-              cloned.transparent = false;
-              cloned.side = THREE.DoubleSide;
-              cloned.depthWrite = true;
-              this.ownedMaterials.push(cloned);
-              mat = cloned;
+              const preset = getGraphicsQualityPreset(this.quality);
+              const cutoutRes = configureFoliageCutoutMaterial(cloned, {
+                alphaTest: DEFAULT_FOLIAGE_ALPHA_TEST,
+                msaaSamples: preset.msaaSamples,
+                preserveMipCoverage: true,
+              });
+              if (cutoutRes.alphaCoverageTexture) {
+                this.ownedClonedTextures.push(cutoutRes.alphaCoverageTexture);
+              }
             }
+            const windRes = applyVegetationWindAndTranslucency(cloned, {
+              isFoliage: isCutout,
+              sharedUniforms: this.foliageWindUniforms,
+              minWindHeightM: 0.35,
+              maxWindHeightM: 6.5,
+              leafFlutterScale: isCutout ? 1.0 : 0.0,
+              translucencyIntensity: isCutout ? 0.46 : 0.0,
+              translucencyColor: 0x8cc63f,
+              cacheKeyTag: isCutout ? "enoshima_coastal_leaf" : "enoshima_coastal_trunk",
+            });
+            syncedDepthMat = windRes.depthMaterial;
+            this.ownedMaterials.push(cloned, windRes.depthMaterial);
+            mat = cloned;
           }
           const inst = new THREE.InstancedMesh(child.geometry, mat, matrices.length);
           inst.name = `${name}_${idx}`;
           inst.castShadow = castShadow;
           inst.receiveShadow = true;
+          if (syncedDepthMat) {
+            inst.customDepthMaterial = syncedDepthMat;
+          }
           localMat.multiplyMatrices(invRoot, child.matrixWorld);
           for (let i = 0; i < matrices.length; i += 1) {
             combined.multiplyMatrices(matrices[i]!, localMat);
@@ -3010,7 +3048,31 @@ export class EnoshimaSceneBuilder {
     if (this.islandTownLightsMat) {
       this.islandTownLightsMat.emissiveIntensity = isNight ? 2.4 : isSunset ? 1.4 : 0.08;
     }
-    this.islandBuilder.setEnvironment(this.envState.timeOfDay, this.envState.weather);
+    this.islandBuilder.setEnvironment(
+      this.envState.timeOfDay,
+      this.envState.weather,
+      this.envState.sunDir,
+      this.envState.sunColor,
+    );
+    const isRain = this.envState.weather === "rain";
+    const nightFactor = isNight ? 1.0 : isSunset ? 0.35 : 0.0;
+    syncVegetationWindUniformBundle(this.foliageWindUniforms, {
+      time: this.foliageWindUniforms.uTime.value,
+      windSpeed: isRain ? 2.4 : 1.75,
+      windStrength: isRain ? 0.36 : 0.24,
+      sunDirection: this.envState.sunDir,
+      sunColor: this.envState.sunColor,
+      nightFactor,
+    });
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.quality = quality;
+    const msaaSamples = getGraphicsQualityPreset(quality).msaaSamples;
+    for (let i = 0; i < this.ownedMaterials.length; i += 1) {
+      syncFoliageCutoutAlphaToCoverage(this.ownedMaterials[i]!, msaaSamples);
+    }
+    this.islandBuilder.setGraphicsQuality(quality);
   }
 
   public setMuted(muted: boolean): void {
@@ -3032,6 +3094,7 @@ export class EnoshimaSceneBuilder {
       this.envState.timeOfDay,
       this.envState.cloudCover ?? 0.18,
     );
+    this.foliageWindUniforms.uTime.value = elapsedSec;
 
     // 踏切中心とカメラの距離でベル音減衰
     this.scratchVec.set(ENOSHIMA_CROSSING_LOCAL.x, CROSSING_ROAD_Y, ENOSHIMA_CROSSING_LOCAL.z);

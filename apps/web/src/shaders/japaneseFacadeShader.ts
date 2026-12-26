@@ -445,11 +445,15 @@ export function resolveBuildingFacadeProfile(params: {
   );
 
   // 夜間・夕景の窓明かり（建物単位の点灯率と電球色/昼白色傾向）
+  // 渋谷商業（繁華街・雑居）は点灯率高め、丸の内（石造り・オフィス街）はフロア単位の明暗コントラストを効かせる
   const isHotelOrRetail = usage.includes("商業") || usage.includes("宿泊") || isCommercial;
+  const districtLitBias = isCommercial ? 0.07 : isPrestige ? -0.06 : 0.0;
   const nightLitRatio = Number(
-    THREE.MathUtils.clamp(0.48 + rng() * 0.34 + (isHotelOrRetail ? 0.06 : 0), 0.42, 0.88).toFixed(
-      4,
-    ),
+    THREE.MathUtils.clamp(
+      0.48 + rng() * 0.34 + (isHotelOrRetail ? 0.05 : 0) + districtLitBias,
+      0.38,
+      0.9,
+    ).toFixed(4),
   );
   const sunsetLitRatio = Number(
     THREE.MathUtils.clamp(nightLitRatio * (0.44 + rng() * 0.18), 0.18, 0.58).toFixed(4),
@@ -783,15 +787,18 @@ vec3 j3ComputeWindowLightEmissive(
     return vec3(0.0);
   }
 
-  // フロアごとの稼働率シード（オフィスはフロア単位で残業フロア/消灯フロアの塊が出る）
+  // フロアごとの稼働率シード（丸の内オフィスはフロア単位の残業塊を強め、渋谷商業は部屋ごとのランダム性を強める）
   float floorHash = j3Hash21(vec2(floorId + bSeeds.x * 37.0, bSeeds.y * 53.0 + 1.3));
   float roomHash = j3Hash21(vec2(floorId * 1.13 + bSeeds.z * 29.0, bayId * 1.37 + bSeeds.w * 43.0));
-  float combinedLitRoll = mix(roomHash, floorHash, 0.38);
+  float floorClusterWeight = mix(0.38, 0.28, districtWeights.x);
+  floorClusterWeight = mix(floorClusterWeight, 0.50, districtWeights.y);
+  float combinedLitRoll = mix(roomHash, floorHash, floorClusterWeight);
 
-  // 建物単位の基準点灯率（0.45..0.84、1F店舗は高め 0.70..0.92）
+  // 建物単位の基準点灯率（渋谷商業は高め、丸の内石造り・オフィスは落ち着いた点灯率、1F店舗は高め）
+  float districtLitBias = districtWeights.x * 0.07 - districtWeights.y * 0.06;
   float baseNightLitRate = (surfaceMode == 9)
     ? mix(0.68, 0.92, bSeeds.x)
-    : mix(0.45, 0.82, bSeeds.x);
+    : clamp(mix(0.45, 0.82, bSeeds.x) + districtLitBias, 0.36, 0.90);
   float activeLitRate = clamp(baseNightLitRate * litRatioScale, 0.0, 0.95);
   float litThreshold = 1.0 - activeLitRate;
 
@@ -799,15 +806,20 @@ vec3 j3ComputeWindowLightEmissive(
     return vec3(0.0);
   }
 
-  // 色温度の建物＋フロア＋部屋単位ランダム化（電球色 vs 昼白色）
+  // 色温度の建物＋フロア＋部屋単位ランダム化（2500K アンバー電球色〜3800K 温白色〜6200K 昼白色）
   // 渋谷商業・1F店舗は電球色寄り、丸の内オフィス高層は昼白色寄り
   float warmBias = mix(0.50, 0.68, districtWeights.x) * mix(1.0, 0.70, districtWeights.y);
   if (surfaceMode == 9) {
     warmBias = clamp(warmBias + 0.20, 0.0, 0.92);
   }
-  float bldgTempBias = mix(0.18, 0.82, bSeeds.y);
+  float bldgTempBias = mix(0.15, 0.85, bSeeds.y);
   float roomTempSeed = fract(roomHash * 7.31 + floorHash * 2.17);
-  float tempUnit = clamp(mix(roomTempSeed, bldgTempBias, 0.35) + (0.5 - warmBias) * 0.55, 0.0, 1.0);
+  float roomAccentJitter = (fract(roomHash * 19.37 + bSeeds.w * 5.71) - 0.5) * 0.24;
+  float tempUnit = clamp(
+    mix(roomTempSeed, bldgTempBias, 0.34) + (0.5 - warmBias) * 0.58 + roomAccentJitter,
+    0.0,
+    1.0
+  );
   vec3 lightColor = j3EvaluateWindowLightColor(tempUnit, sunsetWarmShift);
 
   // ブラインド降り幅による上部減光＆部屋ごとの輝度揺らぎ
@@ -965,3 +977,130 @@ void j3EvaluateGroundFloorFacade(
   }
 }
 `;
+
+export const LOD_WINDOW_EMISSIVE_PROGRAM_CACHE_KEY = "plateau-lod-window-emissive-v1";
+
+/**
+ * PLATEAU GLB 中距離 LOD1 (`PlateauMidGlass` / `PlateauMidCommercial` / `PlateauMidAlley`) および
+ * 遠景 LOD2 (`PlateauLod2Proxy`) 向けの超軽量な夜間窓 emissive 色温度ばらつき・点灯率変調フック。
+ *
+ * Why 3D ボリュームテクスチャ無しの軽量フックを別途用意するか:
+ * LOD1/LOD2 は中・遠景負荷を抑えるため `applyArchitecture3DTexture`（3D テクスチャフェッチ）を外しているが、
+ * そのままだと LOD0 → LOD1 遷移時に夜間窓が単色均一ベイクへ切り替わり、日中も微小発光が残る不整合が起きる。
+ * 純 ALU の色温度・点灯率変調だけを注入することで、ドローコール・テクスチャフェッチ 0 増のまま
+ * 丸の内（オフィス昼白色寄り）と渋谷（商業電球色寄り）の一貫した夜景を遠景まで保つ。
+ */
+export function attachLodWindowEmissiveVariation(
+  material: THREE.MeshStandardMaterial,
+  sharedWindowLightUniform: { value: number },
+  surfaceMode: 4 | 7 | 9 = 4,
+): void {
+  const isAlreadyAttached = material.userData?.hasLodWindowEmissiveVariation === true;
+  if (isAlreadyAttached) {
+    return;
+  }
+
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey;
+
+  material.userData = {
+    ...material.userData,
+    hasLodWindowEmissiveVariation: true,
+    lodWindowEmissiveSurfaceMode: surfaceMode,
+  };
+  material.customProgramCacheKey = () => {
+    const baseKey = prevCacheKey ? prevCacheKey.call(material) : "";
+    return baseKey
+      ? `${baseKey}|${LOD_WINDOW_EMISSIVE_PROGRAM_CACHE_KEY}`
+      : LOD_WINDOW_EMISSIVE_PROGRAM_CACHE_KEY;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (typeof prevOnBeforeCompile === "function") {
+      prevOnBeforeCompile.call(material, shader, renderer);
+    }
+
+    shader.uniforms.uLodWindowLightFactor = sharedWindowLightUniform;
+    shader.uniforms.uLodWindowSurfaceMode = { value: surfaceMode };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        /* glsl */ `
+        #include <common>
+        varying vec3 vLodWinWorldPos;
+        varying vec3 vLodWinNormal;
+        `,
+      )
+      .replace(
+        "#include <beginnormal_vertex>",
+        /* glsl */ `
+        #include <beginnormal_vertex>
+        #ifdef USE_INSTANCING
+          vLodWinNormal = normalize(mat3(modelMatrix) * (mat3(instanceMatrix) * objectNormal));
+        #else
+          vLodWinNormal = normalize(mat3(modelMatrix) * objectNormal);
+        #endif
+        `,
+      )
+      .replace(
+        "#include <worldpos_vertex>",
+        /* glsl */ `
+        #include <worldpos_vertex>
+        #ifdef USE_INSTANCING
+          vLodWinWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+        #else
+          vLodWinWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        #endif
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        /* glsl */ `
+        #include <common>
+        uniform float uLodWindowLightFactor;
+        uniform int uLodWindowSurfaceMode;
+        varying vec3 vLodWinWorldPos;
+        varying vec3 vLodWinNormal;
+        ${JAPANESE_FACADE_GLSL_HELPERS}
+        `,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        /* glsl */ `
+        #include <emissivemap_fragment>
+        if (abs(vLodWinNormal.y) < 0.72) {
+          if (uLodWindowLightFactor <= 0.02) {
+            totalEmissiveRadiance = vec3(0.0);
+          } else {
+            float lodEmissiveLuma = dot(totalEmissiveRadiance, vec3(0.299, 0.587, 0.114));
+            if (lodEmissiveLuma > 0.01) {
+              vec4 lodSeeds = j3ComputeBuildingSeeds(vLodWinWorldPos, vLodWinNormal);
+              vec2 lodDistrict = j3ResolveDistrictWeights(vLodWinWorldPos.xz);
+              float lodGroundY = j3ApproxGroundElevation(vLodWinWorldPos.xz);
+              float lodRelHeight = max(0.0, vLodWinWorldPos.y - lodGroundY);
+              vec4 lodGrid = j3ComputeBuildingWindowGrid(uLodWindowSurfaceMode, lodSeeds, lodDistrict);
+              float lodWallU = (abs(vLodWinNormal.x) > abs(vLodWinNormal.z)) ? vLodWinWorldPos.z : vLodWinWorldPos.x;
+              float lodFloorId = floor(lodRelHeight / lodGrid.x);
+              float lodBayId = floor(lodWallU / lodGrid.y);
+              float lodWinV = fract(lodRelHeight / lodGrid.x);
+              vec3 lodRoomGlow = j3ComputeWindowLightEmissive(
+                lodSeeds,
+                lodFloorId,
+                lodBayId,
+                lodWinV,
+                uLodWindowLightFactor,
+                uLodWindowSurfaceMode,
+                lodDistrict
+              );
+              totalEmissiveRadiance = lodRoomGlow * clamp(lodEmissiveLuma * 1.25, 0.0, 1.35);
+            }
+          }
+        }
+        `,
+      );
+  };
+  material.needsUpdate = true;
+}
