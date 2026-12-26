@@ -56,6 +56,7 @@ import {
   BUILDING_INTERIOR_GLSL_HELPERS,
 } from "../shaders/buildingInteriorShader";
 import {
+  attachLodWindowEmissiveVariation,
   computeWindowLightingFromFactor,
   JAPANESE_FACADE_GLSL_HELPERS,
   resolveFacadeDetailQualityLevel,
@@ -80,6 +81,7 @@ import {
   type StreetTreeVariation,
 } from "./streetTreeVariation";
 import {
+  attachTreeShadowDepthMaterials,
   GinkgoFoliageMaterial,
   TreeBarkMaterial,
   createGinkgoBilobaCanopyGeometry,
@@ -5657,6 +5659,7 @@ export class TokyoStationMap {
         dayIntensity,
         nightIntensity,
       });
+      attachLodWindowEmissiveVariation(stdMat, this.sharedArchUniforms.uWindowLightFactor, 4);
       return;
     }
 
@@ -5678,6 +5681,7 @@ export class TokyoStationMap {
         dayIntensity,
         nightIntensity,
       });
+      attachLodWindowEmissiveVariation(stdMat, this.sharedArchUniforms.uWindowLightFactor, 9);
       return;
     }
 
@@ -5699,6 +5703,7 @@ export class TokyoStationMap {
         dayIntensity,
         nightIntensity,
       });
+      attachLodWindowEmissiveVariation(stdMat, this.sharedArchUniforms.uWindowLightFactor, 7);
       return;
     }
 
@@ -5730,6 +5735,7 @@ export class TokyoStationMap {
         dayIntensity,
         nightIntensity,
       });
+      attachLodWindowEmissiveVariation(stdMat, this.sharedArchUniforms.uWindowLightFactor, 4);
       return;
     }
 
@@ -7627,6 +7633,7 @@ export class TokyoStationMap {
     this.groundFloorSystem.setGraphicsQuality(quality);
     this.streetPropsSystem.setGraphicsQuality(quality);
     this.rooftopPropsSystem.setGraphicsQuality(quality);
+    this.enoshimaSceneBuilder?.setGraphicsQuality(quality);
     const hasValidFocus = !Number.isNaN(this.lastCulledFocusPos.x);
     if (hasValidFocus) {
       const prevFocus = this.lastCulledFocusPos.clone();
@@ -8725,9 +8732,10 @@ export class TokyoStationMap {
     const fallbackGroup = new THREE.Group();
     applyStreetTreeVariationToObject(fallbackGroup, variation);
 
-    // 1. 幹（木シェーダー TreeBarkMaterial 適用）
+    // 1. 幹（木シェーダー TreeBarkMaterial + 風揺れ同期 DepthMaterial 適用）
     const trunkGeo = new THREE.CylinderGeometry(0.14, 0.38, 6.2, 10, 6);
     const trunk = new THREE.Mesh(trunkGeo, this.sharedBarkMaterial);
+    trunk.customDepthMaterial = this.sharedBarkMaterial.customDepthMaterial;
     trunk.position.y = 3.1;
     trunk.castShadow = true;
     trunk.receiveShadow = true;
@@ -8738,6 +8746,7 @@ export class TokyoStationMap {
       const branchAngle = b * 2.399963 + 0.35;
       const branchGeo = new THREE.CylinderGeometry(0.035, 0.1, 2.35, 6);
       const branchMesh = new THREE.Mesh(branchGeo, this.sharedBarkMaterial);
+      branchMesh.customDepthMaterial = this.sharedBarkMaterial.customDepthMaterial;
       branchMesh.position.set(
         Math.cos(branchAngle) * 0.72,
         3.55 + b * 0.48,
@@ -8754,6 +8763,7 @@ export class TokyoStationMap {
     // Why not: 球体(IcosahedronGeometry)や円錐(ConeGeometry)では葉っぱの形が分からない塊に
     // なってしまうため、1枚ずつ葉柄・扇形葉身・二股切れ込みを造形した3Dイチョウ葉ジオメトリを使用する
     const canopyMesh = new THREE.Mesh(this.sharedGinkgoCanopyGeometry, this.sharedFoliageMaterial);
+    canopyMesh.customDepthMaterial = this.sharedFoliageMaterial.customDepthMaterial;
     canopyMesh.castShadow = true;
     canopyMesh.receiveShadow = true;
     fallbackGroup.add(canopyMesh);
@@ -8823,8 +8833,10 @@ export class TokyoStationMap {
 
             if (isFoliage) {
               mesh.material = this.sharedFoliageMaterial;
+              mesh.customDepthMaterial = this.sharedFoliageMaterial.customDepthMaterial;
             } else if (isTrunk) {
               mesh.material = this.sharedBarkMaterial;
+              mesh.customDepthMaterial = this.sharedBarkMaterial.customDepthMaterial;
             }
           });
 
@@ -8841,6 +8853,11 @@ export class TokyoStationMap {
               continue;
             }
             const instance = template.clone(true);
+            attachTreeShadowDepthMaterials(
+              instance,
+              this.sharedFoliageMaterial,
+              this.sharedBarkMaterial,
+            );
             applyStreetTreeVariationToObject(instance, slot.variation);
             slot.fallbackGroup.visible = false;
             slot.fallbackGroup.userData.permanentlyHiddenByGlb = true;
@@ -9427,6 +9444,11 @@ export class TokyoStationMap {
           continue;
         }
         const instance = this.glbTreeTemplate.clone(true);
+        attachTreeShadowDepthMaterials(
+          instance,
+          this.sharedFoliageMaterial,
+          this.sharedBarkMaterial,
+        );
         applyStreetTreeVariationToObject(instance, slot.variation);
         slot.fallbackGroup.visible = false;
         slot.fallbackGroup.userData.permanentlyHiddenByGlb = true;

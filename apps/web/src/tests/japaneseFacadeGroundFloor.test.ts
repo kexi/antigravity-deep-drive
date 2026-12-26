@@ -7,6 +7,7 @@ import {
   FACADE_PROGRAM_CACHE_ID,
 } from "../openData/plateau3dTilesStreamer";
 import {
+  attachLodWindowEmissiveVariation,
   computeWindowLightingFromFactor,
   DEFAULT_JAPANESE_FACADE_SEED,
   evaluateFacadeWeatheringFactor,
@@ -14,6 +15,7 @@ import {
   FACADE_DISTRICT_POLICIES,
   getWindowLightFactorForTimeOfDay,
   JAPANESE_FACADE_GLSL_HELPERS,
+  LOD_WINDOW_EMISSIVE_PROGRAM_CACHE_KEY,
   resolveBuildingFacadeProfile,
   resolveFacadeDetailQualityLevel,
   resolveFacadeDistrictStyle,
@@ -388,5 +390,68 @@ describe("日本の街並み J3「ファサードと1階」仕様検証", () => 
       }
     });
     expect(checkedGreaterTokyoFacadeMat).toBeGreaterThan(0);
+  });
+
+  it("PLATEAU LOD1/LOD2 マテリアルへ 3D ボリューム無しの軽量窓 emissive 色温度ばらつきフックが適用され、丸の内・渋谷の地区別点灯傾向が維持されることを保証する", () => {
+    const midMat = new THREE.MeshStandardMaterial({ name: "PlateauMidGlass" });
+    sharedCityMap.applyShibuyaPlateauGlbMaterial3DTexture(midMat);
+
+    // LOD1/LOD2 は 3D ボリュームノイズを付けず、軽量窓 emissive 変調だけが付与されること
+    expect(midMat.userData.arch3DVolumeChannel).toBeUndefined();
+    expect(midMat.userData.hasLodWindowEmissiveVariation).toBe(true);
+    expect(midMat.customProgramCacheKey()).toContain(LOD_WINDOW_EMISSIVE_PROGRAM_CACHE_KEY);
+
+    const mockLodShader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader:
+        "#include <common>\nvoid main() {\n#include <beginnormal_vertex>\n#include <worldpos_vertex>\n}",
+      fragmentShader: "#include <common>\nvoid main() {\n#include <emissivemap_fragment>\n}",
+    };
+    midMat.onBeforeCompile(
+      mockLodShader as unknown as THREE.WebGLProgramParametersWithUniforms,
+      {} as THREE.WebGLRenderer,
+    );
+    expect(mockLodShader.uniforms.uLodWindowLightFactor).toBeDefined();
+    expect(mockLodShader.fragmentShader).toContain("uLodWindowLightFactor <= 0.02");
+    expect(mockLodShader.fragmentShader).toContain("j3ComputeWindowLightEmissive");
+    expect(mockLodShader.fragmentShader).toContain("j3ResolveDistrictWeights");
+
+    // 冪等性: 二重呼び出しでフックが重複しないこと
+    const singleKey = midMat.customProgramCacheKey();
+    attachLodWindowEmissiveVariation(midMat, { value: 1.0 }, 4);
+    expect(midMat.customProgramCacheKey()).toBe(singleKey);
+
+    // 地区別の夜間点灯傾向（渋谷商業のサンプル群は丸の内オフィスより平均的に暖色寄り・点灯率高め）
+    const shibuyaProfiles = Array.from({ length: 24 }, (_, i) =>
+      resolveBuildingFacadeProfile({
+        buildingKey: `13113-shib-${i}`,
+        x: -1020 + i * 12,
+        z: 210 + (i % 5) * 18,
+        heightM: 42 + i * 2,
+        usage: "商業施設",
+      }),
+    );
+    const marunouchiProfiles = Array.from({ length: 24 }, (_, i) =>
+      resolveBuildingFacadeProfile({
+        buildingKey: `13101-maru-${i}`,
+        x: 60 + i * 14,
+        z: 40 + (i % 5) * 20,
+        heightM: 42 + i * 2,
+        usage: "業務施設",
+      }),
+    );
+    const avgShibuyaWarm =
+      shibuyaProfiles.reduce((sum, p) => sum + p.warmColorRatio, 0) / shibuyaProfiles.length;
+    const avgMarunouchiWarm =
+      marunouchiProfiles.reduce((sum, p) => sum + p.warmColorRatio, 0) / marunouchiProfiles.length;
+    const avgShibuyaLit =
+      shibuyaProfiles.reduce((sum, p) => sum + p.nightLitRatio, 0) / shibuyaProfiles.length;
+    const avgMarunouchiLit =
+      marunouchiProfiles.reduce((sum, p) => sum + p.nightLitRatio, 0) / marunouchiProfiles.length;
+
+    expect(avgShibuyaWarm).toBeGreaterThan(avgMarunouchiWarm + 0.15);
+    expect(avgShibuyaLit).toBeGreaterThan(avgMarunouchiLit + 0.05);
+
+    midMat.dispose();
   });
 });

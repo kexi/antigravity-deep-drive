@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import {
+  DEFAULT_DYNAMIC_RESOLUTION_CONFIG,
+  DYNAMIC_RESOLUTION_MIN_PIXEL_RATIO,
+  DynamicResolutionScaler,
   GRAPHICS_QUALITY_ORDER,
   GRAPHICS_QUALITY_PRESETS,
+  buildDynamicPixelRatioSteps,
   computeScaledRenderDimensions,
   getGraphicsQualityPreset,
   getNextGraphicsQuality,
   isGraphicsQuality,
   parseGraphicsQualityQuery,
+  resolvePipelinePassDimensions,
 } from "../core/graphicsQuality";
 import type { GraphicsQuality } from "../types";
 
@@ -184,5 +189,135 @@ describe("GraphicsQuality - 三段階グラフィック品質プリセットと�
       width: 1,
       height: 1,
     });
+  });
+
+  it("buildDynamicPixelRatioSteps が全プリセットで下限 0.67〜プリセット上限を超えない昇順離散ステップを生成することを保証する", () => {
+    expect(DYNAMIC_RESOLUTION_MIN_PIXEL_RATIO).toBe(0.67);
+
+    const highRetinaSteps = buildDynamicPixelRatioSteps(1.5);
+    expect(highRetinaSteps[0]).toBe(0.67);
+    expect(highRetinaSteps[highRetinaSteps.length - 1]).toBe(1.5);
+    expect(highRetinaSteps.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < highRetinaSteps.length; i += 1) {
+      expect(highRetinaSteps[i]).toBeGreaterThan(highRetinaSteps[i - 1]!);
+    }
+
+    const mediumSteps = buildDynamicPixelRatioSteps(1.0);
+    expect(mediumSteps[0]).toBe(0.67);
+    expect(mediumSteps[mediumSteps.length - 1]).toBe(1.0);
+    expect(mediumSteps.length).toBeGreaterThanOrEqual(3);
+
+    const lowSteps = buildDynamicPixelRatioSteps(0.75);
+    expect(lowSteps).toEqual([0.67, 0.75]);
+
+    // 上限が 0.67 未満の特殊環境でも上限を超えないこと
+    const tinySteps = buildDynamicPixelRatioSteps(0.6);
+    expect(tinySteps).toEqual([0.6]);
+  });
+
+  it("DynamicResolutionScaler が移動平均＋ヒステリシスでチラつきを防ぎ、プリセット上限超過ゼロ・静止時フル解像度復帰を保証する", () => {
+    const scaler = new DynamicResolutionScaler("high", 2.0, {
+      warmupFrames: 30,
+      windowSize: 20,
+      downConfirmFrames: 10,
+      upConfirmFrames: 15,
+      downCooldownMs: 1000,
+      upCooldownMs: 1500,
+      stationaryRestoreDelayMs: 1000,
+    });
+
+    // 初期状態はプリセット上限 (min(2.0, 1.5) = 1.5)
+    expect(scaler.getUpperPixelRatio()).toBe(1.5);
+    expect(scaler.getCurrentPixelRatio()).toBe(1.5);
+
+    let nowMs = 0;
+    const stepFrames = (count: number, frameMs: number, isStationary: boolean) => {
+      const transitions: Array<{ pixelRatio: number; reason: string }> = [];
+      for (let i = 0; i < count; i += 1) {
+        nowMs += frameMs;
+        const res = scaler.update({
+          rawFrameMs: frameMs,
+          nowMs,
+          isActive: true,
+          isStationary,
+        });
+        if (res.changed) {
+          transitions.push({ pixelRatio: res.pixelRatio, reason: res.reason });
+        }
+      }
+      return transitions;
+    };
+
+    // 1. ウォームアップ中は高負荷でも降格しない
+    expect(stepFrames(25, 42, false)).toHaveLength(0);
+    expect(scaler.getCurrentPixelRatio()).toBe(1.5);
+
+    // 2. ウォームアップ完了後、走行中に高フレーム時間 (40ms > 28ms) が続くと段階的に下限 0.67 まで降格
+    const downTransitions = stepFrames(180, 40, false);
+    expect(downTransitions.length).toBeGreaterThanOrEqual(3);
+    expect(downTransitions.every((t) => t.reason === "frame_time_high")).toBe(true);
+    expect(scaler.getCurrentPixelRatio()).toBe(0.67);
+    expect(scaler.getCurrentPixelRatio()).toBeLessThanOrEqual(scaler.getUpperPixelRatio());
+
+    // 3. ヒステリシス・デッドバンド内 (24.5ms ∈ [21ms, 28ms]) では一切遷移せずチラつきゼロ
+    const deadbandTransitions = stepFrames(120, 24.5, false);
+    expect(deadbandTransitions).toHaveLength(0);
+    expect(scaler.getCurrentPixelRatio()).toBe(0.67);
+
+    // 4. 走行中にフレーム時間が回復 (16.6ms < 21ms) すると段階的に上昇し、60Hz VSync で上限へ復帰できること
+    const upTransitions = stepFrames(400, 16.6, false);
+    expect(upTransitions.length).toBeGreaterThanOrEqual(3);
+    expect(upTransitions.every((t) => t.reason === "frame_time_recovered")).toBe(true);
+    expect(scaler.getCurrentPixelRatio()).toBe(1.5);
+
+    // 5. 単発の 200ms スパイクだけでは誤降格しないこと（外れ値クランプ＋連続確認）
+    const spikeTransitions = [...stepFrames(2, 200, false), ...stepFrames(30, 16.6, false)];
+    expect(spikeTransitions).toHaveLength(0);
+    expect(scaler.getCurrentPixelRatio()).toBe(1.5);
+
+    // 6. 走行中に一度解像度を落とした後、静止 (isStationary=true) が 1.0s 以上続くと
+    //    フレーム時間が重くても (38ms) フル解像度へ自動復帰し、静止中は再降格しないこと
+    stepFrames(80, 40, false);
+    expect(scaler.getCurrentPixelRatio()).toBeLessThan(1.5);
+    const stationaryTransitions = stepFrames(60, 38, true);
+    expect(stationaryTransitions).toHaveLength(1);
+    expect(stationaryTransitions[0]).toEqual({
+      pixelRatio: 1.5,
+      reason: "stationary_restore",
+    });
+    expect(scaler.getCurrentPixelRatio()).toBe(1.5);
+    expect(scaler.getDiagnostics().stationaryRestoreCount).toBe(1);
+
+    // 7. プリセット切替（Medium -> Low）で上限を超えず即リセットされること
+    expect(scaler.setPreset("medium", 2.0)).toBe(1.0);
+    expect(scaler.getUpperPixelRatio()).toBe(1.0);
+    expect(scaler.setPreset("low", 2.0)).toBe(0.75);
+    expect(scaler.getUpperPixelRatio()).toBe(0.75);
+    expect(DEFAULT_DYNAMIC_RESOLUTION_CONFIG.scaleDownThresholdMs).toBeGreaterThan(
+      DEFAULT_DYNAMIC_RESOLUTION_CONFIG.scaleUpThresholdMs,
+    );
+  });
+
+  it("resolvePipelinePassDimensions が動的 pixelRatio とプリセットテーブル（renderScale / GTAO / Planar Reflection）を一貫連動させることを保証する", () => {
+    const highFull = resolvePipelinePassDimensions(1920, 1080, 1.5, "high");
+    const highScaled = resolvePipelinePassDimensions(1920, 1080, 0.85, "high");
+    expect(highFull.mainRenderTarget).toEqual({ width: 2880, height: 1620 });
+    expect(highFull.gtaoRenderTarget).toEqual({ width: 2880, height: 1620 });
+    expect(highFull.planarReflectionTarget).toEqual({ width: 1440, height: 810 });
+
+    expect(highScaled.mainRenderTarget).toEqual({ width: 1632, height: 918 });
+    expect(highScaled.gtaoRenderTarget).toEqual({ width: 1632, height: 918 });
+    expect(highScaled.planarReflectionTarget).toEqual({ width: 816, height: 459 });
+
+    const medScaled = resolvePipelinePassDimensions(1920, 1080, 0.78, "medium");
+    // backbuffer: 1498 x 842, main (0.65): 974 x 547, gtao (0.5): 487 x 274, planar (0.25): 244 x 137
+    expect(medScaled.backbuffer).toEqual({ width: 1498, height: 842 });
+    expect(medScaled.mainRenderTarget).toEqual({ width: 974, height: 547 });
+    expect(medScaled.gtaoRenderTarget).toEqual({ width: 487, height: 274 });
+    expect(medScaled.planarReflectionTarget).toEqual({ width: 244, height: 137 });
+
+    const lowScaled = resolvePipelinePassDimensions(1920, 1080, 0.67, "low");
+    expect(lowScaled.gtaoRenderTarget).toEqual({ width: 0, height: 0 });
+    expect(lowScaled.planarReflectionTarget).toEqual({ width: 0, height: 0 });
   });
 });

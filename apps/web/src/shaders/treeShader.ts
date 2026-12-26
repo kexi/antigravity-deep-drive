@@ -38,6 +38,448 @@ export interface TreeEnvironmentSyncParams {
   nightFactor?: number;
 }
 
+export interface VegetationWindUniformBundle {
+  readonly uTime: { value: number };
+  readonly uWindSpeed: { value: number };
+  readonly uWindStrength: { value: number };
+  readonly uSunDirection: { value: THREE.Vector3 };
+  readonly uSunColor: { value: THREE.Color };
+  readonly uNightFactor: { value: number };
+}
+
+export interface VegetationWindShaderOptions {
+  /** true: 葉マテリアル（大振幅・低周波スウェイ + 小振幅・高周波フラッター + 逆光透け感）、false: 幹・枝（第1層のみ） */
+  readonly isFoliage: boolean;
+  /** 共有風・太陽ユニフォーム（未指定時は新規生成） */
+  readonly sharedUniforms?: VegetationWindUniformBundle;
+  /** 揺れが始まる最小ローカル高さ [m]（根元固定） */
+  readonly minWindHeightM?: number;
+  /** 最大揺れに到達するローカル高さ [m] */
+  readonly maxWindHeightM?: number;
+  /** 第2層（葉の震え）の振幅倍率 */
+  readonly leafFlutterScale?: number;
+  /** 太陽を背にしたときの簡易透け感（translucency）強度（0 で無効） */
+  readonly translucencyIntensity?: number;
+  /** 透け感の基本色（既定: 黄緑 0x9ad138） */
+  readonly translucencyColor?: number;
+  /** キャッシュキー識別子サフィックス */
+  readonly cacheKeyTag?: string;
+}
+
+export interface VegetationWindShaderResult {
+  readonly uniforms: VegetationWindUniformBundle;
+  readonly depthMaterial: THREE.MeshDepthMaterial;
+}
+
+/**
+ * 2 層風揺れ（Layer 1: 幹・枝の大振幅・低周波スウェイ + Layer 2: 葉の小振幅・高周波フラッター）および
+ * 太陽逆光透け感で共有する uniform バンドルを生成する。
+ */
+export function createVegetationWindUniformBundle(
+  initial?: Partial<{
+    windSpeed: number;
+    windStrength: number;
+    sunDirection: THREE.Vector3;
+    sunColor: number;
+    nightFactor: number;
+  }>,
+): VegetationWindUniformBundle {
+  return {
+    uTime: { value: 0.0 },
+    uWindSpeed: { value: initial?.windSpeed ?? 1.55 },
+    uWindStrength: { value: initial?.windStrength ?? 0.22 },
+    uSunDirection: {
+      value: initial?.sunDirection
+        ? initial.sunDirection.clone().normalize()
+        : new THREE.Vector3(0.3, 0.25, 0.92).normalize(),
+    },
+    uSunColor: { value: new THREE.Color(initial?.sunColor ?? 0xfff4d8) },
+    uNightFactor: { value: initial?.nightFactor ?? 0.0 },
+  };
+}
+
+/**
+ * 共有風・太陽ユニフォームバンドルを天候・時刻・太陽方向へ一括同期する。
+ */
+export function syncVegetationWindUniformBundle(
+  bundle: VegetationWindUniformBundle,
+  params: {
+    readonly time: number;
+    readonly windSpeed?: number;
+    readonly windStrength?: number;
+    readonly sunDirection?: THREE.Vector3;
+    readonly sunColor?: THREE.Color | number;
+    readonly nightFactor?: number;
+  },
+): void {
+  bundle.uTime.value = params.time;
+  if (params.windSpeed !== undefined) {
+    bundle.uWindSpeed.value = params.windSpeed;
+  }
+  if (params.windStrength !== undefined) {
+    bundle.uWindStrength.value = params.windStrength;
+  }
+  if (params.sunDirection !== undefined) {
+    bundle.uSunDirection.value.copy(params.sunDirection).normalize();
+  }
+  if (params.sunColor !== undefined) {
+    bundle.uSunColor.value.set(params.sunColor);
+  }
+  if (params.nightFactor !== undefined) {
+    bundle.uNightFactor.value = THREE.MathUtils.clamp(params.nightFactor, 0, 1);
+  }
+}
+
+/**
+ * 2 層風揺れの共通 GLSL 計算関数（カラー用マテリアルと影用 customDepthMaterial で完全に同一の変位を保証する SSOT）。
+ *
+ * - Layer 1（大振幅・低周波: 幹・枝スウェイ）:
+ *   木のワールド原点 `treeOriginWorld` 由来の統一位相と低周波ガスト包絡線 `gustEnvelope`、
+ *   および高さマスクの二乗（片持ち梁たわみ曲線）により、幹・枝・葉・影がズレずに連動する。
+ * - Layer 2（小振幅・高周波: 葉の震え）:
+ *   `leafFlutterScale > 0.0` の葉マテリアルのみ加算され、葉先（`bladeTipWeight`）と樹冠外周ほど
+ *   高周波の 3 軸フラッターで繊細に震える。
+ */
+export const TREE_WIND_TWO_LAYER_GLSL_HELPER = /* glsl */ `
+vec3 computeTwoLayerTreeWindOffset(
+  vec3 localPos,
+  vec3 treeOriginWorld,
+  float timeSec,
+  float windSpeed,
+  float windStrength,
+  float minHeightM,
+  float maxHeightM,
+  float bladeTipWeight,
+  float leafFlutterScale
+) {
+  float heightFactor = smoothstep(minHeightM, maxHeightM, localPos.y);
+  float heightBend = heightFactor * heightFactor;
+  float radialFactor = smoothstep(0.18, 2.2, length(localPos.xz));
+  float treePhase = treeOriginWorld.x * 0.17 + treeOriginWorld.z * 0.11;
+  float windT = timeSec * windSpeed;
+
+  // Layer 1: 大振幅・低周波（幹・主枝スウェイ＋緩やかなガストうねり）
+  float gustEnvelope = 0.78 + 0.22 * sin(windT * 0.43 + treePhase * 0.65);
+  float primarySwayX = sin(windT * 1.15 + treePhase) * 0.17 * heightBend * gustEnvelope;
+  float primarySwayZ = cos(windT * 0.92 + treePhase * 1.3) * 0.12 * heightBend * gustEnvelope;
+  float branchPhase = dot(localPos, vec3(1.6, 1.1, 1.8)) + treePhase;
+  float branchGust = sin(windT * 2.15 + branchPhase) * 0.055 * radialFactor * heightFactor * gustEnvelope;
+
+  vec3 totalOffset = vec3(
+    (primarySwayX + branchGust) * windStrength,
+    0.0,
+    (primarySwayZ + branchGust * 0.8) * windStrength
+  );
+
+  // Layer 2: 小振幅・高周波（葉の震え・フラッター）
+  if (leafFlutterScale > 0.001) {
+    float leafPhase = dot(localPos, vec3(7.5, 9.2, 6.8)) + treePhase * 2.0;
+    vec3 leafFlutter = vec3(
+      sin(windT * 6.4 + leafPhase),
+      cos(windT * 7.8 + leafPhase * 1.2) * 0.72,
+      cos(windT * 5.9 - leafPhase)
+    ) * (0.048 * leafFlutterScale) * (0.35 + 0.65 * radialFactor) * heightFactor * bladeTipWeight;
+    totalOffset += leafFlutter * windStrength;
+  }
+
+  return totalOffset;
+}
+`;
+
+/**
+ * 2 層風揺れに完全同期したシャドウマップ描画用の `MeshDepthMaterial` を生成する。
+ *
+ * Why customDepthMaterial を専用生成するか:
+ * Three.js のシャドウパス（CSM 4 カスケード含む）はデフォルトの静止頂点シェーダーで深度を描くため、
+ * 風揺れ頂点変位を持つメッシュへ同一変位の `customDepthMaterial` を割り当てないと
+ * 葉や幹が揺れているのに地上の影が静止したまま乖離してしまう。
+ */
+export function createSynchronizedTreeDepthMaterial(options: {
+  readonly uTime: { value: number };
+  readonly uWindSpeed: { value: number };
+  readonly uWindStrength: { value: number };
+  readonly minWindHeightM?: number;
+  readonly maxWindHeightM?: number;
+  readonly leafFlutterScale: number;
+  readonly side?: THREE.Side;
+  readonly map?: THREE.Texture | null;
+  readonly alphaMap?: THREE.Texture | null;
+  readonly alphaTest?: number;
+  readonly programCacheId: string;
+}): THREE.MeshDepthMaterial {
+  const minWindHeightM = options.minWindHeightM ?? 1.2;
+  const maxWindHeightM = options.maxWindHeightM ?? 8.2;
+  const depthMat = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    side: options.side ?? THREE.FrontSide,
+    map: options.map ?? null,
+    alphaMap: options.alphaMap ?? null,
+    alphaTest: options.alphaTest ?? 0,
+  });
+  depthMat.userData.isTreeWindDepthMaterial = true;
+  depthMat.userData.leafFlutterScale = options.leafFlutterScale;
+  depthMat.customProgramCacheKey = () => options.programCacheId;
+
+  depthMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = options.uTime;
+    shader.uniforms.uWindSpeed = options.uWindSpeed;
+    shader.uniforms.uWindStrength = options.uWindStrength;
+    shader.uniforms.uWindMinHeight = { value: minWindHeightM };
+    shader.uniforms.uWindMaxHeight = { value: maxWindHeightM };
+    shader.uniforms.uLeafFlutterScale = { value: options.leafFlutterScale };
+
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <common>",
+      /* glsl */ `
+      #include <common>
+      uniform float uTime;
+      uniform float uWindSpeed;
+      uniform float uWindStrength;
+      uniform float uWindMinHeight;
+      uniform float uWindMaxHeight;
+      uniform float uLeafFlutterScale;
+      ${TREE_WIND_TWO_LAYER_GLSL_HELPER}
+      `,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      /* glsl */ `
+      #include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec3 depthTreeOriginWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #else
+        vec3 depthTreeOriginWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #endif
+      #ifdef USE_UV
+        float depthLeafTipUvY = uv.y;
+      #else
+        float depthLeafTipUvY = clamp(position.z * 0.5 + 0.5, 0.0, 1.0);
+      #endif
+      float depthBladeTipWeight = 0.25 + 0.75 * smoothstep(0.08, 0.95, depthLeafTipUvY);
+      #ifdef USE_COLOR
+        depthBladeTipWeight *= mix(0.65, 1.25, color.r);
+      #endif
+      vec3 depthWindOffset = computeTwoLayerTreeWindOffset(
+        position,
+        depthTreeOriginWorld,
+        uTime,
+        uWindSpeed,
+        uWindStrength,
+        uWindMinHeight,
+        uWindMaxHeight,
+        depthBladeTipWeight,
+        uLeafFlutterScale
+      );
+      transformed += depthWindOffset;
+      `,
+    );
+  };
+
+  return depthMat;
+}
+
+/**
+ * 既存の `MeshStandardMaterial`（ケヤキ・サクラ・江ノ島クロマツ/常緑樹/低木/ヤシ等の葉カード・3D 葉・幹）へ
+ * 2 層風揺れ（幹・枝低周波 + 葉高周波）＋太陽逆光の黄緑簡易 translucency を非破壊注入し、
+ * 同一変位の影用 `customDepthMaterial` を生成して返す。
+ */
+export function applyVegetationWindAndTranslucency(
+  material: THREE.MeshStandardMaterial,
+  options: VegetationWindShaderOptions,
+): VegetationWindShaderResult {
+  const uniforms = options.sharedUniforms ?? createVegetationWindUniformBundle();
+  const minWindHeightM = options.minWindHeightM ?? (options.isFoliage ? 0.6 : 0.6);
+  const maxWindHeightM = options.maxWindHeightM ?? 7.8;
+  const leafFlutterScale = options.isFoliage ? (options.leafFlutterScale ?? 1.0) : 0.0;
+  const translucencyIntensity = options.isFoliage ? (options.translucencyIntensity ?? 0.52) : 0.0;
+  const translucencyColor = new THREE.Color(options.translucencyColor ?? 0x9ad138);
+  const cacheTag = options.cacheKeyTag ?? (options.isFoliage ? "foliage" : "bark");
+
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey;
+
+  material.userData = {
+    ...material.userData,
+    hasVegetationWindShader: true,
+    vegetationIsFoliage: options.isFoliage,
+    vegetationTranslucencyIntensity: translucencyIntensity,
+  };
+  material.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey.call(material) : "";
+    return `${base}|veg-wind-v1:${cacheTag}:${options.isFoliage ? "leaf" : "trunk"}`;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (typeof prevOnBeforeCompile === "function") {
+      prevOnBeforeCompile.call(material, shader, renderer);
+    }
+
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uWindSpeed = uniforms.uWindSpeed;
+    shader.uniforms.uWindStrength = uniforms.uWindStrength;
+    shader.uniforms.uSunDirection = uniforms.uSunDirection;
+    shader.uniforms.uSunColor = uniforms.uSunColor;
+    shader.uniforms.uNightFactor = uniforms.uNightFactor;
+    shader.uniforms.uWindMinHeight = { value: minWindHeightM };
+    shader.uniforms.uWindMaxHeight = { value: maxWindHeightM };
+    shader.uniforms.uLeafFlutterScale = { value: leafFlutterScale };
+    shader.uniforms.uVegTranslucencyIntensity = { value: translucencyIntensity };
+    shader.uniforms.uVegTranslucencyColor = { value: translucencyColor };
+
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <common>",
+      /* glsl */ `
+      #include <common>
+      uniform float uTime;
+      uniform float uWindSpeed;
+      uniform float uWindStrength;
+      uniform float uWindMinHeight;
+      uniform float uWindMaxHeight;
+      uniform float uLeafFlutterScale;
+      varying vec3 vVegWorldPos;
+      varying vec3 vVegLocalPos;
+      ${TREE_WIND_TWO_LAYER_GLSL_HELPER}
+      `,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      /* glsl */ `
+      #include <begin_vertex>
+      vVegLocalPos = position;
+      #ifdef USE_INSTANCING
+        vec3 vegTreeOriginWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #else
+        vec3 vegTreeOriginWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #endif
+      #ifdef USE_UV
+        float vegLeafTipUvY = uv.y;
+      #else
+        float vegLeafTipUvY = clamp(position.z * 0.5 + 0.5, 0.0, 1.0);
+      #endif
+      float vegBladeTipWeight = 0.25 + 0.75 * smoothstep(0.08, 0.95, vegLeafTipUvY);
+      #ifdef USE_COLOR
+        vegBladeTipWeight *= mix(0.65, 1.25, color.r);
+      #endif
+      vec3 vegWindOffset = computeTwoLayerTreeWindOffset(
+        position,
+        vegTreeOriginWorld,
+        uTime,
+        uWindSpeed,
+        uWindStrength,
+        uWindMinHeight,
+        uWindMaxHeight,
+        vegBladeTipWeight,
+        uLeafFlutterScale
+      );
+      transformed += vegWindOffset;
+      `,
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <worldpos_vertex>",
+      /* glsl */ `
+      #include <worldpos_vertex>
+      #ifdef USE_INSTANCING
+        vVegWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+      #else
+        vVegWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      #endif
+      `,
+    );
+
+    if (options.isFoliage && translucencyIntensity > 0.001) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <common>",
+        /* glsl */ `
+        #include <common>
+        uniform vec3 uSunDirection;
+        uniform vec3 uSunColor;
+        uniform float uNightFactor;
+        uniform float uVegTranslucencyIntensity;
+        uniform vec3 uVegTranslucencyColor;
+        varying vec3 vVegWorldPos;
+        varying vec3 vVegLocalPos;
+        `,
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <metalnessmap_fragment>",
+        /* glsl */ `
+        #include <metalnessmap_fragment>
+        // 太陽を背にしたときの簡易葉裏透け感（黄緑 translucency: 夜間は自動減衰）
+        float vegDayVisibility = 1.0 - uNightFactor * 0.85;
+        if (vegDayVisibility > 0.01 && uVegTranslucencyIntensity > 0.001) {
+          vec3 vegViewDir = normalize(cameraPosition - vVegWorldPos);
+          vec3 vegSunDir = normalize(uSunDirection);
+          float vegBackLight = max(0.0, dot(vegViewDir, -vegSunDir));
+          float vegBl2 = vegBackLight * vegBackLight;
+          float vegForwardScatter = pow(vegBackLight, 3.0) * 0.82 + (vegBl2 * vegBl2 * vegBl2) * 0.45;
+          vec3 vegCanopyNormal = normalize(vVegLocalPos - vec3(0.0, max(1.2, vVegLocalPos.y * 0.55), 0.0) + vec3(0.0001));
+          float vegRim = pow(1.0 - abs(dot(vegViewDir, vegCanopyNormal)), 2.0);
+          float vegWrapSun = max(0.0, (dot(vegCanopyNormal, vegSunDir) + 0.45) / 1.45);
+          float vegCrownWeight = smoothstep(0.35, 3.5, vVegLocalPos.y);
+          vec3 vegTransColor = mix(diffuseColor.rgb, uVegTranslucencyColor, 0.62) * uSunColor;
+          totalEmissiveRadiance +=
+            vegTransColor *
+            (vegForwardScatter + vegRim * vegWrapSun * 0.48) *
+            vegCrownWeight *
+            uVegTranslucencyIntensity *
+            vegDayVisibility;
+        }
+        `,
+      );
+    }
+  };
+  material.needsUpdate = true;
+
+  const depthMaterial = createSynchronizedTreeDepthMaterial({
+    uTime: uniforms.uTime,
+    uWindSpeed: uniforms.uWindSpeed,
+    uWindStrength: uniforms.uWindStrength,
+    minWindHeightM,
+    maxWindHeightM,
+    leafFlutterScale,
+    side: material.side,
+    map: material.alphaTest > 0 ? material.map : null,
+    alphaMap: material.alphaTest > 0 ? material.alphaMap : null,
+    alphaTest: material.alphaTest,
+    programCacheId: `veg-wind-depth-v1:${cacheTag}:${options.isFoliage ? "leaf" : "trunk"}:${material.alphaTest > 0 ? "cutout" : "solid"}`,
+  });
+
+  return { uniforms, depthMaterial };
+}
+
+/**
+ * 樹木グループ（GLB クローン含む）配下の全メッシュへ、対応する同期済み `customDepthMaterial` を設定する。
+ *
+ * Why クローン後に毎回明示適用するか:
+ * Three.js の `Object3D.clone(true)` / `Object3D.copy()` は `customDepthMaterial` をコピーしないため、
+ * テンプレートへ設定しただけではクローン先の影が静止メッシュに戻ってしまう。
+ */
+export function attachTreeShadowDepthMaterials(
+  root: THREE.Object3D,
+  foliageMaterial: GinkgoFoliageMaterial,
+  barkMaterial: TreeBarkMaterial,
+): number {
+  let attachedCount = 0;
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) {
+      return;
+    }
+    if (mesh.material === foliageMaterial) {
+      mesh.customDepthMaterial = foliageMaterial.customDepthMaterial;
+      attachedCount += 1;
+    } else if (mesh.material === barkMaterial) {
+      mesh.customDepthMaterial = barkMaterial.customDepthMaterial;
+      attachedCount += 1;
+    }
+  });
+  return attachedCount;
+}
+
 /**
  * 1枚1枚のイチョウの葉（細長い葉柄 + 扇形葉身 + 先端中央の二股切れ込み Biloba Notch）を
  * 実体3D曲面メッシュとしてロゼット（短枝輪生）状に配置した樹冠 BufferGeometry を生成する。
@@ -300,6 +742,8 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
   public uTreeVariationSeed: { value: number };
   public uTreeColorVariationStrength: { value: number };
   public uFoliageBarkVolumeTex: { value: THREE.Data3DTexture };
+  /** 2 層風揺れと完全同期する影描画用 DepthMaterial（CSM 全カスケード追随） */
+  public readonly customDepthMaterial: THREE.MeshDepthMaterial;
 
   constructor(options: FoliageShaderOptions = {}) {
     super({
@@ -328,7 +772,17 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
     this.uFoliageBarkVolumeTex = {
       value: Procedural3DTextureGenerator.getSharedFoliageBark3DTexture(),
     };
-    this.customProgramCacheKey = () => "ginkgo-foliage-shader-v3";
+    this.customDepthMaterial = createSynchronizedTreeDepthMaterial({
+      uTime: this.uTime,
+      uWindSpeed: this.uWindSpeed,
+      uWindStrength: this.uWindStrength,
+      minWindHeightM: 1.8,
+      maxWindHeightM: 8.2,
+      leafFlutterScale: 1.0,
+      side: THREE.DoubleSide,
+      programCacheId: "ginkgo-foliage-depth-v1",
+    });
+    this.customProgramCacheKey = () => "ginkgo-foliage-shader-v4";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
@@ -345,7 +799,8 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.uTreeColorVariationStrength = this.uTreeColorVariationStrength;
       shader.uniforms.uFoliageBarkVolumeTex = this.uFoliageBarkVolumeTex;
 
-      // 頂点シェーダー: 3段階の風揺れ（主幹スウェイ + 枝ガスト + 葉柄支点の扇葉先フラッター）
+      // 頂点シェーダー: 2層風揺れ（Layer 1: 主幹・枝の大振幅・低周波スウェイ + Layer 2: 葉先の小振幅・高周波フラッター）
+      // customDepthMaterial と同一の computeTwoLayerTreeWindOffset を使用して実体と影を厳密同期する
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
         /* glsl */ `
@@ -364,6 +819,7 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
           p += dot(p, p + 34.53);
           return fract(p.x * p.y);
         }
+        ${TREE_WIND_TWO_LAYER_GLSL_HELPER}
         `,
       );
 
@@ -380,10 +836,8 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
 
         // 地面からの高さ係数と樹冠中心からの半径係数（InstancedMesh 対応）
         #ifdef USE_INSTANCING
-          vec4 worldInstancePos = modelMatrix * instanceMatrix * vec4(position, 1.0);
           vec3 treeOriginWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         #else
-          vec4 worldInstancePos = modelMatrix * vec4(position, 1.0);
           vec3 treeOriginWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         #endif
 
@@ -396,31 +850,21 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
           treeOriginHash(treeCellKey + vec2(8.3, 2.8)),
           treeOriginHash(treeCellKey + vec2(4.1, 5.9))
         );
-        float heightFactor = smoothstep(1.8, 8.2, position.y);
-        float radialFactor = smoothstep(0.2, 2.2, length(position.xz));
-        float treePhase = worldInstancePos.x * 0.17 + worldInstancePos.z * 0.11;
-        float windT = uTime * uWindSpeed;
 
-        // 1. 主幹・主枝の大域スウェイ（TreeBarkMaterial と位相を揃える）
-        float primarySwayX = sin(windT * 1.15 + treePhase) * 0.16 * heightFactor * heightFactor;
-        float primarySwayZ = cos(windT * 0.92 + treePhase * 1.3) * 0.11 * heightFactor * heightFactor;
-
-        // 2. 枝の中周波ガスト揺れ
-        float branchPhase = dot(position, vec3(1.9, 1.3, 2.1)) + treePhase;
-        float branchGust = sin(windT * 2.6 + branchPhase) * 0.09 * radialFactor * heightFactor;
-
-        // 3. イチョウ扇形葉の高周波フラッター（葉柄 uv.y=0 を支点に、扇形外縁 uv.y=1 ほど大きくはためく）
-        float bladeTipWeight = 0.25 + 0.75 * smoothstep(0.08, 0.95, vFoliageUv.y);
-        float leafPhase = dot(position, vec3(7.5, 9.2, 6.8)) + treePhase * 2.0;
-        vec3 leafFlutter = vec3(
-          sin(windT * 6.4 + leafPhase),
-          cos(windT * 7.8 + leafPhase * 1.2) * 0.72,
-          cos(windT * 5.9 - leafPhase)
-        ) * 0.048 * radialFactor * bladeTipWeight;
-
-        transformed.x += (primarySwayX + branchGust) * uWindStrength + leafFlutter.x * uWindStrength;
-        transformed.y += leafFlutter.y * uWindStrength;
-        transformed.z += (primarySwayZ + branchGust * 0.8) * uWindStrength + leafFlutter.z * uWindStrength;
+        // 葉柄 (uv.y=0) を支点に、扇形外縁 (uv.y=1) ほど大きくはためく重み（customDepthMaterial と同一計算式）
+        float bladeTipWeight = 0.25 + 0.75 * smoothstep(0.08, 0.95, clamp(vFoliageUv.y, 0.0, 1.0));
+        vec3 twoLayerWindOffset = computeTwoLayerTreeWindOffset(
+          position,
+          treeOriginWorld,
+          uTime,
+          uWindSpeed,
+          uWindStrength,
+          1.8,
+          8.2,
+          bladeTipWeight,
+          1.0
+        );
+        transformed += twoLayerWindOffset;
         `,
       );
 
@@ -643,6 +1087,11 @@ export class GinkgoFoliageMaterial extends THREE.MeshStandardMaterial {
       this.uNightFactor.value = params.nightFactor!;
     }
   }
+
+  public override dispose(): void {
+    this.customDepthMaterial.dispose();
+    super.dispose();
+  }
 }
 
 /**
@@ -669,6 +1118,8 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
   public uMossColor: { value: THREE.Color };
   public uNightFactor: { value: number };
   public uFoliageBarkVolumeTex: { value: THREE.Data3DTexture };
+  /** 主幹・枝スウェイと完全同期する影描画用 DepthMaterial（CSM 全カスケード追随） */
+  public readonly customDepthMaterial: THREE.MeshDepthMaterial;
 
   constructor(options: TreeBarkShaderOptions = {}) {
     super({
@@ -688,7 +1139,17 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
     this.uFoliageBarkVolumeTex = {
       value: Procedural3DTextureGenerator.getSharedFoliageBark3DTexture(),
     };
-    this.customProgramCacheKey = () => "ginkgo-bark-shader-v2";
+    this.customDepthMaterial = createSynchronizedTreeDepthMaterial({
+      uTime: this.uTime,
+      uWindSpeed: this.uWindSpeed,
+      uWindStrength: this.uWindStrength,
+      minWindHeightM: 1.8,
+      maxWindHeightM: 8.2,
+      leafFlutterScale: 0.0,
+      side: THREE.FrontSide,
+      programCacheId: "ginkgo-bark-depth-v1",
+    });
+    this.customProgramCacheKey = () => "ginkgo-bark-shader-v3";
 
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
@@ -701,7 +1162,7 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.uNightFactor = this.uNightFactor;
       shader.uniforms.uFoliageBarkVolumeTex = this.uFoliageBarkVolumeTex;
 
-      // 頂点シェーダー: GinkgoFoliageMaterial と同期した主幹スウェイ
+      // 頂点シェーダー: GinkgoFoliageMaterial と同一の Layer 1（大振幅・低周波スウェイ）を共有
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
         /* glsl */ `
@@ -711,6 +1172,7 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
         uniform float uWindStrength;
         varying vec3 vBarkWorldPos;
         varying vec3 vBarkLocalPos;
+        ${TREE_WIND_TWO_LAYER_GLSL_HELPER}
         `,
       );
 
@@ -720,20 +1182,22 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
         #include <begin_vertex>
         vBarkLocalPos = position;
         #ifdef USE_INSTANCING
-          vec4 barkWorldInst = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vec3 barkOriginWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         #else
-          vec4 barkWorldInst = modelMatrix * vec4(position, 1.0);
+          vec3 barkOriginWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         #endif
-        float heightFactor = smoothstep(1.8, 8.2, position.y);
-        float treePhase = barkWorldInst.x * 0.17 + barkWorldInst.z * 0.11;
-        float windT = uTime * uWindSpeed;
-
-        // 葉っぱシェーダーと完全同期する大域スウェイ
-        float primarySwayX = sin(windT * 1.15 + treePhase) * 0.16 * heightFactor * heightFactor;
-        float primarySwayZ = cos(windT * 0.92 + treePhase * 1.3) * 0.11 * heightFactor * heightFactor;
-
-        transformed.x += primarySwayX * uWindStrength;
-        transformed.z += primarySwayZ * uWindStrength;
+        vec3 barkWindOffset = computeTwoLayerTreeWindOffset(
+          position,
+          barkOriginWorld,
+          uTime,
+          uWindSpeed,
+          uWindStrength,
+          1.8,
+          8.2,
+          0.0,
+          0.0
+        );
+        transformed += barkWindOffset;
         `,
       );
 
@@ -867,5 +1331,10 @@ export class TreeBarkMaterial extends THREE.MeshStandardMaterial {
     if (hasNightFactor) {
       this.uNightFactor.value = params.nightFactor!;
     }
+  }
+
+  public override dispose(): void {
+    this.customDepthMaterial.dispose();
+    super.dispose();
   }
 }

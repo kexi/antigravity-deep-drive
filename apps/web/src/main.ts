@@ -29,6 +29,7 @@ import {
 } from "./core/appStore";
 import { installDebugBridge, uninstallDebugBridge } from "./core/debugBridge";
 import {
+  DynamicResolutionScaler,
   getGraphicsQualityPreset,
   getNextGraphicsQuality,
   isGraphicsQuality,
@@ -590,12 +591,13 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     antialias: true,
     powerPreference: "high-performance",
   });
-  const initialEffectivePixelRatio = Math.min(
+  const dynamicResolutionScaler = new DynamicResolutionScaler(
+    initialQuality,
     window.devicePixelRatio,
-    initialGraphicsPreset.maxPixelRatio,
   );
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  const initialEffectivePixelRatio = dynamicResolutionScaler.getCurrentPixelRatio();
   renderer.setPixelRatio(initialEffectivePixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = initialGraphicsPreset.shadowsEnabled;
   renderer.shadowMap.type = resolveCsmSafeShadowMapType(
     initialGraphicsPreset.shadowMapType,
@@ -2233,7 +2235,10 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       "graphics.change",
       () => {
         store.setState({ graphicsQuality: preset.quality });
-        const nextPixelRatio = Math.min(window.devicePixelRatio, preset.maxPixelRatio);
+        const nextPixelRatio = dynamicResolutionScaler.setPreset(
+          preset.quality,
+          window.devicePixelRatio,
+        );
         renderer.setPixelRatio(nextPixelRatio);
         renderer.shadowMap.enabled = preset.shadowsEnabled;
         renderer.shadowMap.type = resolveCsmSafeShadowMapType(
@@ -2949,6 +2954,22 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       sidewalkSystem,
       roadInfrastructure,
       setDebugLanesVisible,
+      dynamicResolution: {
+        getDiagnostics: () => dynamicResolutionScaler.getDiagnostics(),
+        setEnabled: (enabled: boolean) => {
+          const res = dynamicResolutionScaler.setEnabled(enabled);
+          if (res.changed) {
+            applyPixelRatioResize(res.pixelRatio, false);
+          }
+          return dynamicResolutionScaler.getDiagnostics();
+        },
+        resetToFull: () => {
+          const quality = store.get("graphicsQuality");
+          const pr = dynamicResolutionScaler.setPreset(quality, window.devicePixelRatio);
+          applyPixelRatioResize(pr, false);
+          return dynamicResolutionScaler.getDiagnostics();
+        },
+      },
     },
   });
 
@@ -2966,25 +2987,30 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     { trace: bootTrace },
   );
 
-  // リサイズハンドラ
-  let adaptivePixelRatioScale = 1.0;
-  const handleResize = (): void => {
+  // リサイズおよび動的解像度適用ハンドラ（プリセット上限・パス解像度テーブルと常に一貫連動）
+  const applyPixelRatioResize = (
+    effectivePixelRatio: number,
+    updateViewportSize: boolean,
+  ): void => {
     const width = window.innerWidth;
     const height = Math.max(window.innerHeight, 1);
     const quality = store.get("graphicsQuality");
-    const activePreset = getGraphicsQualityPreset(quality);
-    const effectivePixelRatio = Math.max(
-      0.5,
-      Math.min(window.devicePixelRatio, activePreset.maxPixelRatio) * adaptivePixelRatioScale,
-    );
-    renderer.setSize(width, height);
     renderer.setPixelRatio(effectivePixelRatio);
-    cameraController.onResize(width / height);
+    if (updateViewportSize) {
+      renderer.setSize(width, height);
+      cameraController.onResize(width / height);
+    }
     renderPipeline.setSize(
       Math.round(width * effectivePixelRatio),
       Math.round(height * effectivePixelRatio),
       quality,
     );
+  };
+  const handleResize = (): void => {
+    const effectivePixelRatio = dynamicResolutionScaler.syncDevicePixelRatio(
+      window.devicePixelRatio,
+    );
+    applyPixelRatioResize(effectivePixelRatio, true);
   };
   window.addEventListener("resize", handleResize);
   window.visualViewport?.addEventListener("resize", handleResize);
@@ -2999,6 +3025,9 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   const reusableHeadlightPosR = new THREE.Vector3();
   const reusableVehicleForward = new THREE.Vector3();
   const reusableCameraForward = new THREE.Vector3();
+  const prevDynamicResCameraPos = new THREE.Vector3();
+  const prevDynamicResCameraQuat = new THREE.Quaternion();
+  let hasPrevDynamicResCameraPose = false;
   const cockpitReflectionExcludeObjects: readonly THREE.Object3D[] = [carModel.group];
   const preStepPlayerVel = { x: 0, y: 0, z: 0 };
   let npcCollisionAudioCooldownSec = 0;
@@ -3008,7 +3037,6 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
   let gisHudElapsedSec = 1.0;
   let frameCounter = 0;
   let smoothedFrameMs = 16.6;
-  let lastGovernorResizeFrame = -180;
 
   const animate = (): void => {
     if (isDisposed) {
@@ -3024,25 +3052,6 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
     frameCounter += 1;
 
     const isDismissed = store.get("isTitleScreenDismissed");
-    // Why 回復しきい値を 22.0ms・下限を 0.85・初期猶予を 240f にするか:
-    // 旧実装は回復条件が < 16.0ms だったため 60Hz VSync (16.67ms) 環境では初期化スパイク後に
-    // 一度 0.65x 解像度へ落ちると二度と 1.0x へ復帰せず、看板文字が恒久的にぼやけていた。
-    const canAdjustAdaptiveScale =
-      isDismissed &&
-      frameCounter >= 240 &&
-      frameCounter - lastGovernorResizeFrame >= 180 &&
-      frameCounter % 60 === 0;
-    if (canAdjustAdaptiveScale) {
-      if (smoothedFrameMs > 45.0 && adaptivePixelRatioScale > 0.85) {
-        adaptivePixelRatioScale = Math.max(0.85, adaptivePixelRatioScale - 0.1);
-        lastGovernorResizeFrame = frameCounter;
-        handleResize();
-      } else if (smoothedFrameMs < 22.0 && adaptivePixelRatioScale < 1.0) {
-        adaptivePixelRatioScale = Math.min(1.0, adaptivePixelRatioScale + 0.15);
-        lastGovernorResizeFrame = frameCounter;
-        handleResize();
-      }
-    }
 
     const rawInput = inputManager.getInput();
     if (!isDismissed && rawInput.throttle > 0.25) {
@@ -3292,6 +3301,15 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
 
     const activeNightFactor = puddleEnvParams.nightFactor ?? 0.0;
     urbanStreetscape.setNightFactor(activeNightFactor);
+    const isRainyStreetWind = (puddleEnvParams.rippleIntensity ?? 0) > 0.1;
+    urbanStreetscape.syncTreeWindEnvironment({
+      time: currentTime * 0.001,
+      windSpeed: isRainyStreetWind ? 2.25 : 1.55,
+      windStrength: isRainyStreetWind ? 0.36 : 0.22,
+      sunDirection: puddleEnvParams.sunDirection,
+      sunColor: puddleEnvParams.sunColor,
+      nightFactor: activeNightFactor,
+    });
     if (!isNearEnoshimaNow) {
       urbanTransit.setNightFactor(activeNightFactor);
       urbanTransit.update(dt);
@@ -3421,6 +3439,48 @@ export async function bootstrapApp(options: BootstrapAppOptions = {}): Promise<v
       } else if (!isUnderFrameBudgetStress && frameCounter % 8 === 0) {
         renderer.shadowMap.needsUpdate = true;
       }
+    }
+
+    // 動的解像度スケーリング（フレーム時間移動平均＋ヒステリシス＋静止時フル解像度復帰）
+    const activeCam = cameraController.camera;
+    const safeFrameSec = Math.max(dt, 1e-3);
+    const camMoveSpeedMps = hasPrevDynamicResCameraPose
+      ? prevDynamicResCameraPos.distanceTo(activeCam.position) / safeFrameSec
+      : 99.0;
+    const camRotSpeedRadPerSec = hasPrevDynamicResCameraPose
+      ? prevDynamicResCameraQuat.angleTo(activeCam.quaternion) / safeFrameSec
+      : 99.0;
+    prevDynamicResCameraPos.copy(activeCam.position);
+    prevDynamicResCameraQuat.copy(activeCam.quaternion);
+    hasPrevDynamicResCameraPose = true;
+
+    const isMovingNow = isWalkMode ? walkController.isMoving : vehicleState.speedKmh > 0.8;
+    const isStationaryNow = !isMovingNow && camMoveSpeedMps <= 0.12 && camRotSpeedRadPerSec <= 0.04;
+    const dynamicResUpdate = dynamicResolutionScaler.update({
+      rawFrameMs,
+      nowMs: currentTime,
+      isActive: store.get("isTitleScreenDismissed"),
+      isStationary: isStationaryNow,
+    });
+    if (dynamicResUpdate.changed) {
+      applyPixelRatioResize(dynamicResUpdate.pixelRatio, false);
+      const diag = dynamicResolutionScaler.getDiagnostics();
+      logger.info(
+        "graphics",
+        "dynamic_resolution.adjust",
+        `Dynamic resolution adjusted pixelRatio ${dynamicResUpdate.previousPixelRatio} -> ${dynamicResUpdate.pixelRatio} (${dynamicResUpdate.reason})`,
+        {
+          quality: diag.quality,
+          reason: dynamicResUpdate.reason,
+          previousPixelRatio: dynamicResUpdate.previousPixelRatio,
+          pixelRatio: dynamicResUpdate.pixelRatio,
+          upperPixelRatio: diag.upperPixelRatio,
+          stepIndex: diag.currentStepIndex,
+          totalSteps: diag.steps.length,
+          averageFrameMs: Number(dynamicResUpdate.averageFrameMs.toFixed(2)),
+          isStationary: isStationaryNow,
+        },
+      );
     }
 
     const currentExposure = weatherSystem.getCurrentExposure();
