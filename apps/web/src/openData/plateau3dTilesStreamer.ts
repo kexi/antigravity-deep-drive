@@ -2,6 +2,7 @@ import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { createGltfLoader } from "../assets/gltfLoaderFactory";
 import { applyTextureAnisotropy } from "../textures/textureAnisotropy";
+import { JAPANESE_FACADE_GLSL_HELPERS } from "../shaders/japaneseFacadeShader";
 import { logger } from "../core/logger";
 import type { GraphicsQuality } from "../types";
 import { localToWgs84, wgs84ToLocal } from "./geoCoords";
@@ -40,8 +41,8 @@ export const FACADE_PROGRAM_CACHE_ID = "plateau-bldg-lod2-facade-v1";
 
 /**
  * 無テクスチャの PLATEAU `bldg_lod2` 建物メッシュに対し、
- * ワールド空間トリプラナー建築ファサード（コンクリート/漆喰粒状感・階別窓ベイ・ブラインド・コーニス・
- * 屋上スレート・夜間室内暖色発光）を注入する。
+ * ワールド空間トリプラナー建築ファサード（建物単位・フロア単位の窓サイズ/間隔/階高/ガラス色味バリエーション・
+ * 基調色差・下層汚れ＆上層退色グラデーション・1階エリア別作り分け・時間帯連動ランダム窓明かり・屋上スレート）を注入する。
  * `USE_COLOR`（テーマ着色モード）が有効な場合は自動的に標準頂点カラーへ譲る。
  */
 export function applyUntexturedFacadeShader(
@@ -93,50 +94,68 @@ vFacadeWorldPos = (modelMatrix * pFacadeLocalPos).xyz;`,
 uniform float uFacadeNightFactor;
 varying vec3 vFacadeWorldPos;
 varying vec3 vFacadeWorldNormal;
+${JAPANESE_FACADE_GLSL_HELPERS}
 
 float pFacadeHash21(vec2 p) {
-  vec2 q = fract(p * vec2(123.34, 456.21));
-  q += dot(q, q + 45.32);
-  return fract(q.x * q.y);
+  return j3Hash21(p);
 }
 
 float pFacadeNoise2(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = pFacadeHash21(i);
-  float b = pFacadeHash21(i + vec2(1.0, 0.0));
-  float c = pFacadeHash21(i + vec2(0.0, 1.0));
-  float d = pFacadeHash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  return j3ValueNoise2(p);
 }
 
-vec4 pFacadeSampleWall(vec2 uv, float bSeed, float floorTintSeed) {
-  // 階高 3.35m / 窓ベイ幅 2.95m
-  vec2 cellScale = vec2(2.95, 3.35);
+vec4 pFacadeSampleWall(vec2 uv, vec4 bSeeds, vec2 districtWeights, float floorTintSeed, out vec2 outCellId, out float outFloorSeed, out float outWinNormV) {
+  // 建物単位シード付きの階高・窓ベイ間隔・窓開口サイズバリエーション
+  vec4 gridParams = j3ComputeBuildingWindowGrid(7, bSeeds, districtWeights);
+  float bayW = mix(1.95, 3.55, bSeeds.y) * mix(1.0, 1.08, districtWeights.y) * mix(1.0, 0.92, districtWeights.x);
+  float floorH = gridParams.x;
+  vec2 cellScale = vec2(bayW, floorH);
   vec2 gridUv = uv / cellScale;
   vec2 cellId = floor(gridUv);
   vec2 f = fract(gridUv);
+  outCellId = cellId;
 
-  float cellRand = pFacadeHash21(cellId + vec2(bSeed * 19.7, floorTintSeed * 7.3));
-  float hasWindowX = step(0.18, f.x) * (1.0 - step(0.82, f.x));
-  float hasWindowY = step(0.24, f.y) * (1.0 - step(0.79, f.y));
+  float floorSeed = pFacadeHash21(vec2(cellId.y + bSeeds.x * 31.0, floorTintSeed * 7.3 + bSeeds.w * 19.0));
+  outFloorSeed = floorSeed;
+  float cellRand = pFacadeHash21(cellId + vec2(bSeeds.x * 19.7 + bSeeds.z * 11.3, floorTintSeed * 7.3));
+
+  // フロア単位の開口幅・高さ揺らぎ（設備階・上層ペントハウス・テナント階で変化）
+  float winMarginX = mix(0.11, 0.24, bSeeds.z) + (floorSeed - 0.5) * 0.04;
+  float winBotY = mix(0.18, 0.30, bSeeds.w) + (floorSeed - 0.5) * 0.03;
+  float winTopY = mix(0.76, 0.88, fract(bSeeds.x * 3.7 + bSeeds.y));
+  float hasWindowX = step(winMarginX, f.x) * (1.0 - step(1.0 - winMarginX, f.x));
+  float hasWindowY = step(winBotY, f.y) * (1.0 - step(winTopY, f.y));
   float windowMask = hasWindowX * hasWindowY;
+  outWinNormV = clamp((f.y - winBotY) / max(winTopY - winBotY, 0.05), 0.0, 1.0);
 
-  // 窓枠アルミマリオン（中央縦桟と下枠）
-  float centerMullion = (1.0 - smoothstep(0.0, 0.028, abs(f.x - 0.5))) * windowMask;
-  float frameOuterX = (step(0.155, f.x) * (1.0 - step(0.845, f.x))) - hasWindowX;
-  float frameOuterY = (step(0.215, f.y) * (1.0 - step(0.815, f.y))) - hasWindowY;
-  float frameMask = clamp(max(frameOuterX * step(0.215, f.y) * (1.0 - step(0.815, f.y)), frameOuterY * step(0.155, f.x) * (1.0 - step(0.845, f.x))), 0.0, 1.0);
-  float sillShadow = (1.0 - smoothstep(0.14, 0.23, f.y)) * step(0.16, f.x) * (1.0 - step(0.84, f.x)) * (1.0 - windowMask);
+  // 窓枠アルミマリオン（建物ごとに 1 本中央縦桟 or 2 本三連桟を切り替え）
+  float hasDualMullion = step(0.55, bSeeds.y);
+  float centerMullion = (1.0 - smoothstep(0.0, 0.026, abs(f.x - 0.5))) * (1.0 - hasDualMullion);
+  float dualMullion = max(
+    1.0 - smoothstep(0.0, 0.022, abs(f.x - 0.37)),
+    1.0 - smoothstep(0.0, 0.022, abs(f.x - 0.63))
+  ) * hasDualMullion;
+  float innerMullion = clamp(centerMullion + dualMullion, 0.0, 1.0) * windowMask;
+
+  float framePad = 0.025;
+  float frameOuterX = (step(winMarginX - framePad, f.x) * (1.0 - step(1.0 - winMarginX + framePad, f.x))) - hasWindowX;
+  float frameOuterY = (step(winBotY - framePad, f.y) * (1.0 - step(winTopY + framePad, f.y))) - hasWindowY;
+  float frameMask = clamp(
+    max(
+      frameOuterX * step(winBotY - framePad, f.y) * (1.0 - step(winTopY + framePad, f.y)),
+      frameOuterY * step(winMarginX - framePad, f.x) * (1.0 - step(1.0 - winMarginX + framePad, f.x))
+    ),
+    0.0,
+    1.0
+  );
+  float sillShadow = (1.0 - smoothstep(winBotY - 0.09, winBotY, f.y)) * step(winMarginX - 0.02, f.x) * (1.0 - step(1.0 - winMarginX + 0.02, f.x)) * (1.0 - windowMask);
 
   // 階ごとのコーニス・スラブ陰影
   float slabBand = 1.0 - smoothstep(0.0, 0.055, abs(f.y - 0.02));
   float dripShadow = (1.0 - smoothstep(0.05, 0.16, 1.0 - f.y)) * 0.12;
 
-  // 戻り値: x=windowGlass, y=frameOrMullion, z=corniceAO, w=cellRand
-  float glass = clamp(windowMask - centerMullion * 0.85, 0.0, 1.0);
-  float frame = clamp(frameMask + centerMullion * 0.85, 0.0, 1.0);
+  float glass = clamp(windowMask - innerMullion * 0.85, 0.0, 1.0);
+  float frame = clamp(frameMask + innerMullion * 0.85, 0.0, 1.0);
   float ao = clamp(slabBand * 0.18 + sillShadow * 0.22 + dripShadow, 0.0, 0.45);
   return vec4(glass, frame, ao, cellRand);
 }`,
@@ -150,34 +169,83 @@ vec4 pFacadeSampleWall(vec2 uv, float bSeed, float floorTintSeed) {
   float pFacWallLen = max(pFacN.x + pFacN.z, 0.001);
   float pFacBlendX = smoothstep(0.32, 0.68, pFacN.x / pFacWallLen);
 
-  float pFacBldgSeed = pFacadeHash21(floor(vFacadeWorldPos.xz / 18.0));
+  vec4 pFacSeeds = j3ComputeBuildingSeeds(vFacadeWorldPos, vFacadeWorldNormal);
+  vec2 pFacDistrict = j3ResolveDistrictWeights(vFacadeWorldPos.xz);
+  float pFacGroundY = j3ApproxGroundElevation(vFacadeWorldPos.xz);
+  float pFacRelHeight = max(0.0, vFacadeWorldPos.y - pFacGroundY);
+  float pFacWallU = (pFacBlendX > 0.5) ? vFacadeWorldPos.z : vFacadeWorldPos.x;
+  float pFacDU = max(fwidth(pFacWallU) * 1.4, 0.004);
+  float pFacDV = max(fwidth(vFacadeWorldPos.y) * 1.4, 0.004);
+
   float pFacFineGrain = pFacadeNoise2(vFacadeWorldPos.xz * 2.4 + vFacadeWorldPos.y * 1.9);
-  float pFacStreak = pFacadeNoise2(vec2((pFacBlendX > 0.5 ? vFacadeWorldPos.z : vFacadeWorldPos.x) * 1.15, vFacadeWorldPos.y * 0.16));
 
-  // 日本の都市・沿岸建築に馴染む落ち着いた漆喰・コンクリート外壁パレット（linear 色空間）
+  // 日本の都市建築パレット（linear 色空間）＋建物シードによる基調色差＋丸の内石調寄せ
   vec3 pFacStuccoA = vec3(0.52, 0.49, 0.43);
-  vec3 pFacStuccoB = vec3(0.40, 0.43, 0.46);
-  vec3 pFacStuccoC = vec3(0.48, 0.41, 0.32);
-  vec3 pFacWallBase = mix(mix(pFacStuccoA, pFacStuccoB, clamp(pFacBldgSeed * 1.4, 0.0, 1.0)), pFacStuccoC, smoothstep(0.55, 0.95, pFacBldgSeed));
-  pFacWallBase *= mix(0.84, 1.04, pFacFineGrain) * mix(0.86, 1.03, pFacStreak);
+  vec3 pFacStuccoB = vec3(0.39, 0.43, 0.47);
+  vec3 pFacStuccoC = vec3(0.49, 0.41, 0.33);
+  vec3 pFacMarunouchiStone = vec3(0.54, 0.51, 0.46);
+  vec3 pFacWallBase = mix(
+    mix(pFacStuccoA, pFacStuccoB, clamp(pFacSeeds.x * 1.45, 0.0, 1.0)),
+    pFacStuccoC,
+    smoothstep(0.55, 0.95, pFacSeeds.x)
+  );
+  pFacWallBase = mix(pFacWallBase, pFacMarunouchiStone, pFacDistrict.y * 0.48);
+  pFacWallBase *= j3ComputeBuildingBaseTint(pFacSeeds, pFacDistrict) * mix(0.86, 1.04, pFacFineGrain);
+  // 汚れグラデーション（下層ほど暗く、上部は紫外線退色）
+  pFacWallBase = j3ApplyFacadeWeatheringGradient(
+    pFacWallBase,
+    pFacRelHeight,
+    pFacWallU,
+    pFacSeeds,
+    pFacDistrict,
+    1.5
+  );
 
-  vec4 pFacSampleX = pFacadeSampleWall(vFacadeWorldPos.zy, pFacBldgSeed, 1.7);
-  vec4 pFacSampleZ = pFacadeSampleWall(vFacadeWorldPos.xy, pFacBldgSeed, 4.3);
+  vec2 pFacCellX;
+  vec2 pFacCellZ;
+  float pFacFloorSeedX;
+  float pFacFloorSeedZ;
+  float pFacWinNormX;
+  float pFacWinNormZ;
+  vec4 pFacSampleX = pFacadeSampleWall(vec2(vFacadeWorldPos.z, pFacRelHeight), pFacSeeds, pFacDistrict, 1.7, pFacCellX, pFacFloorSeedX, pFacWinNormX);
+  vec4 pFacSampleZ = pFacadeSampleWall(vec2(vFacadeWorldPos.x, pFacRelHeight), pFacSeeds, pFacDistrict, 4.3, pFacCellZ, pFacFloorSeedZ, pFacWinNormZ);
   vec4 pFacWallFeat = mix(pFacSampleZ, pFacSampleX, pFacBlendX);
+  float pFacFloorSeed = mix(pFacFloorSeedZ, pFacFloorSeedX, pFacBlendX);
 
   float pFacGlass = pFacWallFeat.x;
   float pFacFrame = pFacWallFeat.y;
   float pFacAO = pFacWallFeat.z;
   float pFacCellRand = pFacWallFeat.w;
 
-  // 窓ガラス（暗色ティント＋ブラインド/カーテン変化、linear 色空間）
-  float pFacHasBlind = step(0.42, pFacCellRand);
-  vec3 pFacGlassTint = mix(vec3(0.015, 0.022, 0.034), vec3(0.13, 0.12, 0.10), pFacHasBlind * 0.65);
-  vec3 pFacFrameCol = vec3(0.20, 0.22, 0.24);
+  // 窓ガラス色味バリエーション（5 系統パレット＋フロア差＋ブラインド変化）
+  float pFacHasBlind = step(0.44, pFacCellRand);
+  vec3 pFacBaseGlass = vec3(0.022, 0.032, 0.048) * j3ComputeBuildingGlassTint(pFacSeeds, pFacFloorSeed);
+  vec3 pFacGlassTint = mix(pFacBaseGlass, vec3(0.14, 0.13, 0.11) * mix(0.88, 1.08, pFacFloorSeed), pFacHasBlind * 0.62);
+  vec3 pFacFrameCol = mix(vec3(0.20, 0.22, 0.24), vec3(0.16, 0.14, 0.12), pFacDistrict.y * 0.6);
 
   vec3 pFacWallFinal = pFacWallBase * (1.0 - pFacAO);
   pFacWallFinal = mix(pFacWallFinal, pFacFrameCol, pFacFrame * 0.85);
   pFacWallFinal = mix(pFacWallFinal, pFacGlassTint, pFacGlass);
+
+  // 1階作り分け（庇・シャッター・ガラス面・看板スペース、渋谷＝看板高密度 / 丸の内＝石調格式）
+  vec3 pFacGroundEmissive = vec3(0.0);
+  float pFacShutterMask = 0.0;
+  float pFacCombinedGlass = pFacGlass;
+  if (pFacRoofBlend < 0.5) {
+    j3EvaluateGroundFloorFacade(
+      pFacWallFinal,
+      pFacCombinedGlass,
+      pFacGroundEmissive,
+      pFacShutterMask,
+      pFacWallU,
+      pFacRelHeight,
+      pFacDU,
+      pFacDV,
+      pFacSeeds,
+      pFacDistrict,
+      uFacadeNightFactor
+    );
+  }
 
   // 屋上（風化ダークスレート／コンクリート防水層、linear 色空間）
   float pFacRoofGrain = pFacadeNoise2(vFacadeWorldPos.xz * 0.55);
@@ -193,36 +261,31 @@ vec4 pFacadeSampleWall(vec2 uv, float bSeed, float floorTintSeed) {
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
 #ifndef USE_COLOR
-  vec3 pFacRN = abs(vFacadeWorldNormal);
-  float pFacRRoof = smoothstep(0.48, 0.62, pFacRN.y);
-  float pFacRWallLen = max(pFacRN.x + pFacRN.z, 0.001);
-  float pFacRBlendX = smoothstep(0.32, 0.68, pFacRN.x / pFacRWallLen);
-  float pFacRSeed = pFacadeHash21(floor(vFacadeWorldPos.xz / 18.0));
-  vec4 pFacRSX = pFacadeSampleWall(vFacadeWorldPos.zy, pFacRSeed, 1.7);
-  vec4 pFacRSZ = pFacadeSampleWall(vFacadeWorldPos.xy, pFacRSeed, 4.3);
-  float pFacRGlass = mix(pFacRSZ.x, pFacRSX.x, pFacRBlendX);
-  float pFacRFrame = mix(pFacRSZ.y, pFacRSX.y, pFacRBlendX);
-  float pFacWallRough = mix(0.86, 0.42, pFacRFrame);
-  pFacWallRough = mix(pFacWallRough, 0.14, pFacRGlass);
-  roughnessFactor = mix(pFacWallRough, 0.90, pFacRRoof);
+  float pFacWallRough = mix(0.86, 0.42, pFacFrame);
+  pFacWallRough = mix(pFacWallRough, 0.52, pFacShutterMask);
+  pFacWallRough = mix(pFacWallRough, 0.14, pFacCombinedGlass);
+  roughnessFactor = mix(pFacWallRough, 0.90, pFacRoofBlend);
 #endif`,
       )
       .replace(
         "#include <emissivemap_fragment>",
         `#include <emissivemap_fragment>
 #ifndef USE_COLOR
-  if (uFacadeNightFactor > 0.01) {
-    vec3 pFacEN = abs(vFacadeWorldNormal);
-    float pFacERoof = smoothstep(0.48, 0.62, pFacEN.y);
-    float pFacEWallLen = max(pFacEN.x + pFacEN.z, 0.001);
-    float pFacEBlendX = smoothstep(0.32, 0.68, pFacEN.x / pFacEWallLen);
-    float pFacESeed = pFacadeHash21(floor(vFacadeWorldPos.xz / 18.0));
-    vec4 pFacESX = pFacadeSampleWall(vFacadeWorldPos.zy, pFacESeed, 1.7);
-    vec4 pFacESZ = pFacadeSampleWall(vFacadeWorldPos.xy, pFacESeed, 4.3);
-    vec4 pFacEF = mix(pFacESZ, pFacESX, pFacEBlendX);
-    float pFacLit = step(0.60, pFacEF.w) * pFacEF.x * (1.0 - pFacERoof);
-    vec3 pFacWarmGlow = mix(vec3(1.0, 0.56, 0.20), vec3(0.62, 0.78, 1.0), step(0.86, pFacEF.w));
-    totalEmissiveRadiance += pFacWarmGlow * pFacLit * uFacadeNightFactor * 0.85;
+  if (uFacadeNightFactor > 0.02 && pFacRoofBlend < 0.5) {
+    vec2 pFacActiveCell = (pFacBlendX > 0.5) ? pFacCellX : pFacCellZ;
+    float pFacActiveWinV = (pFacBlendX > 0.5) ? pFacWinNormX : pFacWinNormZ;
+    vec3 pFacUpperGlow = j3ComputeWindowLightEmissive(
+      pFacSeeds,
+      pFacActiveCell.y,
+      pFacActiveCell.x,
+      pFacActiveWinV,
+      uFacadeNightFactor,
+      7,
+      pFacDistrict
+    );
+    float pFacAboveGroundMask = smoothstep(4.2, 4.7, pFacRelHeight);
+    totalEmissiveRadiance += pFacUpperGlow * pFacGlass * pFacAboveGroundMask * 0.85 * (1.0 - pFacRoofBlend);
+    totalEmissiveRadiance += pFacGroundEmissive * (1.0 - pFacRoofBlend);
   }
 #endif`,
       );
